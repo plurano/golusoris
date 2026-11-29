@@ -143,7 +143,7 @@ func (t *Typed[V]) key(k string) string {
 // Gets for the same key share a single loader invocation.
 //
 // Each Get fenced by a pending shared-L2 write reads L2 on its own. A decodable
-// hit wins. An L2 error uses the warm L1 snapshot when present. An L2 miss,
+// hit wins. An L2 error uses the current warm L1 entry when present. An L2 miss,
 // corrupt value, or error with no warm entry falls through to the loader.
 // Fenced Gets share loader calls for the same key and epoch and write neither tier.
 //
@@ -186,15 +186,31 @@ type l1ReadSnapshot[V any] struct {
 	fenced bool
 }
 
-// l1Snapshot captures the epoch, pending fence, and typed L1 entry together so a fenced Get can read L2 independently and use the warm entry on error.
+// l1Snapshot captures the epoch, pending fence, and typed L1 entry together so an unfenced Get acts on one consistent view.
 func (t *Typed[V]) l1Snapshot(key string) l1ReadSnapshot[V] {
 	t.tt.mutation.RLock()
 	defer t.tt.mutation.RUnlock()
 	snapshot := l1ReadSnapshot[V]{epoch: t.tt.epoch, fenced: !t.tt.l1Only && t.tt.fillFenced(key)}
-	if raw, ok := t.tt.l1.GetIfPresent(key); ok {
-		snapshot.cached, snapshot.ok = raw.(V)
-	}
+	snapshot.cached, snapshot.ok = t.l1Value(key)
 	return snapshot
+}
+
+// l1Value reads the typed L1 entry; the caller holds mutation.
+func (t *Typed[V]) l1Value(key string) (V, bool) {
+	raw, found := t.tt.l1.GetIfPresent(key)
+	if !found {
+		var zero V
+		return zero, false
+	}
+	value, ok := raw.(V)
+	return value, ok
+}
+
+// currentL1 rereads L1 after a fenced L2 error so a write committed during the read wins over the snapshot.
+func (t *Typed[V]) currentL1(key string) (V, bool) {
+	t.tt.mutation.RLock()
+	defer t.tt.mutation.RUnlock()
+	return t.l1Value(key)
 }
 
 // getFenced reads L2 outside singleflight so a pending write can be observed ahead of an older flight.
@@ -202,8 +218,8 @@ func (t *Typed[V]) getFenced(ctx context.Context, key string, snapshot l1ReadSna
 	raw, ok, err := t.tt.l2.Get(ctx, key)
 	if err != nil {
 		t.tt.logger.WarnContext(ctx, "cache/twotier: fenced L2 get failed", slog.String("key", key), slog.Any("error", err))
-		if snapshot.ok {
-			return snapshot.cached, nil
+		if cached, warm := t.currentL1(key); warm {
+			return cached, nil
 		}
 	} else if ok {
 		var cached V

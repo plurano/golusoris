@@ -32,6 +32,7 @@ type stubL2 struct {
 	failDel        bool
 	failDelPrefix  bool
 	failAfterHook  bool
+	beforeGet      func(key string) error
 	afterGet       func(key string, val []byte, ok bool)
 	beforeWrite    func(op, key string, val []byte)
 	afterWrite     func(op, key string, val []byte)
@@ -41,9 +42,14 @@ func newStubL2() *stubL2 { return &stubL2{data: make(map[string][]byte)} }
 
 var errStub = errors.New("stub l2 failure")
 
-// Get runs the read hook after releasing the mutex so paused reads do not block writes.
+// Get runs the read hooks outside the mutex so paused reads do not block writes.
 func (s *stubL2) Get(_ context.Context, key string) ([]byte, bool, error) {
 	s.getCalls.Add(1)
+	if s.beforeGet != nil {
+		if err := s.beforeGet(key); err != nil {
+			return nil, false, err
+		}
+	}
 	if s.failGet.Load() {
 		return nil, false, errStub
 	}
