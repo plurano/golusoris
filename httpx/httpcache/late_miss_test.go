@@ -204,3 +204,20 @@ func TestLateCacheMissHonoursCancellation(t *testing.T) {
 	require.ErrorIs(t, res.err, context.Canceled)
 	assert.EqualValues(t, 1, h.origin.Load(), "origin fetches")
 }
+
+// A competitor's non-storable response publishes nothing, so the late request fetches the origin itself.
+func TestLateCacheMissAfterNonStorableResponseFetches(t *testing.T) {
+	t.Parallel()
+	h := newLateMissHarness(t, func(*http.Request) *http.Response {
+		return response(http.StatusOK, "payload", "Cache-Control", "no-store")
+	})
+	first := h.startPaused(t, t.Context(), "")
+
+	lateMissAwait(t, "competing request", h.fetch(t, t.Context(), ""))
+	h.releasePaused()
+	late := lateMissAwait(t, "paused request", first)
+	assert.Equal(t, "payload", late.body)
+	assert.Equal(t, "MISS", late.status)
+	assert.EqualValues(t, 2, h.origin.Load(), "each non-storable miss fetches the origin")
+	assert.EqualValues(t, 2, h.seam.Load(), "upstream entries without a publication")
+}
