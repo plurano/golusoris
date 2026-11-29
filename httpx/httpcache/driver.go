@@ -8,8 +8,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bartventer/httpcache/store"
@@ -42,9 +44,22 @@ func openConnection(u *url.URL) (driver.Conn, error) {
 	return adapter, nil
 }
 
+const publishStripes = 64
+
+// publications counts successful stores per key stripe so a request can tell a store landed after its lookup.
+type publications struct {
+	seed    maphash.Seed
+	stripes [publishStripes]atomic.Uint64
+}
+
+func (p *publications) stripe(key string) *atomic.Uint64 {
+	return &p.stripes[maphash.String(p.seed, key)%publishStripes]
+}
+
 type connection struct {
-	view    *twotier.Typed[[]byte]
-	timeout time.Duration
+	view      *twotier.Typed[[]byte]
+	published *publications
+	timeout   time.Duration
 }
 
 func (c *connection) Get(key string) ([]byte, error) {
@@ -66,6 +81,8 @@ func (c *connection) Set(key string, value []byte) error {
 	if err := c.view.Set(ctx, key, value); err != nil {
 		return fmt.Errorf("httpcache: set: %w", err)
 	}
+	// The engine writes a URL's refs last, under the normalized URL key, so the bump follows a visible store.
+	c.published.stripe(key).Add(1)
 	return nil
 }
 
