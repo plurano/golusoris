@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -814,8 +815,8 @@ func moveFencedFillEpoch(t *testing.T, release func(), view *Typed[int], epoch u
 	require.NotEqual(t, epoch, movedEpoch)
 }
 
-// TestPanickingL2WriteClearsPendingRecord verifies that read-through can backfill L1 after a panic.
-func TestPanickingL2WriteClearsPendingRecord(t *testing.T) {
+// TestInterruptedL2WriteClearsPendingRecord verifies that read-through can backfill L1 after runtime.Goexit ends the write goroutine.
+func TestInterruptedL2WriteClearsPendingRecord(t *testing.T) {
 	t.Parallel()
 	armL2LockWatchdog(t)
 	cases := []struct {
@@ -839,22 +840,15 @@ func TestPanickingL2WriteClearsPendingRecord(t *testing.T) {
 			ctx := subtest.Context()
 			stub := newStubL2()
 			view := NewTyped[int](newTestTwoTier(subtest, stub), "n")
-			var panicOnce sync.Once
+			var exitOnce sync.Once
 			stub.beforeWrite = func(op, _ string, _ []byte) {
 				if op == tc.op {
-					panicOnce.Do(func() { panic("injected L2 write panic") })
+					exitOnce.Do(runtime.Goexit)
 				}
 			}
-			write := startL2LockOperation(subtest, nil, func() (result error) {
-				defer func() {
-					if cause := recover(); cause != nil {
-						result = fmt.Errorf("cache/twotier: recovered L2 write panic: %v", cause)
-					}
-				}()
-				return tc.run(ctx, view)
-			})
-			waitL2LockSignal(subtest, write.done, "panicking write did not finish")
-			require.EqualError(subtest, write.err, "cache/twotier: recovered L2 write panic: injected L2 write panic")
+			write := startL2LockOperation(subtest, nil, func() error { return tc.run(ctx, view) })
+			waitL2LockSignal(subtest, write.done, "interrupted write did not finish")
+			require.ErrorIs(subtest, write.err, errL2LockWorkerExited)
 
 			var loads int32
 			read := func() error {
@@ -865,13 +859,13 @@ func TestPanickingL2WriteClearsPendingRecord(t *testing.T) {
 				return checkL2LockTestValue(value, err, 1)
 			}
 			first := startL2LockOperation(subtest, nil, read)
-			first.requireDone(subtest, "first read after panic did not finish")
+			first.requireDone(subtest, "first read after interruption did not finish")
 			require.EqualValues(subtest, 1, loads, "origin loads on first read")
 			gets := stub.getCalls.Load()
 			second := startL2LockOperation(subtest, nil, read)
-			second.requireDone(subtest, "second read after panic did not finish")
-			require.Equal(subtest, gets, stub.getCalls.Load(), "second read after panic reached L2")
-			require.EqualValues(subtest, 1, loads, "second read after panic reached the loader")
+			second.requireDone(subtest, "second read after interruption did not finish")
+			require.Equal(subtest, gets, stub.getCalls.Load(), "second read after interruption reached L2")
+			require.EqualValues(subtest, 1, loads, "second read after interruption reached the loader")
 		})
 	}
 }
@@ -1121,7 +1115,7 @@ const l2LockTestDeadline = 90 * time.Second
 // armL2LockWatchdog bounds synchronous lock calls and covers the test's subtests.
 func armL2LockWatchdog(t *testing.T) {
 	t.Helper()
-	armL2LockWatchdogFor(t, l2LockTestDeadline, panicL2LockWatchdog)
+	armL2LockWatchdogFor(t, l2LockTestDeadline, exitL2LockWatchdog)
 }
 
 // armL2LockWatchdogFor captures all goroutine stacks when a test outlives its deadline.
@@ -1137,9 +1131,12 @@ func armL2LockWatchdogFor(t *testing.T, deadline time.Duration, expire func(stri
 	t.Cleanup(func() { timer.Stop() })
 }
 
-// panicL2LockWatchdog ends the test binary when a synchronous mutex wait cannot be interrupted.
-func panicL2LockWatchdog(message string) {
-	panic(message)
+// exitL2LockWatchdog ends the test binary with the goroutine dump when a synchronous mutex wait cannot be interrupted.
+func exitL2LockWatchdog(message string) {
+	if _, err := os.Stderr.WriteString(message + "\n"); err != nil {
+		os.Exit(3)
+	}
+	os.Exit(2)
 }
 
 type l2LockOperation struct {

@@ -134,7 +134,7 @@ func isL2StubHookType(signature *ast.FuncType) bool {
 // isAllowedL2HookCall limits the hook to the calls the current stubs need.
 func isAllowedL2HookCall(callee string) bool {
 	switch callee {
-	case "tryStaleL1Install", "panicOnce.Do", "panic", "string", "signal", "fillHook":
+	case "tryStaleL1Install", "exitOnce.Do", "string", "signal", "fillHook":
 		return true
 	default:
 		return false
@@ -816,7 +816,7 @@ func test() {
 		waitL2LockSignal(t, done, "worker stalled")
 	}
 	stub.afterWrite = func(string, string, []byte) {
-		panicOnce.Do(func() { t.Fatal("worker failed") })
+		exitOnce.Do(func() { t.Fatal("worker failed") })
 	}
 	hook := func(op string, key string, _ []byte) {
 		signal()

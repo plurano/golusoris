@@ -378,7 +378,7 @@ func (t *TwoTier) beginPendingWrite(pending *pendingWrite, key string) {
 	t.mutation.Unlock()
 }
 
-// clearPendingWrite removes the fence when an L2 panic interrupts the commit.
+// clearPendingWrite removes the fence when a panic or Goexit interrupts the L2 commit.
 func (t *TwoTier) clearPendingWrite(pending *pendingWrite) {
 	t.mutation.Lock()
 	*pending = pendingWrite{}
