@@ -78,12 +78,18 @@ func (h *lateMissHarness) pause(req *http.Request) {
 
 func (h *lateMissHarness) releasePaused() { h.releaseOnce.Do(func() { close(h.release) }) }
 
-// fetch runs a GET on its own goroutine and never calls FailNow; the body is drained and closed.
-func (h *lateMissHarness) fetch(t *testing.T, ctx context.Context, accept string) <-chan lateMissResult {
+// withHeader sets one request header on the harness GET.
+func withHeader(name, value string) func(*http.Request) {
+	return func(req *http.Request) { req.Header.Set(name, value) }
+}
+
+// fetch runs a GET, changed by mutate when non-nil, on its own goroutine and never calls FailNow; the
+// body is drained and closed.
+func (h *lateMissHarness) fetch(t *testing.T, ctx context.Context, mutate func(*http.Request)) <-chan lateMissResult {
 	t.Helper()
 	req := requestWith(t, ctx, lateMissTarget)
-	if accept != "" {
-		req.Header.Set("Accept", accept)
+	if mutate != nil {
+		mutate(req)
 	}
 	out := make(chan lateMissResult, 1)
 	go func() {
@@ -104,9 +110,9 @@ func (h *lateMissHarness) fetch(t *testing.T, ctx context.Context, accept string
 }
 
 // startPaused issues the marked request and waits until the seam holds it before the shared flight.
-func (h *lateMissHarness) startPaused(t *testing.T, ctx context.Context, accept string) <-chan lateMissResult {
+func (h *lateMissHarness) startPaused(t *testing.T, ctx context.Context, mutate func(*http.Request)) <-chan lateMissResult {
 	t.Helper()
-	first := h.fetch(t, context.WithValue(ctx, lateMissPausedKey{}, true), accept)
+	first := h.fetch(t, context.WithValue(ctx, lateMissPausedKey{}, true), mutate)
 	select {
 	case <-h.reached:
 	case res := <-first:
@@ -140,14 +146,14 @@ func lateMissAwait(t *testing.T, name string, ch <-chan lateMissResult) lateMiss
 func TestLateCacheMissReusesPublishedResponse(t *testing.T) {
 	t.Parallel()
 	h := newLateMissHarness(t, nil)
-	first := h.startPaused(t, t.Context(), "")
+	first := h.startPaused(t, t.Context(), nil)
 
-	second := lateMissAwait(t, "second request", h.fetch(t, t.Context(), ""))
+	second := lateMissAwait(t, "second request", h.fetch(t, t.Context(), nil))
 	assert.Equal(t, "payload", second.body)
 	assert.Equal(t, "MISS", second.status)
 	require.EqualValues(t, 1, h.origin.Load(), "second request fetches the origin once")
 
-	third := lateMissAwait(t, "third request", h.fetch(t, t.Context(), ""))
+	third := lateMissAwait(t, "third request", h.fetch(t, t.Context(), nil))
 	assert.Equal(t, "HIT", third.status)
 	require.EqualValues(t, 1, h.origin.Load(), "third request is served from the fresh cache")
 
@@ -162,7 +168,7 @@ func TestLateCacheMissReusesPublishedResponse(t *testing.T) {
 func TestLateCacheMissWithoutPublicationFetchesOnce(t *testing.T) {
 	t.Parallel()
 	h := newLateMissHarness(t, nil)
-	first := h.startPaused(t, t.Context(), "")
+	first := h.startPaused(t, t.Context(), nil)
 
 	h.releasePaused()
 	res := lateMissAwait(t, "paused request", first)
@@ -178,9 +184,9 @@ func TestLateCacheMissKeepsVaryIsolation(t *testing.T) {
 	h := newLateMissHarness(t, func(req *http.Request) *http.Response {
 		return response(http.StatusOK, "payload-"+req.Header.Get("Accept"), "Cache-Control", "max-age=60", "Vary", "Accept")
 	})
-	first := h.startPaused(t, t.Context(), "a")
+	first := h.startPaused(t, t.Context(), withHeader("Accept", "a"))
 
-	other := lateMissAwait(t, "competing variant", h.fetch(t, t.Context(), "b"))
+	other := lateMissAwait(t, "competing variant", h.fetch(t, t.Context(), withHeader("Accept", "b")))
 	assert.Equal(t, "payload-b", other.body)
 
 	h.releasePaused()
@@ -196,9 +202,9 @@ func TestLateCacheMissHonoursCancellation(t *testing.T) {
 	h := newLateMissHarness(t, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	first := h.startPaused(t, ctx, "")
+	first := h.startPaused(t, ctx, nil)
 
-	lateMissAwait(t, "competing request", h.fetch(t, t.Context(), ""))
+	lateMissAwait(t, "competing request", h.fetch(t, t.Context(), nil))
 	cancel()
 	res := lateMissResultOf(t, "paused request", first)
 	require.ErrorIs(t, res.err, context.Canceled)
@@ -211,13 +217,68 @@ func TestLateCacheMissAfterNonStorableResponseFetches(t *testing.T) {
 	h := newLateMissHarness(t, func(*http.Request) *http.Response {
 		return response(http.StatusOK, "payload", "Cache-Control", "no-store")
 	})
-	first := h.startPaused(t, t.Context(), "")
+	first := h.startPaused(t, t.Context(), nil)
 
-	lateMissAwait(t, "competing request", h.fetch(t, t.Context(), ""))
+	lateMissAwait(t, "competing request", h.fetch(t, t.Context(), nil))
 	h.releasePaused()
 	late := lateMissAwait(t, "paused request", first)
 	assert.Equal(t, "payload", late.body)
 	assert.Equal(t, "MISS", late.status)
 	assert.EqualValues(t, 2, h.origin.Load(), "each non-storable miss fetches the origin")
 	assert.EqualValues(t, 2, h.seam.Load(), "upstream entries without a publication")
+}
+
+// preconditionOrigin fails every precondition, so the late request's body shows whether the origin answered it.
+func preconditionOrigin(req *http.Request) *http.Response {
+	if req.Header.Get("If-Match") != "" || req.Header.Get("If-Unmodified-Since") != "" {
+		return response(http.StatusPreconditionFailed, "precondition failed")
+	}
+	return response(http.StatusOK, "payload", "Cache-Control", "max-age=60", "ETag", `"v2"`)
+}
+
+// A late request with a precondition the engine's fresh hit does not evaluate must get the origin's answer.
+func TestLateCacheMissLeavesPreconditionsToOrigin(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ header, value string }{
+		{"If-Match", `"v1"`},
+		{"If-Unmodified-Since", "Mon, 30 Nov 2026 00:00:00 GMT"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.header, func(t *testing.T) {
+			t.Parallel()
+			h := newLateMissHarness(t, preconditionOrigin)
+			first := h.startPaused(t, t.Context(), withHeader(tc.header, tc.value))
+
+			lateMissAwait(t, "competing request", h.fetch(t, t.Context(), nil))
+			h.releasePaused()
+			late := lateMissAwait(t, "paused request", first)
+			assert.Equal(t, "precondition failed", late.body)
+			assert.EqualValues(t, 2, h.origin.Load(), "the conditional request fetches the origin")
+		})
+	}
+}
+
+// HEAD and ranged GET never hit the engine's cache, so a publication must not send them through it twice.
+func TestLateCacheMissLeavesUncachedLookupsToUpstream(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		mutate func(*http.Request)
+	}{
+		{"HEAD", func(req *http.Request) { req.Method = http.MethodHead }},
+		{"Range", withHeader("Range", "bytes=0-3")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newLateMissHarness(t, nil)
+			first := h.startPaused(t, t.Context(), tc.mutate)
+
+			lateMissAwait(t, "competing request", h.fetch(t, t.Context(), nil))
+			h.releasePaused()
+			lateMissAwait(t, "paused request", first)
+			assert.EqualValues(t, 2, h.origin.Load(), "origin fetches")
+			assert.EqualValues(t, 2, h.seam.Load(), "upstream entries: competitor plus one for the late request")
+		})
+	}
 }

@@ -280,10 +280,18 @@ func stateOf(req *http.Request) (*requestState, bool) {
 	return state, ok
 }
 
-var validatorHeaders = [...]string{"If-None-Match", "If-Modified-Since"}
+var (
+	validatorHeaders = [...]string{"If-None-Match", "If-Modified-Since"}
+	// preconditionHeaders are the preconditions the pinned engine's fresh hit returns 200 for unevaluated.
+	preconditionHeaders = [...]string{"If-Match", "If-Unmodified-Since"}
+)
 
-func hasValidators(header http.Header) bool {
-	for _, name := range validatorHeaders {
+func hasValidators(header http.Header) bool { return hasAnyHeader(header, validatorHeaders[:]) }
+
+func hasPreconditions(header http.Header) bool { return hasAnyHeader(header, preconditionHeaders[:]) }
+
+func hasAnyHeader(header http.Header, names []string) bool {
+	for _, name := range names {
 		if header.Get(name) != "" {
 			return true
 		}
@@ -349,11 +357,15 @@ func (c *Cache) lookup(cached http.RoundTripper, stripped *http.Request, state *
 	return resp, nil
 }
 
-// foregroundLookup reports a caller-driven, unconditional GET or HEAD; engine revalidation adds validators.
+// foregroundLookup reports a caller-driven, unconditional lookup the engine can serve; engine revalidation adds validators.
 func foregroundLookup(req *http.Request, state *requestState) bool {
-	return req.Context().Done() == state.done && req.Context().Err() == nil &&
-		(req.Method == http.MethodGet || req.Method == http.MethodHead) &&
-		!state.conditional && !hasValidators(req.Header)
+	return req.Context().Done() == state.done && req.Context().Err() == nil && engineServes(req) &&
+		!state.conditional && !hasValidators(req.Header) && !hasPreconditions(req.Header)
+}
+
+// engineServes mirrors the pinned engine's lookup gate: it answers only a GET without Range from the cache.
+func engineServes(req *http.Request) bool {
+	return req.Method == http.MethodGet && req.Header.Get("Range") == ""
 }
 
 // latePublished reports, once per request, that a store landed on the request's key stripe after its lookup.
