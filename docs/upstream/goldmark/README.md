@@ -74,4 +74,4 @@ sanitize output at the application boundary when rendering untrusted input.
 
 ## Links
 
-- [Package documentation](https://pkg.go.dev/github.com/yuin/goldmark/v2@v2.1.6)
+- [Package documentation](https://pkg.go.dev/github.com/yuin/goldmark/v2@v2.1.16)

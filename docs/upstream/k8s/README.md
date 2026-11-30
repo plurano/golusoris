@@ -103,4 +103,4 @@ leaderelection.RunOrDie(ctx, leaderelection.LeaderElectionConfig{
 
 ## Links
 
-- [Changelog](https://github.com/kubernetes/client-go/blob/v0.37.1/CHANGELOG.md)
+- [Changelog](https://github.com/kubernetes/client-go/blob/v0.37.2/CHANGELOG.md)

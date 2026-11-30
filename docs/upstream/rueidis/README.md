@@ -79,5 +79,5 @@ All Redis calls use the caller's bounded `ctx`; do not replace it with
 
 ## Links
 
-- [Tagged source](https://github.com/redis/rueidis/tree/v1.0.79)
-- [Package documentation](https://pkg.go.dev/github.com/redis/rueidis@v1.0.79)
+- [Tagged source](https://github.com/redis/rueidis/tree/v1.0.80)
+- [Package documentation](https://pkg.go.dev/github.com/redis/rueidis@v1.0.80)

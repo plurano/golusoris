@@ -10,6 +10,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly root
 readonly catalogue="$root/docs/upstream/README.md"
 readonly max_rows=64
+readonly max_link_hits=16
 readonly command_timeout="${UPSTREAM_PINS_COMMAND_TIMEOUT:-60s}"
 
 # shellcheck source=/dev/null
@@ -80,6 +81,39 @@ check_snapshot() {
   if [[ "$source" != *"$expected"* ]]; then
     record_failure "${snapshot_file#"$root/"}: Source does not identify $expected"
   fi
+  check_snapshot_links "$snapshot_file" "$expected"
+}
+
+# Links-section tags drift unless checked; regeneration once rewrote only heading, Pinned and Source.
+check_snapshot_links() {
+  local snapshot_file="$1"
+  local expected="$2"
+  local -a drift=()
+  local drift_index
+  local line_number
+  local found
+
+  mapfile -t drift < <(
+    awk -v expected="$expected" -v max_hits="$max_link_hits" '
+      /^## / { in_links = ($0 == "## Links"); next }
+      !in_links { next }
+      {
+        line = $0
+        for (hits = 0; hits < max_hits && match(line, /(github\.com\/[^\/ )]+\/[^\/ )]+\/(tree|blob)\/|pkg\.go\.dev\/[^ )@]+@)v[0-9][^\/ )#]*/); hits++) {
+          tag = substr(line, RSTART, RLENGTH)
+          sub(/^.*(\/(tree|blob)\/|@)/, "", tag)
+          if (tag != expected) {
+            printf "%d\t%s\n", NR, tag
+          }
+          line = substr(line, RSTART + RLENGTH)
+        }
+      }
+    ' "$snapshot_file"
+  )
+  for ((drift_index = 0; drift_index < ${#drift[@]} && drift_index < max_rows; drift_index++)); do
+    IFS=$'\t' read -r line_number found <<<"${drift[$drift_index]}"
+    record_failure "${snapshot_file#"$root/"}:$line_number: Links tag $found, want $expected"
+  done
 }
 
 check_sqlc() {
@@ -154,6 +188,20 @@ check_go() {
     record_failure "log/slog: catalogue $expected, go env GOVERSION $runtime_go"
   fi
 }
+
+# Test entry: the Links check alone, without go or network.
+if [[ "${1:-}" == "--check-snapshot-links" ]]; then
+  if (($# != 3)) || [[ ! -f "$2" ]]; then
+    echo "usage: verify-upstream-pins.sh --check-snapshot-links <existing-file> <version>" >&2
+    exit 2
+  fi
+  check_snapshot_links "$2" "$3"
+  if ((${#failures[@]} > 0)); then
+    printf 'upstream pin verification: %s\n' "${failures[@]:0:max_rows}" >&2
+    exit 1
+  fi
+  exit 0
+fi
 
 mapfile -t rows < <(
   awk -F '|' '
