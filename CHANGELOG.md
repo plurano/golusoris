@@ -15,6 +15,13 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.22.6](https://github.com/plurano/golusoris/compare/v0.22.5...v0.22.6) (2026-11-30)
+
+
+### Bug Fixes
+
+* **httpcache:** reuse a response published after a late cache miss ([#1615](https://github.com/plurano/golusoris/issues/1615)) ([0c9c714](https://github.com/plurano/golusoris/commit/0c9c7142e4dbf00ddf7275f9a46ba295e7857708))
+
 ## [0.22.5](https://github.com/plurano/golusoris/compare/v0.22.4...v0.22.5) (2026-11-30)
 
 
