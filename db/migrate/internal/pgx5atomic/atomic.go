@@ -247,13 +247,33 @@ func (l *lexer) word() string {
 	return ""
 }
 
-// followedBy reports whether the next word after whitespace is want.
+// followedBy reports whether the next word of the same statement, after
+// whitespace and comments, is want; an unterminated comment fails the main scan.
 func (l *lexer) followedBy(want string) bool {
-	rest := strings.TrimLeft(l.src[l.pos:], " \t\r\n\f")
+	probe := lexer{src: l.src, pos: l.pos}
+	if probe.skipGap() != nil {
+		return false
+	}
+	rest := probe.src[probe.pos:]
 	if len(rest) < len(want) || !strings.EqualFold(rest[:len(want)], want) {
 		return false
 	}
-	return len(rest) == len(want) || !isIdentPart(rest[len(want)])
+	return len(rest) == len(want) || !isIdentCont(rest[len(want)])
+}
+
+// skipGap skips whitespace and comments, stopping at a token or semicolon;
+// PostgreSQL reads a comment as whitespace.
+func (l *lexer) skipGap() error {
+	for l.pos < len(l.src) && l.src[l.pos] != ';' {
+		if strings.HasPrefix(l.src[l.pos:], "/*") {
+			if err := l.skipBlockComment(); err != nil {
+				return err
+			}
+		} else if !l.skipTrivia() {
+			return nil
+		}
+	}
+	return nil
 }
 
 func isIdentStart(c byte) bool {
