@@ -149,3 +149,48 @@ func testInvalidation(t *testing.T, client rueidis.Client) {
 		return getErr == nil && value == 3
 	}, time.Second, 10*time.Millisecond, "peer L1 evicted within one second of the Delete")
 }
+
+// admittedReadPause holds every Redis reply far past testL2Timeout, so only the read bound can end the wait.
+const admittedReadPause = 2 * time.Second
+
+// TestRedisL2ReadBoundAdmittedCommand keeps l2_timeout effective on a GET that rueidis sent and Redis has not answered.
+// The default client pipelines through its background writer; DisableCache leaves an idle pipe on the synchronous path.
+func TestRedisL2ReadBoundAdmittedCommand(t *testing.T) {
+	t.Parallel()
+	cases := [...]struct {
+		name   string
+		client func(*testing.T) rueidis.Client
+	}{
+		{name: "pipelined", client: redistest.Start},
+		{name: "synchronous", client: newUncachedRedisClient},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(subtest *testing.T) {
+			subtest.Parallel()
+			requireAdmittedReadBound(subtest, tc.client(subtest))
+		})
+	}
+}
+
+// newUncachedRedisClient starts no background writer, so a lone GET takes the synchronous deadline path.
+func newUncachedRedisClient(t *testing.T) rueidis.Client {
+	t.Helper()
+	client, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{redistest.Addr(t)}, DisableCache: true})
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	return client
+}
+
+// requireAdmittedReadBound pauses every client of the server, then checks that getL2 returns at l2_timeout.
+func requireAdmittedReadBound(t *testing.T, client rueidis.Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), farL2Deadline)
+	defer cancel()
+	pause := client.B().ClientPause().Timeout(admittedReadPause.Milliseconds()).All().Build()
+	require.NoError(t, client.Do(ctx, pause).Error())
+	tt := &TwoTier{l2: redisL2{client: client}, l2Timeout: testL2Timeout}
+	started := time.Now()
+	_, _, err := tt.getL2(ctx, "n:a")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), admittedReadPause/2, "cache/twotier: L2 read waited for the paused reply")
+}
