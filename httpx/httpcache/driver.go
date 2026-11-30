@@ -46,14 +46,31 @@ func openConnection(u *url.URL) (driver.Conn, error) {
 
 const publishStripes = 64
 
-// publications counts successful stores per key stripe so a request can tell a store landed after its lookup.
+// publications numbers successful stores and keeps, per key stripe, the number of the latest one, so a
+// request that snapshots the sequence before its lookup can tell a store landed afterwards. The snapshot
+// is one atomic load; only the miss path hashes the normalized URL key.
 type publications struct {
 	seed    maphash.Seed
+	seq     atomic.Uint64
+	locks   [publishStripes]sync.Mutex
 	stripes [publishStripes]atomic.Uint64
 }
 
-func (p *publications) stripe(key string) *atomic.Uint64 {
-	return &p.stripes[maphash.String(p.seed, key)%publishStripes]
+func (p *publications) index(key string) uint64 {
+	return maphash.String(p.seed, key) % publishStripes
+}
+
+// publish numbers a store under its stripe lock, so each stripe only ever moves to a newer number.
+func (p *publications) publish(key string) {
+	i := p.index(key)
+	p.locks[i].Lock()
+	p.stripes[i].Store(p.seq.Add(1))
+	p.locks[i].Unlock()
+}
+
+// publishedSince reports whether a store on key's stripe was numbered after snapshot.
+func (p *publications) publishedSince(key string, snapshot uint64) bool {
+	return p.stripes[p.index(key)].Load() > snapshot
 }
 
 type connection struct {
@@ -82,7 +99,7 @@ func (c *connection) Set(key string, value []byte) error {
 		return fmt.Errorf("httpcache: set: %w", err)
 	}
 	// The engine writes a URL's refs last, under the normalized URL key, so the bump follows a visible store.
-	c.published.stripe(key).Add(1)
+	c.published.publish(key)
 	return nil
 }
 

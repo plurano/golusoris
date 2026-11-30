@@ -269,7 +269,7 @@ type (
 		credentialed bool
 		done         <-chan struct{} // engine background revalidation derives a new Done channel
 		user         *url.Userinfo
-		publication  *atomic.Uint64
+		lookupURL    *url.URL // stripped URL the engine keyed its lookup on
 		generation   uint64
 		rechecked    atomic.Bool
 	}
@@ -336,8 +336,8 @@ func (c *Cache) roundTrip(req *http.Request, cached, next http.RoundTripper) (*h
 var errLatePublished = errors.New("httpcache: response published after cache miss")
 
 func (c *Cache) lookup(cached http.RoundTripper, stripped *http.Request, state *requestState) (*http.Response, error) {
-	state.publication = c.published.stripe(urlkey.Normalize(stripped.URL))
-	state.generation = state.publication.Load()
+	// One atomic load keeps the hit path free of key normalization; the miss path hashes the key.
+	state.lookupURL, state.generation = stripped.URL, c.published.seq.Load()
 	resp, err := cached.RoundTrip(stripped)
 	if errors.Is(err, errLatePublished) {
 		// A competing caller stored the response after this request missed, so the second lookup serves it.
@@ -358,8 +358,9 @@ func foregroundLookup(req *http.Request, state *requestState) bool {
 
 // latePublished reports, once per request, that a store landed on the request's key stripe after its lookup.
 func (c *Cache) latePublished(req *http.Request, state *requestState) bool {
-	return foregroundLookup(req, state) && state.publication != nil &&
-		state.publication.Load() != state.generation && state.rechecked.CompareAndSwap(false, true)
+	return foregroundLookup(req, state) && state.lookupURL != nil &&
+		c.published.publishedSince(urlkey.Normalize(state.lookupURL), state.generation) &&
+		state.rechecked.CompareAndSwap(false, true)
 }
 
 // detach returns a context the caller cannot cancel, because library revalidation goroutines inherit it.
