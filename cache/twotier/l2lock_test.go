@@ -96,6 +96,54 @@ func TestLoaderFillOrderedBeforeSameKeySet(t *testing.T) {
 	require.Equal(t, gets, stub.getCalls.Load(), "warm read reached L2")
 }
 
+// TestOlderFillRechecksEpochUnderStripeLock keeps a fill that read L2 before a same-key Set from changing L2 after the Set commits.
+func TestOlderFillRechecksEpochUnderStripeLock(t *testing.T) {
+	t.Parallel()
+	armL2LockWatchdog(t)
+	cases := [...]struct {
+		name  string
+		seed  string
+		frame string
+	}{
+		{name: "fill-write", frame: ").setL2IfCurrent("},
+		{name: "repair-delete", seed: "not-json", frame: ").deleteL2IfCurrent("},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(subtest *testing.T) {
+			subtest.Parallel()
+			requireOlderFillKeepsCommittedSet(subtest, tc.seed, tc.frame)
+		})
+	}
+}
+
+// requireOlderFillKeepsCommittedSet parks an unfenced fill after its L2 read, commits Set(2) while the fill waits on the stripe lock, and requires L2 to keep 2.
+func requireOlderFillKeepsCommittedSet(t *testing.T, seed, frame string) {
+	t.Helper()
+	ctx := t.Context()
+	stub := newStubL2()
+	if seed != "" {
+		writePeerL2Value(t, stub, seed)
+	}
+	view := NewTyped[int](newTestTwoTier(t, stub), "n")
+	read, resume, fillHook := blockL2WriteForKey(t, "get", "n:a", seed)
+	stub.afterGet = func(key string, val []byte, _ bool) { fillHook("get", key, val) }
+	entered, release, hook := blockL2Write(t, "set", "2")
+	stub.beforeWrite = hook
+	fill := startL2LockOperation(t, release, func() error { return fillL2LockTestKey(ctx, view) })
+	waitL2LockSignal(t, read, "older fill did not read L2")
+	set := startL2LockOperation(t, release, func() error { return view.Set(ctx, "a", 2) })
+	waitL2LockSignal(t, entered, "same-key Set did not enter L2")
+	resume()
+	fill.requireBlocked(t, "sync.Mutex.Lock", frame)
+	release()
+	set.requireDone(t, "same-key Set did not finish after release")
+	fill.requireDone(t, "older fill did not finish after the Set committed")
+	value, ok, err := stub.Get(ctx, "n:a")
+	require.NoError(t, err)
+	require.True(t, ok, "older fill deleted the committed Set value")
+	require.Equal(t, "2", string(value), "older fill overwrote the committed Set value")
+}
+
 // TestPrefixInvalidationWaitsForInFlightFill protects prefix deletes against older fills.
 func TestPrefixInvalidationWaitsForInFlightFill(t *testing.T) {
 	t.Parallel()
@@ -173,7 +221,7 @@ func TestInFlightDeleteBlocksStaleL1Install(t *testing.T) {
 	stub.afterWrite = hook
 	deleted := startL2LockOperation(t, release, func() error { return view.Delete(ctx, "a") })
 	waitL2LockSignal(t, entered, "Delete did not remove the L2 value")
-	writePeerL2Value(t, stub, "n:a", "2")
+	writePeerL2Value(t, stub, "2")
 
 	first := startL2LockOperation(t, release, func() error { return readCachedL2LockTestKey(ctx, view, "a", 2) })
 	first.requireDone(t, "read during Delete did not finish")
@@ -214,7 +262,7 @@ func TestInFlightPrefixDeleteBlocksStaleL1Install(t *testing.T) {
 			stub.afterWrite = hook
 			deleted := startL2LockOperation(subtest, release, func() error { return view.InvalidatePrefix(ctx, tc.prefix) })
 			waitL2LockSignal(subtest, entered, "prefix delete did not finish its L2 write")
-			writePeerL2Value(subtest, stub, "n:a", "2")
+			writePeerL2Value(subtest, stub, "2")
 
 			first := startL2LockOperation(subtest, release, func() error { return readCachedL2LockTestKey(ctx, view, "a", 2) })
 			first.requireDone(subtest, "read during prefix delete did not finish")
@@ -350,7 +398,7 @@ func TestFencedFillEvictsOlderL1(t *testing.T) {
 			write := startL2LockOperation(subtest, release, func() error { return tc.run(ctx, view) })
 			waitL2LockSignal(subtest, entered, "write did not reach L2")
 			if tc.peerWrite {
-				writePeerL2Value(subtest, stub, "n:a", "2")
+				writePeerL2Value(subtest, stub, "2")
 			}
 			if tc.moveEpoch {
 				moveFencedFillEpoch(subtest, release, view, epoch)
@@ -871,12 +919,12 @@ func TestInterruptedL2WriteClearsPendingRecord(t *testing.T) {
 }
 
 // writePeerL2Value bounds the peer's wait for the stub mutex during a paused write.
-func writePeerL2Value(t *testing.T, stub *stubL2, key, raw string) {
+func writePeerL2Value(t *testing.T, stub *stubL2, raw string) {
 	t.Helper()
 	write := startL2LockOperation(t, nil, func() error {
 		stub.mu.Lock()
 		defer stub.mu.Unlock()
-		stub.data[key] = []byte(raw)
+		stub.data["n:a"] = []byte(raw)
 		return nil
 	})
 	write.requireDone(t, "peer L2 write stalled behind the local L2 write")
