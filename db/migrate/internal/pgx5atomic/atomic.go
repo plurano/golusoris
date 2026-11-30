@@ -134,7 +134,7 @@ func (l *lexer) skipTrivia() bool {
 	case c == ';':
 		l.pos++
 		l.atStart = true
-	case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f':
+	case strings.IndexByte(" \t\n\r\f\v", c) >= 0:
 		l.pos++
 	case strings.HasPrefix(l.src[l.pos:], "--"):
 		l.skipLineComment()
@@ -144,8 +144,9 @@ func (l *lexer) skipTrivia() bool {
 	return true
 }
 
+// skipLineComment skips a -- comment, which ends at a line feed or carriage return.
 func (l *lexer) skipLineComment() {
-	end := strings.IndexByte(l.src[l.pos:], '\n')
+	end := strings.IndexAny(l.src[l.pos:], "\n\r")
 	if end < 0 {
 		l.pos = len(l.src)
 		return

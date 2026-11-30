@@ -56,14 +56,16 @@ func TestHasAtomicStepMarker(t *testing.T) {
 	}
 }
 
+type txControlCase struct {
+	name    string
+	body    string
+	want    string
+	wantErr bool
+}
+
 func TestTopLevelTxControl(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name    string
-		body    string
-		want    string
-		wantErr bool
-	}{
+	checkTxControl(t, []txControlCase{
 		{"plain ddl", "CREATE TABLE t (id int); ALTER TABLE t ADD COLUMN x int;", "", false},
 		{"begin", "BEGIN; CREATE TABLE t (id int); COMMIT;", "BEGIN", false},
 		{"commit late", "CREATE TABLE t (id int);\ncommit;", "COMMIT", false},
@@ -81,6 +83,12 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"prepare statement after comment", "PREPARE /* c */ q AS SELECT 1;", "", false},
 		{"prepare unterminated comment", "PREPARE /* x", "", true},
 		{"prepare lookahead stops at semicolon", "PREPARE;\nTRANSACTION;", "", false},
+		{"vertical tab before commit", "SELECT 1;\vCOMMIT;", "COMMIT", false},
+		{"prepare transaction after vertical tab", "PREPARE\vTRANSACTION 'x';", "PREPARE TRANSACTION", false},
+		{"line comment ends at carriage return", "SELECT 1; -- c\rCOMMIT;", "COMMIT", false},
+		{"prepare transaction after carriage return comment", "PREPARE -- c\rTRANSACTION 'x';", "PREPARE TRANSACTION", false},
+		{"keyword inside carriage return comment", "-- COMMIT;\rSELECT 1;", "", false},
+		{"vertical tab inside string", "SELECT 'a;\vCOMMIT';", "", false},
 		{"do block", "DO $$\nBEGIN\n  PERFORM 1;\nEND\n$$;", "", false},
 		{"tagged dollar", "DO $body$ BEGIN COMMIT; END $body$;", "", false},
 		{"line comment", "-- BEGIN;\nSELECT 1;", "", false},
@@ -99,7 +107,12 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"unterminated comment", "/* x", "", true},
 		{"unterminated dollar", "DO $$ BEGIN", "", true},
 		{"empty", "", "", false},
-	}
+	})
+}
+
+// checkTxControl runs each case through topLevelTxControl as a parallel subtest.
+func checkTxControl(t *testing.T, cases []txControlCase) {
+	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
