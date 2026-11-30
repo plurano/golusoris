@@ -104,8 +104,8 @@ func disallowedL2HookCalls(filename string, src []byte) ([]l2HookCall, error) {
 func l2StubHookFields() map[string]bool {
 	fields := make(map[string]bool)
 	for _, stub := range [...]reflect.Type{reflect.TypeFor[stubL2](), reflect.TypeFor[hookedNoneL2]()} {
-		for i := range stub.NumField() {
-			if field := stub.Field(i); field.Type.Kind() == reflect.Func {
+		for field := range stub.Fields() {
+			if field.Type.Kind() == reflect.Func {
 				fields[field.Name] = true
 			}
 		}
