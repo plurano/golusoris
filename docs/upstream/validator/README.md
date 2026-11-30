@@ -85,5 +85,5 @@ if err != nil {
 
 ## Links
 
-- [Package documentation](https://pkg.go.dev/github.com/go-playground/validator/v10@v10.30.5)
-- [Baked-in validations](https://pkg.go.dev/github.com/go-playground/validator/v10@v10.30.5#hdr-Baked_In_Validators_and_Tags)
+- [Package documentation](https://pkg.go.dev/github.com/go-playground/validator/v10@v10.30.6)
+- [Baked-in validations](https://pkg.go.dev/github.com/go-playground/validator/v10@v10.30.6#hdr-Baked_In_Validators_and_Tags)

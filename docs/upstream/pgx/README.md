@@ -107,5 +107,5 @@ type QueryTracer interface {
 
 ## Links
 
-- [Changelog](https://github.com/jackc/pgx/blob/v5.11.0/CHANGELOG.md)
-- [Package documentation](https://pkg.go.dev/github.com/jackc/pgx/v5@v5.11.0)
+- [Changelog](https://github.com/jackc/pgx/blob/v5.13.0/CHANGELOG.md)
+- [Package documentation](https://pkg.go.dev/github.com/jackc/pgx/v5@v5.13.0)
