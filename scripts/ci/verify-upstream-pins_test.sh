@@ -70,6 +70,29 @@ links_check current.md || fail "current Links tags failed: $(<"$suite_root/err")
 printf '%s\n' "${snapshot_head[@]:0:6}" >"$suite_root/nolinks.md"
 links_check nolinks.md || fail "snapshot without Links failed: $(<"$suite_root/err")"
 
+# A trailing blank or CR on the Links heading must not hide a stale tag.
+printf '%s\n' "${snapshot_head[@]:0:6}" '## Links ' '' \
+	'- [Tagged source](https://github.com/example/c/tree/v1.0.0)' >"$suite_root/trailing.md"
+rc=0
+links_check trailing.md || rc=$?
+((rc == 1)) || fail "stale tag under a Links heading with a trailing blank passed (rc $rc)"
+printf '%s\r\n' "${snapshot_head[@]}" \
+	'- [Tagged source](https://github.com/example/c/tree/v1.0.0)' >"$suite_root/crlf.md"
+rc=0
+links_check crlf.md || rc=$?
+((rc == 1)) || fail "stale tag in a CRLF snapshot passed (rc $rc)"
+
+# Exactly 16 version links on one Links line pass; a stale 17th link fails and is named.
+sixteen="$(printf ' [s](https://github.com/example/c/tree/v1.1.0)%.0s' {1..16})"
+printf '%s\n' "${snapshot_head[@]}" "-$sixteen" >"$suite_root/sixteen.md"
+links_check sixteen.md || fail "16 current Links tags on one line failed: $(<"$suite_root/err")"
+printf '%s\n' "${snapshot_head[@]}" "-$sixteen [x](https://github.com/example/c/tree/v1.0.0)" >"$suite_root/overflow.md"
+rc=0
+links_check overflow.md || rc=$?
+((rc == 1)) || fail "a stale tag after 16 current Links tags passed (rc $rc)"
+grep -Fq 'overflow.md:9: more than 16 version links on one Links line' "$suite_root/err" ||
+	fail "Links line over the limit not named: $(<"$suite_root/err")"
+
 rc=0
 links_check missing.md || rc=$?
 ((rc == 2)) || fail "missing snapshot did not refuse with usage (rc $rc)"

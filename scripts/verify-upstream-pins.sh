@@ -96,11 +96,15 @@ check_snapshot_links() {
 
   mapfile -t drift < <(
     awk -v expected="$expected" -v max_hits="$max_link_hits" '
-      /^## / { in_links = ($0 == "## Links"); next }
+      /^## / { heading = $0; sub(/[ \t\r]+$/, "", heading); in_links = (heading == "## Links"); next }
       !in_links { next }
       {
         line = $0
-        for (hits = 0; hits < max_hits && match(line, /(github\.com\/[^\/ )]+\/[^\/ )]+\/(tree|blob)\/|pkg\.go\.dev\/[^ )@]+@)v[0-9][^\/ )#]*/); hits++) {
+        for (hits = 0; hits <= max_hits && match(line, /(github\.com\/[^\/ )]+\/[^\/ )]+\/(tree|blob)\/|pkg\.go\.dev\/[^ )@]+@)v[0-9][^\/ )#]*/); hits++) {
+          if (hits == max_hits) {
+            printf "%d\tlimit\n", NR
+            break
+          }
           tag = substr(line, RSTART, RLENGTH)
           sub(/^.*(\/(tree|blob)\/|@)/, "", tag)
           if (tag != expected) {
@@ -113,7 +117,11 @@ check_snapshot_links() {
   )
   for ((drift_index = 0; drift_index < ${#drift[@]} && drift_index < max_rows; drift_index++)); do
     IFS=$'\t' read -r line_number found <<<"${drift[$drift_index]}"
-    record_failure "${snapshot_file#"$root/"}:$line_number: Links tag $found, want $expected"
+    if [[ "$found" == "limit" ]]; then
+      record_failure "${snapshot_file#"$root/"}:$line_number: more than $max_link_hits version links on one Links line"
+    else
+      record_failure "${snapshot_file#"$root/"}:$line_number: Links tag $found, want $expected"
+    fi
   done
 }
 
