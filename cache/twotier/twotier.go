@@ -393,14 +393,9 @@ func (t *TwoTier) isCurrentEpoch(epoch uint64) bool {
 	return t.epoch == epoch
 }
 
-// boundL2 keeps a stalled L2 call from holding the fill gate or a fenced read forever.
-func (t *TwoTier) boundL2(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(ctx, t.l2Timeout)
-}
-
-// getL2 bounds one L2 read for a fenced Get or a fill.
+// getL2 bounds the wait for one L2 read reply in Get; the Redis client's pipeline admission stays outside the bound.
 func (t *TwoTier) getL2(ctx context.Context, key string) ([]byte, bool, error) {
-	l2Ctx, cancel := t.boundL2(ctx)
+	l2Ctx, cancel := context.WithTimeout(ctx, t.l2Timeout)
 	defer cancel()
 	raw, ok, err := t.l2.Get(l2Ctx, key)
 	if err != nil {
@@ -411,6 +406,7 @@ func (t *TwoTier) getL2(ctx context.Context, key string) ([]byte, bool, error) {
 
 // setL2IfCurrent fences loader fills superseded before they acquire the write locks.
 // The local write barrier orders this fill before a successful local write returns, and peers can see the L2 change while the barrier waits.
+// It waits under the caller context: a shorter bound would release the gate while Redis may still run the queued SET.
 func (t *TwoTier) setL2IfCurrent(ctx context.Context, key string, raw []byte, epoch uint64) error {
 	stripe := l2StripeIndex(key)
 	defer t.lockL2Key(stripe)()
@@ -418,15 +414,13 @@ func (t *TwoTier) setL2IfCurrent(ctx context.Context, key string, raw []byte, ep
 	if !t.isCurrentEpoch(epoch) {
 		return nil
 	}
-	l2Ctx, cancel := t.boundL2(ctx)
-	defer cancel()
-	if err := t.l2.Set(l2Ctx, key, raw, t.l2TTL); err != nil {
+	if err := t.l2.Set(ctx, key, raw, t.l2TTL); err != nil {
 		return fmt.Errorf("cache/twotier: set current L2 value: %w", err)
 	}
 	return nil
 }
 
-// deleteL2IfCurrent prevents corruption repair from deleting a superseding write.
+// deleteL2IfCurrent prevents corruption repair from deleting a superseding write; it waits under the caller context like setL2IfCurrent.
 func (t *TwoTier) deleteL2IfCurrent(ctx context.Context, key string, epoch uint64) error {
 	stripe := l2StripeIndex(key)
 	defer t.lockL2Key(stripe)()
@@ -434,9 +428,7 @@ func (t *TwoTier) deleteL2IfCurrent(ctx context.Context, key string, epoch uint6
 	if !t.isCurrentEpoch(epoch) {
 		return nil
 	}
-	l2Ctx, cancel := t.boundL2(ctx)
-	defer cancel()
-	if err := t.l2.Del(l2Ctx, key); err != nil {
+	if err := t.l2.Del(ctx, key); err != nil {
 		return fmt.Errorf("cache/twotier: delete current L2 value: %w", err)
 	}
 	return nil

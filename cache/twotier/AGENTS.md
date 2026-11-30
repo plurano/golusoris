@@ -104,8 +104,10 @@ func (s *UserService) Load(ctx context.Context, id string) (*User, error) {
 
 L1 stores live Go value; L2 stores its JSON encoding (Redis is byte
 store, and JSON keeps cache language-agnostic across replicas). Store
-JSON-round-trippable values only. Unfenced Gets delete corrupt L2 values
-and repair through the origin loader.
+JSON-round-trippable values only. Unfenced Get on corrupt L2 value ->
+best-effort repair: attempts delete + refill through origin loader; failed
+step logged, loader value still served; failed delete leaves corrupt entry
+in Redis.
 
 ## Disabled / nil-passthrough mode
 
@@ -119,7 +121,7 @@ no-ops, so call sites never branch on whether caching is configured.
 cache.twotier.l1_ttl = 1m   # positive value overrides L1 entry TTL; 0 inherits memory TTL
 cache.twotier.l2_ttl = 5m   # L2 TTL, 0 = no expiry
 cache.twotier.l2 = redis    # redis (needs rueidis.Client) | none (L1-only)
-cache.twotier.l2_timeout = 2s  # bounds L2 reads in Get and fill or repair writes; Set/Delete/InvalidatePrefix use the caller ctx
+cache.twotier.l2_timeout = 2s  # bounds wait for L2 read reply in Get after client admission; fill/repair writes + Set/Delete/InvalidatePrefix use caller ctx
 cache.twotier.invalidation.enabled = false  # needs pubsub.Bus + l1_ttl > 0
 cache.twotier.invalidation.topic = golusoris.cache.twotier.invalidate
 cache.twotier.invalidation.timeout = 2s
@@ -134,7 +136,7 @@ Fenced-fill evictions during failed write -> same key state and read-through as 
  interface; stub it (see `twotier_test.go`) and use `memory.NewForTest` for L1.
  Cross-replica Redis behaviour lives in `integration_test.go`.
 - Don't rely on invalidation for correctness beyond `l1_ttl` — notices can be lost.
-- Don't treat L2 outage as fatal — `Get` logs and uses the applicable fallback; only `Set`/`Delete` surface L2 errors (caller chose to write).
+- Don't treat L2 outage as fatal — `Get` logs and uses the applicable fallback; only `Set`/`Delete`/`InvalidatePrefix` surface L2 errors (caller chose to write).
 - Don't store values that don't JSON-round-trip — L2 holds JSON, not  live object.
 - Don't cache by floating-point keys — keys are plain strings; format floats
  canonically before keying.

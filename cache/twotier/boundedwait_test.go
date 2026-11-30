@@ -11,10 +11,12 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -93,24 +95,83 @@ func disallowedL2HookCalls(filename string, src []byte) ([]l2HookCall, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cache/twotier: parse test source %s: %w", filename, err)
 	}
-	var calls []l2HookCall
-	ast.Inspect(file, func(node ast.Node) bool {
-		hook, ok := node.(*ast.FuncLit)
-		if !ok || !isL2StubHookType(hook.Type) {
-			return true
-		}
-		ast.Inspect(hook.Body, func(child ast.Node) bool {
-			if call, called := child.(*ast.CallExpr); called {
-				callee := types.ExprString(ast.Unparen(call.Fun))
-				if !isAllowedL2HookCall(callee) {
-					calls = append(calls, l2HookCall{position: files.PositionFor(call.Pos(), false), callee: callee})
-				}
+	scan := l2HookScan{files: files, fields: l2StubHookFields(), checked: make(map[*ast.FuncLit]bool)}
+	ast.Inspect(file, scan.visit)
+	return scan.calls, nil
+}
+
+// l2StubHookFields names the func fields of the L2 test stubs so a new hook field is checked without a guard edit.
+func l2StubHookFields() map[string]bool {
+	fields := make(map[string]bool)
+	for _, stub := range [...]reflect.Type{reflect.TypeFor[stubL2](), reflect.TypeFor[hookedNoneL2]()} {
+		for i := range stub.NumField() {
+			if field := stub.Field(i); field.Type.Kind() == reflect.Func {
+				fields[field.Name] = true
 			}
-			return true
-		})
-		return false
+		}
+	}
+	return fields
+}
+
+type l2HookScan struct {
+	files   *token.FileSet
+	fields  map[string]bool
+	checked map[*ast.FuncLit]bool
+	calls   []l2HookCall
+}
+
+// visit finds hook literals by stub signature or by the stub field they are assigned to.
+func (s *l2HookScan) visit(node ast.Node) bool {
+	switch hook := node.(type) {
+	case *ast.AssignStmt:
+		s.checkAssignedHooks(hook)
+	case *ast.KeyValueExpr:
+		if field, ok := hook.Key.(*ast.Ident); ok && s.fields[field.Name] {
+			s.checkHookExpr(hook.Value)
+		}
+	case *ast.FuncLit:
+		if isL2StubHookType(hook.Type) {
+			s.check(hook)
+		}
+		return !s.checked[hook]
+	}
+	return true
+}
+
+// checkAssignedHooks pairs each stub hook field target with its assigned value.
+func (s *l2HookScan) checkAssignedHooks(assign *ast.AssignStmt) {
+	if len(assign.Lhs) != len(assign.Rhs) {
+		return
+	}
+	for i, target := range assign.Lhs {
+		if field, ok := ast.Unparen(target).(*ast.SelectorExpr); ok && s.fields[field.Sel.Name] {
+			s.checkHookExpr(assign.Rhs[i])
+		}
+	}
+}
+
+// checkHookExpr checks a hook value only when it is an inline literal.
+func (s *l2HookScan) checkHookExpr(value ast.Expr) {
+	if hook, ok := ast.Unparen(value).(*ast.FuncLit); ok {
+		s.check(hook)
+	}
+}
+
+// check records each call outside the allow-list in one hook body once.
+func (s *l2HookScan) check(hook *ast.FuncLit) {
+	if s.checked[hook] {
+		return
+	}
+	s.checked[hook] = true
+	ast.Inspect(hook.Body, func(child ast.Node) bool {
+		if call, called := child.(*ast.CallExpr); called {
+			callee := types.ExprString(ast.Unparen(call.Fun))
+			if !isAllowedL2HookCall(callee) {
+				s.calls = append(s.calls, l2HookCall{position: s.files.PositionFor(call.Pos(), false), callee: callee})
+			}
+		}
+		return true
 	})
-	return calls, nil
 }
 
 // isL2StubHookType matches the stub signature with grouped, separate, or unnamed parameters.
@@ -134,7 +195,8 @@ func isL2StubHookType(signature *ast.FuncType) bool {
 // isAllowedL2HookCall limits the hook to the calls the current stubs need.
 func isAllowedL2HookCall(callee string) bool {
 	switch callee {
-	case "tryStaleL1Install", "exitOnce.Do", "string", "signal", "fillHook":
+	case "tryStaleL1Install", "exitOnce.Do", "string", "signal", "fillHook", "signalGet", "signalOld", "match",
+		"ctx.Done", "ctx.Err":
 		return true
 	default:
 		return false
@@ -205,16 +267,30 @@ func callsL2LockHelper(body *ast.BlockStmt, helpers map[string]bool) bool {
 	found := false
 	ast.Inspect(body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
-			switch callee := ast.Unparen(call.Fun).(type) {
-			case *ast.Ident:
-				found = found || helpers[callee.Name]
-			case *ast.SelectorExpr:
-				found = found || helpers[callee.Sel.Name]
-			}
+			found = helpers[l2LockCalleeName(call.Fun)]
 		}
 		return !found
 	})
 	return found
+}
+
+// l2LockCalleeName names a called function or method, looking through one explicit generic instantiation.
+func l2LockCalleeName(fun ast.Expr) string {
+	callee := ast.Unparen(fun)
+	switch generic := callee.(type) {
+	case *ast.IndexExpr:
+		callee = ast.Unparen(generic.X)
+	case *ast.IndexListExpr:
+		callee = ast.Unparen(generic.X)
+	}
+	switch named := callee.(type) {
+	case *ast.Ident:
+		return named.Name
+	case *ast.SelectorExpr:
+		return named.Sel.Name
+	default:
+		return ""
+	}
 }
 
 // startsWithL2LockWatchdog accepts a watchdog call before setup starts.
@@ -784,6 +860,14 @@ func helper(t *testing.T) {
 	workerHelper(t)
 }
 `
+	const genericPlanted = `package twotier
+func TestGenericPlanted(t *testing.T) {
+	runLockCase[int](t)
+}
+func TestGenericPairPlanted(t *testing.T) {
+	cases.runPairCase[int, string](t)
+}
+`
 	const clean = `package twotier
 func TestClean(t *testing.T) {
 	t.Parallel()
@@ -793,18 +877,31 @@ func TestClean(t *testing.T) {
 func workerHelper(t *testing.T) {
 	startL2LockOperation(t, nil, run)
 }
+func runLockCase[V any](t *testing.T) {
+	startL2LockOperation(t, nil, run)
+}
+func runPairCase[K, V any](t *testing.T) {
+	workerHelper(t)
+}
 `
 	findings, err := missingL2LockWatchdogs([]boundedWaitTestSource{
 		{name: "planted_test.go", data: []byte(planted)},
 		{name: "helper_planted_test.go", data: []byte(helperPlanted)},
+		{name: "generic_planted_test.go", data: []byte(genericPlanted)},
 		{name: "clean_test.go", data: []byte(clean)},
 	})
 	require.NoError(t, err)
-	require.Len(t, findings, 2)
-	require.Equal(t, "planted_test.go:2:1", findings[0].position.String())
-	require.Equal(t, "TestPlanted", findings[0].name)
-	require.Equal(t, "helper_planted_test.go:2:1", findings[1].position.String())
-	require.Equal(t, "TestHelperPlanted", findings[1].name)
+	want := [...]struct{ position, name string }{
+		{"planted_test.go:2:1", "TestPlanted"},
+		{"helper_planted_test.go:2:1", "TestHelperPlanted"},
+		{"generic_planted_test.go:2:1", "TestGenericPlanted"},
+		{"generic_planted_test.go:5:1", "TestGenericPairPlanted"},
+	}
+	require.Len(t, findings, len(want))
+	for i, finding := range findings {
+		require.Equal(t, want[i].position, finding.position.String())
+		require.Equal(t, want[i].name, finding.name)
+	}
 }
 
 // TestL2StubHooksOnlyCallAllowedFunctionsFixtures plants direct and nested test failures.
@@ -822,17 +919,39 @@ func test() {
 		signal()
 		<-blocked
 	}
+	stub.ctxWait = func(ctx context.Context, op, key string) error {
+		t.Fatal("worker failed")
+		return nil
+	}
+	held.ctxWait = func(ctx context.Context, op, key string) error {
+		if !match(op, key) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return nil
+		}
+	}
+	failing := &stubL2{beforeGet: func(string) error {
+		require.Fail(t, "worker failed")
+		return nil
+	}}
 }
 `
 	calls, err := disallowedL2HookCalls("fixture_test.go", []byte(source))
 	require.NoError(t, err)
-	require.Len(t, calls, 2)
-	require.Equal(t, "fixture_test.go", calls[0].position.Filename)
-	require.Equal(t, 4, calls[0].position.Line)
-	require.Equal(t, "waitL2LockSignal", calls[0].callee)
-	require.Equal(t, "fixture_test.go", calls[1].position.Filename)
-	require.Equal(t, 7, calls[1].position.Line)
-	require.Equal(t, "t.Fatal", calls[1].callee)
+	want := [...]struct {
+		line   int
+		callee string
+	}{{4, "waitL2LockSignal"}, {7, "t.Fatal"}, {14, "t.Fatal"}, {29, "require.Fail"}}
+	require.Len(t, calls, len(want))
+	for i, call := range calls {
+		require.Equal(t, "fixture_test.go", call.position.Filename)
+		require.Equal(t, want[i].line, call.position.Line)
+		require.Equal(t, want[i].callee, call.callee)
+	}
 }
 
 // TestL2LockWatchdogExpires verifies that expiry names the blocked test and includes its stacks.
@@ -853,18 +972,22 @@ func TestL2LockWatchdogExpires(t *testing.T) {
 	})
 }
 
-// TestL2LockWatchdogStopsAtCleanup proves a completed subtest cannot trigger expiry.
-//
-//nolint:tparallel // The parent must observe the subtest after its cleanup finishes.
+// l2LockWatchdogQuiet is the bubble time a stopped watchdog must stay silent, far past its 1 s deadline.
+const l2LockWatchdogQuiet = time.Hour
+
+// TestL2LockWatchdogStopsAtCleanup proves a completed test cannot trigger expiry.
+// The bubble clock holds while the test body runs, so a scheduler stall cannot fire the watchdog before cleanup.
 func TestL2LockWatchdogStopsAtCleanup(t *testing.T) {
 	t.Parallel()
 	expired := make(chan string, 1)
-	t.Run("completed", func(subtest *testing.T) {
-		armL2LockWatchdogFor(subtest, time.Second, func(message string) { expired <- message })
+	synctest.Test(t, func(bubble *testing.T) {
+		// Cleanups run last-in first-out, so this wait starts after the watchdog's timer.Stop.
+		bubble.Cleanup(func() { time.Sleep(l2LockWatchdogQuiet) })
+		armL2LockWatchdogFor(bubble, time.Second, func(message string) { expired <- message })
 	})
 	select {
 	case message := <-expired:
 		t.Fatalf("cache/twotier: watchdog expired after cleanup: %s", message)
-	case <-time.After(1500 * time.Millisecond):
+	default:
 	}
 }

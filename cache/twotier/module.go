@@ -33,7 +33,7 @@ const (
 // defaultBroadcastTimeout bounds one invalidation publish.
 const defaultBroadcastTimeout = 2 * time.Second
 
-// defaultL2Timeout bounds one L2 read in Get or one fill or repair write.
+// defaultL2Timeout bounds the wait for one L2 read reply in Get.
 const defaultL2Timeout = 2 * time.Second
 
 // errEmptyPrefix keeps empty-prefix refusals identifiable across tiers.
@@ -46,7 +46,7 @@ var errEmptyPrefix = errors.New("cache/twotier: refusing to scan-delete an empty
 //	cache.twotier.l1_ttl = 1m   # L1 (in-process) TTL, 0 = inherit otter default
 //	cache.twotier.l2_ttl = 5m   # L2 (redis) TTL, 0 = no expiry
 //	cache.twotier.l2 = redis    # redis | none (L1-only)
-//	cache.twotier.l2_timeout = 2s  # bound per L2 read in Get and per fill or repair write
+//	cache.twotier.l2_timeout = 2s  # bound per L2 read reply in Get
 //	cache.twotier.invalidation.enabled = false  # cross-replica L1 eviction
 //	cache.twotier.invalidation.topic = golusoris.cache.twotier.invalidate
 //	cache.twotier.invalidation.timeout = 2s     # bound per broadcast
@@ -59,9 +59,9 @@ type Options struct {
 	L2TTL time.Duration `koanf:"l2_ttl"`
 	// L2 selects the distributed tier: [L2Redis] (default) or [L2None].
 	L2 string `koanf:"l2"`
-	// L2Timeout bounds each L2 read in Get and each L2 write or delete that a
-	// fill or corruption repair makes. 0 means the default 2s. Set, Delete and
-	// InvalidatePrefix use the caller context.
+	// L2Timeout bounds the wait for each L2 read reply in Get once the Redis
+	// client admits the command. 0 means the default 2s. Fill and corruption
+	// repair writes, Set, Delete and InvalidatePrefix use the caller context.
 	L2Timeout time.Duration `koanf:"l2_timeout"`
 	// Invalidation configures cross-replica L1 eviction.
 	Invalidation InvalidationOptions `koanf:"invalidation"`
