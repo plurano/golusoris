@@ -33,6 +33,12 @@ const (
 // defaultBroadcastTimeout bounds one invalidation publish.
 const defaultBroadcastTimeout = 2 * time.Second
 
+// defaultL2Timeout bounds the wait for one L2 read reply in Get.
+const defaultL2Timeout = 2 * time.Second
+
+// errEmptyPrefix keeps empty-prefix refusals identifiable across tiers.
+var errEmptyPrefix = errors.New("cache/twotier: refusing to scan-delete an empty prefix")
+
 // Options tunes the two-tier cache.
 //
 // Config key prefix: cache.twotier.*
@@ -40,6 +46,7 @@ const defaultBroadcastTimeout = 2 * time.Second
 //	cache.twotier.l1_ttl = 1m   # L1 (in-process) TTL, 0 = inherit otter default
 //	cache.twotier.l2_ttl = 5m   # L2 (redis) TTL, 0 = no expiry
 //	cache.twotier.l2 = redis    # redis | none (L1-only)
+//	cache.twotier.l2_timeout = 2s  # bound per L2 read reply in Get
 //	cache.twotier.invalidation.enabled = false  # cross-replica L1 eviction
 //	cache.twotier.invalidation.topic = golusoris.cache.twotier.invalidate
 //	cache.twotier.invalidation.timeout = 2s     # bound per broadcast
@@ -52,6 +59,10 @@ type Options struct {
 	L2TTL time.Duration `koanf:"l2_ttl"`
 	// L2 selects the distributed tier: [L2Redis] (default) or [L2None].
 	L2 string `koanf:"l2"`
+	// L2Timeout bounds the wait for each L2 read reply in Get once the Redis
+	// client admits the command. 0 means the default 2s. Fill and corruption
+	// repair writes, Set, Delete and InvalidatePrefix use the caller context.
+	L2Timeout time.Duration `koanf:"l2_timeout"`
 	// Invalidation configures cross-replica L1 eviction.
 	Invalidation InvalidationOptions `koanf:"invalidation"`
 }
@@ -73,6 +84,7 @@ func defaultOptions() Options {
 		L1TTL:        time.Minute,
 		L2TTL:        5 * time.Minute,
 		L2:           L2Redis,
+		L2Timeout:    defaultL2Timeout,
 		Invalidation: InvalidationOptions{Topic: DefaultInvalidationTopic, Timeout: defaultBroadcastTimeout},
 	}
 }
@@ -100,7 +112,7 @@ func (noneL2) Del(context.Context, string) error                        { return
 // DelPrefix refuses an empty prefix exactly like the Redis tier.
 func (noneL2) DelPrefix(_ context.Context, prefix string) error {
 	if prefix == "" {
-		return errors.New("cache/twotier: refusing to scan-delete an empty prefix")
+		return errEmptyPrefix
 	}
 	return nil
 }
@@ -176,7 +188,7 @@ func runBoundedScan(maxRounds int, fn scanRoundFunc) error {
 // keyspace, which is never what a typed view wants.
 func (r redisL2) DelPrefix(ctx context.Context, prefix string) error {
 	if prefix == "" {
-		return errors.New("cache/twotier: refusing to scan-delete an empty prefix")
+		return errEmptyPrefix
 	}
 	seen := make(map[string]struct{})
 	for _, node := range r.client.Nodes() {
@@ -265,12 +277,18 @@ func New(l1 *memory.Cache, opts Options, logger *slog.Logger, options ...Option)
 	if err != nil {
 		return nil, err
 	}
+	l2Timeout, err := resolveL2Timeout(opts.L2Timeout)
+	if err != nil {
+		return nil, err
+	}
 	tt := &TwoTier{
 		l1:               l1,
 		l2:               tier,
+		l1Only:           opts.L2 == L2None,
 		logger:           logger,
 		l1TTL:            opts.L1TTL,
 		l2TTL:            opts.L2TTL,
+		l2Timeout:        l2Timeout,
 		group:            singleflight.New[flightKey, []byte](),
 		origin:           rand.Text(),
 		broadcaster:      broadcaster,
@@ -314,6 +332,17 @@ func resolveL2(mode string, client rueidis.Client) (l2, error) {
 	default:
 		return nil, fmt.Errorf("cache/twotier: unknown l2 %q (want %s or %s)", mode, L2Redis, L2None)
 	}
+}
+
+// resolveL2Timeout applies the default bound and refuses a negative one.
+func resolveL2Timeout(timeout time.Duration) (time.Duration, error) {
+	if timeout < 0 {
+		return 0, errors.New("cache/twotier: l2_timeout must not be negative")
+	}
+	if timeout == 0 {
+		return defaultL2Timeout, nil
+	}
+	return timeout, nil
 }
 
 func resolveInvalidation(opts Options, broadcaster Broadcaster) (Broadcaster, time.Duration, error) {
