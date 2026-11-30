@@ -32,6 +32,7 @@ other golang-migrate database URL whose driver program registers.
 - SQLite lives in `db/migrate/sqlite`, own package, so PostgreSQL-only
   programs do not link SQLite driver. Opens own connection with `db/sqlite`
   pragmas (`URL`); refuses `:memory:` and read-only databases.
+- Clean db past newest source version -> `Up` skips + warns (rolling upgrade/rollback); dirty db, version gap below newest, or joined unlock failure -> error. `Open` walks source once (bounded, `maxSourceVersions`).
 
 ## Pinned upstream
 

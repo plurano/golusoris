@@ -45,7 +45,6 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // registers pgx5 scheme
 	_ "github.com/golang-migrate/migrate/v4/source/file"     // registers the file:// source for Options.Path
-	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/fx"
 
@@ -83,11 +82,20 @@ func (o Options) WithFS(f fs.FS) Options {
 type Migrator struct {
 	m      *migrate.Migrate
 	logger *slog.Logger
+	// latest is the newest source version; hasLatest is false for an empty source.
+	latest    uint
+	hasLatest bool
 }
 
-// Up runs all pending migrations. ErrNoChange is treated as success.
+// Up runs all pending migrations. ErrNoChange is treated as success. A clean
+// database already past the newest source version is left as it is with a
+// warning, so the previous release still starts during a rolling upgrade or
+// rollback.
 func (m *Migrator) Up() error {
 	if err := m.m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+		if m.toleratesNewer(err) {
+			return nil
+		}
 		return fmt.Errorf("db/migrate: up: %w", err)
 	}
 	m.logger.Info("db/migrate: up complete")
@@ -242,23 +250,23 @@ func Open(opts Options, databaseURL string, logger *slog.Logger) (*Migrator, err
 	if path == "" {
 		path = "migrations"
 	}
-	var (
-		m   *migrate.Migrate
-		err error
-	)
-	if opts.FS != nil {
-		src, ferr := iofs.New(opts.FS, path)
-		if ferr != nil {
-			return nil, fmt.Errorf("db/migrate: iofs source: %w", ferr)
-		}
-		m, err = migrate.NewWithSourceInstance("iofs", src, databaseURL)
-	} else {
-		m, err = migrate.New(fileSourceURL(path), databaseURL)
-	}
+	src, err := openSource(opts.FS, path)
 	if err != nil {
-		return nil, fmt.Errorf("db/migrate: open: %w", err)
+		return nil, err
 	}
-	return &Migrator{m: m, logger: logger}, nil
+	latest, hasLatest, err := latestVersion(src)
+	if err != nil {
+		return nil, errors.Join(err, src.Close())
+	}
+	name := "file"
+	if opts.FS != nil {
+		name = "iofs"
+	}
+	m, err := migrate.NewWithSourceInstance(name, src, databaseURL)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("db/migrate: open: %w", err), src.Close())
+	}
+	return &Migrator{m: m, logger: logger, latest: latest, hasLatest: hasLatest}, nil
 }
 
 // fileSourceURL builds the URL golang-migrate's file source parses. It joins
