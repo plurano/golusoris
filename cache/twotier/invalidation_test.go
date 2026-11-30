@@ -1032,6 +1032,7 @@ func TestNew_ValidatesModesAndInvalidation(t *testing.T) {
 		"broadcaster without enabled": {opts: Options{L2: L2None, L1TTL: time.Minute}, options: []Option{WithBroadcaster(broadcaster)}},
 		"enabled without L1 TTL":      {opts: Options{L2: L2None, Invalidation: enabled}, options: []Option{WithBroadcaster(broadcaster)}},
 		"negative broadcast timeout":  {opts: Options{L2: L2None, L1TTL: time.Minute, Invalidation: InvalidationOptions{Enabled: true, Timeout: -time.Second}}, options: []Option{WithBroadcaster(broadcaster)}},
+		"negative l2 timeout":         {opts: Options{L2: L2None, L2Timeout: -time.Nanosecond}},
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1045,7 +1046,11 @@ func TestNew_ValidatesModesAndInvalidation(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, tt.l1Only)
 	require.Equal(t, defaultBroadcastTimeout, tt.broadcastTimeout)
+	require.Equal(t, defaultL2Timeout, tt.l2Timeout)
 	require.NotEmpty(t, tt.origin)
+	bounded, err := New(l1, Options{L2: L2None, L2Timeout: 150 * time.Millisecond}, logger)
+	require.NoError(t, err)
+	require.Equal(t, 150*time.Millisecond, bounded.l2Timeout)
 	redisCache, err := New(l1, Options{L2: L2Redis}, logger, WithRedis(typedNilClient{}))
 	require.NoError(t, err)
 	require.False(t, redisCache.l1Only)

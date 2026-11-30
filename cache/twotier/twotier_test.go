@@ -36,6 +36,7 @@ type stubL2 struct {
 	afterGet       func(key string, val []byte, ok bool)
 	beforeWrite    func(op, key string, val []byte)
 	afterWrite     func(op, key string, val []byte)
+	ctxWait        func(ctx context.Context, op, key string) error
 }
 
 func newStubL2() *stubL2 { return &stubL2{data: make(map[string][]byte)} }
@@ -43,8 +44,13 @@ func newStubL2() *stubL2 { return &stubL2{data: make(map[string][]byte)} }
 var errStub = errors.New("stub l2 failure")
 
 // Get runs the read hooks outside the mutex so paused reads do not block writes.
-func (s *stubL2) Get(_ context.Context, key string) ([]byte, bool, error) {
+func (s *stubL2) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	s.getCalls.Add(1)
+	if s.ctxWait != nil {
+		if err := s.ctxWait(ctx, "get", key); err != nil {
+			return nil, false, err
+		}
+	}
 	if s.beforeGet != nil {
 		if err := s.beforeGet(key); err != nil {
 			return nil, false, err
@@ -63,8 +69,13 @@ func (s *stubL2) Get(_ context.Context, key string) ([]byte, bool, error) {
 }
 
 // Set lets tests pause on either side of the stub data change.
-func (s *stubL2) Set(_ context.Context, key string, val []byte, _ time.Duration) error {
+func (s *stubL2) Set(ctx context.Context, key string, val []byte, _ time.Duration) error {
 	s.setCalls.Add(1)
+	if s.ctxWait != nil {
+		if err := s.ctxWait(ctx, "set", key); err != nil {
+			return err
+		}
+	}
 	if s.failSet {
 		return errStub
 	}
@@ -84,8 +95,13 @@ func (s *stubL2) Set(_ context.Context, key string, val []byte, _ time.Duration)
 }
 
 // Del allows tests to pause key deletion before it changes stub state.
-func (s *stubL2) Del(_ context.Context, key string) error {
+func (s *stubL2) Del(ctx context.Context, key string) error {
 	s.delCalls.Add(1)
+	if s.ctxWait != nil {
+		if err := s.ctxWait(ctx, "del", key); err != nil {
+			return err
+		}
+	}
 	if s.failDel {
 		return errStub
 	}
@@ -137,11 +153,12 @@ func newTestTwoTier(t *testing.T, l2 l2) *TwoTier {
 		t.Fatalf("memory.NewForTest: %v", err)
 	}
 	return &TwoTier{
-		l1:     l1,
-		l2:     l2,
-		logger: slog.New(slog.DiscardHandler),
-		l2TTL:  time.Minute,
-		group:  singleflight.New[flightKey, []byte](),
+		l1:        l1,
+		l2:        l2,
+		logger:    slog.New(slog.DiscardHandler),
+		l2TTL:     time.Minute,
+		l2Timeout: defaultL2Timeout,
+		group:     singleflight.New[flightKey, []byte](),
 	}
 }
 

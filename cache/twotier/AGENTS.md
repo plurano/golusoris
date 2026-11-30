@@ -119,12 +119,13 @@ no-ops, so call sites never branch on whether caching is configured.
 cache.twotier.l1_ttl = 1m   # positive value overrides L1 entry TTL; 0 inherits memory TTL
 cache.twotier.l2_ttl = 5m   # L2 TTL, 0 = no expiry
 cache.twotier.l2 = redis    # redis (needs rueidis.Client) | none (L1-only)
+cache.twotier.l2_timeout = 2s  # bounds L2 reads in Get and fill or repair writes; Set/Delete/InvalidatePrefix use the caller ctx
 cache.twotier.invalidation.enabled = false  # needs pubsub.Bus + l1_ttl > 0
 cache.twotier.invalidation.topic = golusoris.cache.twotier.invalidate
 cache.twotier.invalidation.timeout = 2s
 ```
 
-Negative TTLs, unknown `l2`, missing Redis client or bus fail module construction. Failed explicit Set/Delete L2 write -> keep L1 entries except fenced-fill evictions.
+Negative TTLs or `l2_timeout`, unknown `l2`, missing Redis client or bus fail module construction. Failed explicit Set/Delete L2 write -> keep L1 entries except fenced-fill evictions.
 Fenced-fill evictions during failed write -> same key state and read-through as L1 TTL or capacity eviction. Successful mutation fences older in-flight loader cache writes.
 
 ## Don't

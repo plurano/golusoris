@@ -106,6 +106,7 @@ type TwoTier struct {
 	logger           *slog.Logger
 	l1TTL            time.Duration
 	l2TTL            time.Duration
+	l2Timeout        time.Duration
 	l2Order          [l2StripeCount]sync.Mutex
 	l2Prefix         sync.RWMutex
 	l2FillGate       sync.RWMutex
@@ -215,7 +216,7 @@ func (t *Typed[V]) currentL1(key string) (V, bool) {
 
 // getFenced reads L2 outside singleflight so a pending write can be observed ahead of an older flight.
 func (t *Typed[V]) getFenced(ctx context.Context, key string, snapshot l1ReadSnapshot[V], loader Loader[V]) (V, error) {
-	raw, ok, err := t.tt.l2.Get(ctx, key)
+	raw, ok, err := t.tt.getL2(ctx, key)
 	if err != nil {
 		t.tt.logger.WarnContext(ctx, "cache/twotier: fenced L2 get failed", slog.String("key", key), slog.Any("error", err))
 		if cached, warm := t.currentL1(key); warm {
@@ -287,7 +288,7 @@ func (t *TwoTier) fillFenced(key string) bool {
 // populating L2 on an origin hit. It returns the JSON bytes so L1 can be
 // back-filled by the caller after the assertion succeeds.
 func (t *Typed[V]) load(ctx context.Context, key string, epoch uint64, loader Loader[V]) ([]byte, error) {
-	if raw, ok, err := t.tt.l2.Get(ctx, key); err != nil {
+	if raw, ok, err := t.tt.getL2(ctx, key); err != nil {
 		t.tt.logger.WarnContext(ctx, "cache/twotier: L2 get failed, falling through", slog.Any("error", err))
 	} else if ok {
 		var cached V
@@ -392,6 +393,22 @@ func (t *TwoTier) isCurrentEpoch(epoch uint64) bool {
 	return t.epoch == epoch
 }
 
+// boundL2 keeps a stalled L2 call from holding the fill gate or a fenced read forever.
+func (t *TwoTier) boundL2(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, t.l2Timeout)
+}
+
+// getL2 bounds one L2 read for a fenced Get or a fill.
+func (t *TwoTier) getL2(ctx context.Context, key string) ([]byte, bool, error) {
+	l2Ctx, cancel := t.boundL2(ctx)
+	defer cancel()
+	raw, ok, err := t.l2.Get(l2Ctx, key)
+	if err != nil {
+		return nil, false, fmt.Errorf("cache/twotier: L2 get: %w", err)
+	}
+	return raw, ok, nil
+}
+
 // setL2IfCurrent fences loader fills superseded before they acquire the write locks.
 // The local write barrier orders this fill before a successful local write returns, and peers can see the L2 change while the barrier waits.
 func (t *TwoTier) setL2IfCurrent(ctx context.Context, key string, raw []byte, epoch uint64) error {
@@ -401,7 +418,9 @@ func (t *TwoTier) setL2IfCurrent(ctx context.Context, key string, raw []byte, ep
 	if !t.isCurrentEpoch(epoch) {
 		return nil
 	}
-	if err := t.l2.Set(ctx, key, raw, t.l2TTL); err != nil {
+	l2Ctx, cancel := t.boundL2(ctx)
+	defer cancel()
+	if err := t.l2.Set(l2Ctx, key, raw, t.l2TTL); err != nil {
 		return fmt.Errorf("cache/twotier: set current L2 value: %w", err)
 	}
 	return nil
@@ -415,7 +434,9 @@ func (t *TwoTier) deleteL2IfCurrent(ctx context.Context, key string, epoch uint6
 	if !t.isCurrentEpoch(epoch) {
 		return nil
 	}
-	if err := t.l2.Del(ctx, key); err != nil {
+	l2Ctx, cancel := t.boundL2(ctx)
+	defer cancel()
+	if err := t.l2.Del(l2Ctx, key); err != nil {
 		return fmt.Errorf("cache/twotier: delete current L2 value: %w", err)
 	}
 	return nil
