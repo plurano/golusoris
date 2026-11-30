@@ -248,12 +248,46 @@ func (l *lexer) skipQuoted(q byte, backslash bool) error {
 			l.pos += 2
 		case c == q:
 			l.pos++
-			return nil
+			if !l.continued(q) {
+				return nil
+			}
 		default:
 			l.pos++
 		}
 	}
 	return fmt.Errorf("atomic step: unterminated %c quote", q)
+}
+
+// continued moves past a quote that resumes the literal after whitespace with a
+// newline (PostgreSQL quotecontinue); the literal keeps its escape mode.
+func (l *lexer) continued(q byte) bool {
+	if q != '\'' {
+		return false
+	}
+	newline := false
+	i := l.pos
+	for i < len(l.src) {
+		c := l.src[i]
+		switch {
+		case c == '\n' || c == '\r':
+			newline = true
+			i++
+		case strings.IndexByte(" \t\f\v", c) >= 0:
+			i++
+		case strings.HasPrefix(l.src[i:], "--"):
+			end := strings.IndexAny(l.src[i:], "\n\r")
+			if end < 0 {
+				return false
+			}
+			i += end
+		case c == q && newline:
+			l.pos = i + 1
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // skipDollar skips a $tag$ ... $tag$ body; a $1 parameter is one character.

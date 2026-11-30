@@ -125,6 +125,18 @@ func TestTopLevelTxControl(t *testing.T) {
 	})
 }
 
+// TestTopLevelTxControlStringContinuation follows PostgreSQL 17 scan.l quotecontinue.
+func TestTopLevelTxControlStringContinuation(t *testing.T) {
+	t.Parallel()
+	checkTxControl(t, []txControlCase{
+		{"continued E string hides commit", "SELECT E'x'\n'a\\'text';\nCOMMIT;\nSELECT 'tail'; --'\n", "COMMIT", false},
+		{"continued E string keeps escapes", "SELECT E'x'\n'a\\'; COMMIT; --';", "", false},
+		{"continued E string across comments", "SELECT E'x' -- note\r\n\t -- c\r 'a\\'; COMMIT; --';", "", false},
+		{"continued plain string keeps backslash literal", "SELECT 'x'\n'a\\'; COMMIT; --'", "COMMIT", false},
+		{"string without newline does not continue", "SELECT E'x' 'a\\'; COMMIT; --'", "COMMIT", false},
+	})
+}
+
 // checkTxControl runs each case through topLevelTxControl as a parallel subtest.
 func checkTxControl(t *testing.T, cases []txControlCase) {
 	t.Helper()
