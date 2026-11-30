@@ -33,11 +33,13 @@ other golang-migrate database URL whose driver program registers.
   programs do not link SQLite driver. Opens own connection with `db/sqlite`
   pragmas (`URL`); refuses `:memory:` and read-only databases.
 - Clean db past newest source version -> `Up` skips + warns (rolling upgrade/rollback); dirty db, version gap below newest, or joined unlock failure -> error. `Open` walks source once (bounded, `maxSourceVersions`).
+- `Options.AtomicStep` (code only, `koanf:"-"`): `Open` uses vendored `internal/pgx5atomic` with `x-atomic-step=true`. File whose leading comments carry `-- migrate:atomic-step` + clean version write = one transaction; failure leaves previous version clean. pgx5:// only; other scheme refused, error never echoes URL. Drop copy once upstream ships option (#1619).
 
 ## Pinned upstream
 
 - `golang-migrate/migrate/v4` v4.20.1 (`go.mod`)
 - pgx/v5 driver: `github.com/golang-migrate/migrate/v4/database/pgx/v5`
+- Atomic-step driver: `internal/pgx5atomic`, vendored v4.20.1 `database/pgx/v5` (MIT via `REUSE.toml`); rules: `internal/pgx5atomic/AGENTS.md`.
 - SQLite driver (`db/migrate/sqlite`): `github.com/golang-migrate/migrate/v4/database/sqlite` (modernc.org/sqlite)
 
 ## Don't
