@@ -14,8 +14,10 @@ framework pins. These snapshots keep generated suggestions on the selected API.
 
 **How to update:** The merge train runs `scripts/ci/regenerate.py write` to
 regenerate module pin strings in the table and matching snapshot headings,
-`Pinned` lines, and `Source` tags. Review the exact selected upstream tag and
-edit curated “Changes since” prose by hand; regeneration leaves it untouched.
+`Pinned` lines, `Source` tags, and GitHub tree/blob and pkg.go.dev link tags
+in each snapshot's `## Links` section; the verifier fails on a stale Links tag.
+Review the exact selected upstream tag and edit curated “Changes since” prose by
+hand; regeneration leaves it untouched.
 Run `make docs-upstream` for the recipe, then `make docs-upstream-verify` after
 regeneration. The table is the verifier's mapping authority; its authority column
 says where each pin is resolved. Scalar pins use `scalar-bundle-update.sh`;

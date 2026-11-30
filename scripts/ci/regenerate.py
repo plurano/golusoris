@@ -61,6 +61,7 @@ MAX_MODULES = 64
 MAX_CHANGED_FILES = 256
 MAX_DECLARED_LINES = 1024
 MAX_UPSTREAM_ROWS = 64
+MAX_UPSTREAM_SNAPSHOT_LINES = 2048
 MAX_GRAPH_LINES = 8192
 UPSTREAM_CATALOGUE = "docs/upstream/README.md"
 MODULE_AUTHORITIES = {
@@ -74,6 +75,12 @@ SKIPPED_AUTHORITIES = {
     "root + core + toolchain": "requires agreement with the installed Go toolchain",
 }
 UPSTREAM_VERSION = r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+# Version-bearing links in a snapshot's Links section: GitHub tree/blob tags and pkg.go.dev versions.
+UPSTREAM_LINK = re.compile(
+    r"(?P<prefix>https://(?:github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:tree|blob)/"
+    r"|pkg\.go\.dev/[^\s)@]+@))"
+    rf"(?P<version>{UPSTREAM_VERSION})(?=[/)#\s]|$)"
+)
 UPSTREAM_ROW = (
     r"\| `(?P<package>[^`|\s]+)` \| `(?P<version>[^`|\s]+)` \| "
     r"(?P<authority>[^|]+) \| \[[^\]\n]+\]\((?P<directory>[a-z0-9][a-z0-9-]*)/README\.md\) \|"
@@ -473,7 +480,25 @@ def replace_upstream_token(
     return text[: line.start() + start] + version + text[line.start() + end :]
 
 
+def upstream_links(text: str, version: str, path: str) -> str:
+    """Rewrite Links-section tags; curated prose elsewhere keeps its author's tags."""
+    lines = text.splitlines(keepends=True)
+    if len(lines) > MAX_UPSTREAM_SNAPSHOT_LINES:
+        raise CheckError(
+            f"upstream pins: {path}: {len(lines)} lines exceed bound {MAX_UPSTREAM_SNAPSHOT_LINES}"
+        )
+    in_links = False
+    for i in range(min(len(lines), MAX_UPSTREAM_SNAPSHOT_LINES)):
+        line = lines[i]
+        if line.startswith("## "):
+            in_links = line.rstrip() == "## Links"
+        elif in_links:
+            lines[i] = UPSTREAM_LINK.sub(lambda match: match["prefix"] + version, line)
+    return "".join(lines)
+
+
 def upstream_snapshot(text: str, version: str, path: str) -> str:
+    """Rewrite a snapshot's heading, Pinned, Source and Links tags to version."""
     token = rf"(?P<version>{UPSTREAM_VERSION})"
     patterns = (
         ("heading", "# ", rf"# [^\r\n]+ — {token} snapshot"),
@@ -488,7 +513,7 @@ def upstream_snapshot(text: str, version: str, path: str) -> str:
         text = replace_upstream_token(
             text, prefix, pattern, version, f"{path}: unexpected {label}"
         )
-    return text
+    return upstream_links(text, version, path)
 
 
 def read_upstream_file(root: Path, path: str) -> str:
@@ -1364,7 +1389,12 @@ FIXTURE_FILES = {
         "# example.com/c — v0.0.0 snapshot\n\n"
         "Pinned: **v0.0.0** (semconv API: **v0.0.1**)\n"
         "Source: [tagged source](https://github.com/example/c/tree/v0.0.0)\n\n"
-        "## Changes since v0.0.1\n\nCurated v0.0.1 prose.\n"
+        "## Links\n\n"
+        "- [Tagged source](https://github.com/example/c/tree/v0.0.0)\n"
+        "- [Changelog](https://github.com/example/c/blob/v0.0.0/CHANGELOG.md)\n"
+        "- [Package documentation](https://pkg.go.dev/example.com/c@v0.0.0)\n\n"
+        "## Changes since v0.0.1\n\n"
+        "Curated v0.0.1 prose, see [v0.0.1 source](https://github.com/example/c/tree/v0.0.1).\n"
     ),
     "c/go.mod": "module example.com/c\n\ngo 1.24\n",
     "c/c.go": "package c\n\nconst V = 1\n",
@@ -1654,7 +1684,27 @@ def run_upstream_source_plant(repo: Path, temp_dir: Path) -> list[str]:
     return failures
 
 
+def upstream_accept_failures(graphs: dict[str, dict[str, str]]) -> list[str]:
+    """Check inputs the upstream validators must accept and rewrite exactly."""
+    failures: list[str] = []
+    for authority, version in (("root", "v0.0.0"), ("core", "v0.0.1")):
+        if upstream_version("example.com/c", (authority,), graphs) != version:
+            failures.append(f"upstream selected wrong {authority} version")
+    at_bound = "\n" * MAX_UPSTREAM_SNAPSHOT_LINES
+    if upstream_links(at_bound, "v0.0.0", "c") != at_bound:
+        failures.append("upstream Links bound refused a snapshot at the bound")
+    links = (
+        "## Links \r\n\n- [Changelog](https://github.com/example/c/blob/v0.0.1/CHANGELOG.md)\n"
+        "- [Package documentation](https://pkg.go.dev/example.com/c@v0.0.1)\n\n"
+        "## Notes\n\n- [Old](https://github.com/example/c/blob/v0.0.1/CHANGELOG.md)\n"
+    )
+    if upstream_links(links, "v0.0.2", "c") != links.replace("v0.0.1", "v0.0.2", 2):
+        failures.append("upstream Links rewrite crossed its section or missed a tag")
+    return failures
+
+
 def run_upstream_validation_cases() -> tuple[list[str], int]:
+    """Plant malformed upstream inputs, count refusals, then run the accept checks."""
     source = FIXTURE_FILES["docs/upstream/c/README.md"]
     row = FIXTURE_FILES[UPSTREAM_CATALOGUE].splitlines()[-1] + "\n"
     graphs = {"root": {"example.com/c": "v0.0.0"}, "core": {"example.com/c": "v0.0.1"}}
@@ -1677,6 +1727,10 @@ def run_upstream_validation_cases() -> tuple[list[str], int]:
         (
             lambda: upstream_snapshot(source + "\nSource: unexpected\n", "v0.0.0", "c"),
             "unexpected Source shape",
+        ),
+        (
+            lambda: upstream_links("\n" * (MAX_UPSTREAM_SNAPSHOT_LINES + 1), "v0.0.0", "c"),
+            "lines exceed bound",
         ),
         (
             lambda: upstream_version("example.com/c", ("root", "core"), graphs),
@@ -1704,9 +1758,7 @@ def run_upstream_validation_cases() -> tuple[list[str], int]:
                 failures.append(f"upstream validation wrong refusal: {error}")
         else:
             failures.append(f"upstream validation not refused: {expected}")
-    for authority, version in (("root", "v0.0.0"), ("core", "v0.0.1")):
-        if upstream_version("example.com/c", (authority,), graphs) != version:
-            failures.append(f"upstream selected wrong {authority} version")
+    failures.extend(upstream_accept_failures(graphs))
     return failures, refused
 
 
