@@ -77,7 +77,8 @@ var txControlKeywords = map[string]bool{
 // topLevelTxControl returns the first top-level transaction-control keyword
 // of body, or "" when there is none. It skips comments, quoted strings,
 // quoted identifiers and dollar-quoted bodies, so PL/pgSQL BEGIN ... END
-// blocks inside DO $$ ... $$ do not count.
+// blocks inside DO $$ ... $$ do not count. The END of a SQL-standard
+// BEGIN ATOMIC ... END body or of a CASE ... END expression is not top level.
 func topLevelTxControl(body string) (string, error) {
 	if len(body) > maxLexBytes {
 		return "", fmt.Errorf("atomic step: migration body exceeds %d bytes", maxLexBytes)
@@ -96,9 +97,11 @@ func topLevelTxControl(body string) (string, error) {
 }
 
 type lexer struct {
-	src     string
-	pos     int
-	atStart bool
+	src         string
+	pos         int
+	atStart     bool
+	caseDepth   int
+	atomicDepth int
 }
 
 // next consumes one token and returns a transaction-control keyword when the
@@ -127,13 +130,14 @@ func (l *lexer) next() (string, error) {
 }
 
 // skipTrivia consumes one semicolon, whitespace byte or line comment; a
-// semicolon starts a new statement.
+// semicolon starts a new statement and closes any open CASE.
 func (l *lexer) skipTrivia() bool {
 	c := l.src[l.pos]
 	switch {
 	case c == ';':
 		l.pos++
 		l.atStart = true
+		l.caseDepth = 0
 	case strings.IndexByte(" \t\n\r\f\v", c) >= 0:
 		l.pos++
 	case strings.HasPrefix(l.src[l.pos:], "--"):
@@ -234,6 +238,10 @@ func (l *lexer) word() string {
 	for l.pos < len(l.src) && isIdentCont(l.src[l.pos]) {
 		l.pos++
 	}
+	if l.closesNested(l.src[start:l.pos]) {
+		l.atStart = false
+		return ""
+	}
 	if !l.atStart {
 		return ""
 	}
@@ -246,6 +254,35 @@ func (l *lexer) word() string {
 		return kw
 	}
 	return ""
+}
+
+// closesNested tracks CASE and BEGIN ATOMIC (BEGIN not at statement start)
+// nesting and reports an END that closes one.
+func (l *lexer) closesNested(w string) bool {
+	switch {
+	case strings.EqualFold(w, "CASE"):
+		l.caseDepth++
+	case strings.EqualFold(w, "BEGIN"):
+		if !l.atStart && l.followedBy("ATOMIC") {
+			l.atomicDepth++
+		}
+	case strings.EqualFold(w, "END"):
+		return l.closeDepth()
+	}
+	return false
+}
+
+// closeDepth closes the innermost open CASE, else BEGIN ATOMIC body.
+func (l *lexer) closeDepth() bool {
+	switch {
+	case l.caseDepth > 0:
+		l.caseDepth--
+	case l.atomicDepth > 0:
+		l.atomicDepth--
+	default:
+		return false
+	}
+	return true
 }
 
 // followedBy reports whether the next word of the same statement, after

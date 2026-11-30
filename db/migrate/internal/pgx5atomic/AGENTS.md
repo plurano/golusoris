@@ -15,6 +15,7 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Unmarked body under atomic step: dirty write, then body; upstream behavior.
 - Marked body refused before run: top-level `BEGIN`/`COMMIT`/`ROLLBACK`/`END`/`SAVEPOINT`/... (`ErrAtomicStepTransactionControl`), `standard_conforming_strings` off (`ErrAtomicStepStringMode`).
 - Scan: `$` after first character continues unquoted identifier (PostgreSQL rule); no `$tag$` starts inside one, no `E'...'` after one.
+- Scan: `BEGIN ATOMIC ... END` body (`BEGIN` not at statement start) and `CASE ... END` nest; closing `END` not top level. Semicolon closes open `CASE`.
 - Runtime guard: batch sets transaction-local `migrate.atomic_step` first, derives `dirty` from that setting last; `runAtomic` reads back and refuses dirty or wrong version. Early commit never looks clean.
 - `x-atomic-step` + `x-multi-statement` refused (`ErrAtomicStepMultiStatement`).
 - Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version read/write, table and `standard_conforming_strings` calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
@@ -35,3 +36,4 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Scan + batch mutants: marker ignored, tx control unchecked, read-back dropped, semicolon no restart, multi-statement conflict, max-size fallback.
 - Bound + error mutants: deadline fallback dropped, call fallback widened, parse error wrapped, line index from value, line index searched forward.
 - Review-round mutants: nil stash refused, nil clean row written, `$` ends identifier, `E` after `$` identifier, conn kept on table error, version write or string check on step bound.
+- Nesting mutants: atomic depth ignored, case depth ignored, case depth kept across semicolon.
