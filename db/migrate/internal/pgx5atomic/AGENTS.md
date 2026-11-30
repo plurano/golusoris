@@ -1,0 +1,30 @@
+<!--
+SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# Agent guide — db/migrate/internal/pgx5atomic
+
+Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step. Drop once upstream ships atomic step (#1619).
+
+## Contract
+
+- `x-atomic-step=true`: `SetVersion(v, true)` defers dirty write; `Run` reads body first.
+- Body with `AtomicStepMarker` line before first statement: body + clean version write run as one implicit transaction. Failure leaves previous version clean.
+- Unmarked body under atomic step: dirty write, then body; upstream behavior.
+- Marked body refused before run: top-level `BEGIN`/`COMMIT`/`ROLLBACK`/`END`/`SAVEPOINT`/... (`ErrAtomicStepTransactionControl`), `standard_conforming_strings` off (`ErrAtomicStepStringMode`).
+- Runtime guard: batch sets transaction-local `migrate.atomic_step` first, derives `dirty` from that setting last; `runAtomic` reads back and refuses dirty or wrong version. Early commit never looks clean.
+- `x-atomic-step` + `x-multi-statement` refused (`ErrAtomicStepMultiStatement`).
+- Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version and table calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
+- No `database.Register`, no `init()`: upstream registers `pgx5` name. Callers use `Open` + `migrate.NewWithInstance`.
+
+## Licence
+
+- Files keep upstream MIT header (Kadenbach 2016, Hui 2018); `REUSE.toml` annotation = licence of record.
+- `goheader` covered by generated category-D exceptions (`praetorctl linters exceptions generate`, #1619); never hand-edit.
+
+## Tests
+
+- Integration via `testutil/pg` container; skipped under `-short` or without Docker.
+- Changing scan, batch, read-back or call bounds: keep mutants killed (marker ignored, tx control unchecked, read-back dropped, semicolon no restart, multi-statement conflict, max-size fallback, deadline fallback dropped, call fallback widened).
