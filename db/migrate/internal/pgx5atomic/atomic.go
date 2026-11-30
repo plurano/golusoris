@@ -25,7 +25,7 @@ const AtomicStepMarker = "-- migrate:atomic-step"
 // atomicStepSetting is a transaction-local setting the atomic batch sets first
 // and reads back just before it writes the version. If the body ended the
 // implicit transaction early, the setting is gone and the version row is
-// written dirty, so a partial migration never looks clean.
+// written dirty, so a partial migration that runs to the end never looks clean.
 const atomicStepSetting = "migrate.atomic_step"
 
 // defaultStepTimeout bounds one migration body or atomic batch when
@@ -77,13 +77,13 @@ var txControlKeywords = map[string]bool{
 // topLevelTxControl returns the first top-level transaction-control keyword
 // of body, or "" when there is none. It skips comments, quoted strings,
 // quoted identifiers and dollar-quoted bodies, so PL/pgSQL BEGIN ... END
-// blocks inside DO $$ ... $$ do not count. The END of a SQL-standard
-// BEGIN ATOMIC ... END body or of a CASE ... END expression is not top level.
+// blocks inside DO $$ ... $$ do not count. The END that closes a SQL-standard
+// BEGIN ATOMIC body of CREATE [OR REPLACE] FUNCTION or PROCEDURE is not top level.
 func topLevelTxControl(body string) (string, error) {
 	if len(body) > maxLexBytes {
 		return "", fmt.Errorf("atomic step: migration body exceeds %d bytes", maxLexBytes)
 	}
-	lx := lexer{src: body, atStart: true}
+	lx := lexer{src: body, atStart: true, head: headStart}
 	for lx.pos < len(lx.src) {
 		kw, err := lx.next()
 		if err != nil {
@@ -100,8 +100,40 @@ type lexer struct {
 	src         string
 	pos         int
 	atStart     bool
-	caseDepth   int
+	head        headState
+	parenDepth  int
 	atomicDepth int
+}
+
+// headState tracks how far the leading words of a statement match
+// CREATE [OR REPLACE] FUNCTION or PROCEDURE, the only statements that open a
+// BEGIN ATOMIC body.
+type headState uint8
+
+const (
+	headDone headState = iota // the statement cannot open a body
+	headStart
+	headCreate
+	headOr
+	headReplace
+	headRoutine
+)
+
+type headStep struct {
+	state headState
+	word  string
+}
+
+// headSteps advances the statement head one upper-case word; a word with no
+// entry ends it (headDone, the zero value).
+var headSteps = map[headStep]headState{
+	{headStart, "CREATE"}:      headCreate,
+	{headCreate, "OR"}:         headOr,
+	{headOr, "REPLACE"}:        headReplace,
+	{headCreate, "FUNCTION"}:   headRoutine,
+	{headCreate, "PROCEDURE"}:  headRoutine,
+	{headReplace, "FUNCTION"}:  headRoutine,
+	{headReplace, "PROCEDURE"}: headRoutine,
 }
 
 // next consumes one token and returns a transaction-control keyword when the
@@ -123,21 +155,34 @@ func (l *lexer) next() (string, error) {
 	case isIdentStart(c):
 		return l.word(), nil
 	default:
-		l.pos++
-		l.atStart = false
+		l.punct(c)
 		return "", nil
 	}
 }
 
+// punct consumes one other byte and tracks parenthesis depth, outside of
+// which BEGIN ATOMIC opens a body.
+func (l *lexer) punct(c byte) {
+	l.pos++
+	l.atStart = false
+	switch {
+	case c == '(':
+		l.parenDepth++
+	case c == ')' && l.parenDepth > 0:
+		l.parenDepth--
+	}
+}
+
 // skipTrivia consumes one semicolon, whitespace byte or line comment; a
-// semicolon starts a new statement and closes any open CASE.
+// semicolon starts a new statement with a fresh head outside parentheses.
 func (l *lexer) skipTrivia() bool {
 	c := l.src[l.pos]
 	switch {
 	case c == ';':
 		l.pos++
 		l.atStart = true
-		l.caseDepth = 0
+		l.head = headStart
+		l.parenDepth = 0
 	case strings.IndexByte(" \t\n\r\f\v", c) >= 0:
 		l.pos++
 	case strings.HasPrefix(l.src[l.pos:], "--"):
@@ -238,15 +283,16 @@ func (l *lexer) word() string {
 	for l.pos < len(l.src) && isIdentCont(l.src[l.pos]) {
 		l.pos++
 	}
-	if l.closesNested(l.src[start:l.pos]) {
-		l.atStart = false
+	w := l.src[start:l.pos]
+	if l.closesBody(w) || l.opensBody(w) {
 		return ""
 	}
+	l.trackHead(w)
 	if !l.atStart {
 		return ""
 	}
 	l.atStart = false
-	kw := strings.ToUpper(l.src[start:l.pos])
+	kw := strings.ToUpper(w)
 	if kw == "PREPARE" && l.followedBy("TRANSACTION") {
 		return "PREPARE TRANSACTION"
 	}
@@ -256,47 +302,65 @@ func (l *lexer) word() string {
 	return ""
 }
 
-// closesNested tracks CASE and BEGIN ATOMIC (BEGIN not at statement start)
-// nesting and reports an END that closes one.
-func (l *lexer) closesNested(w string) bool {
-	switch {
-	case strings.EqualFold(w, "CASE"):
-		l.caseDepth++
-	case strings.EqualFold(w, "BEGIN"):
-		if !l.atStart && l.followedBy("ATOMIC") {
-			l.atomicDepth++
-		}
-	case strings.EqualFold(w, "END"):
-		return l.closeDepth()
-	}
-	return false
-}
-
-// closeDepth closes the innermost open CASE, else BEGIN ATOMIC body.
-func (l *lexer) closeDepth() bool {
-	switch {
-	case l.caseDepth > 0:
-		l.caseDepth--
-	case l.atomicDepth > 0:
-		l.atomicDepth--
-	default:
+// closesBody reports an END at statement start that closes an open BEGIN
+// ATOMIC body. The grammar ends every body statement with a semicolon, so the
+// closing END always starts a statement and an END elsewhere is a column
+// label, an alias or a CASE end.
+func (l *lexer) closesBody(w string) bool {
+	if !l.atStart || l.atomicDepth == 0 || !strings.EqualFold(w, "END") {
 		return false
 	}
+	l.atomicDepth--
+	l.atStart, l.head = false, headDone
 	return true
 }
 
-// followedBy reports whether the next word of the same statement, after
-// whitespace and comments, is want; an unterminated comment fails the main scan.
+// opensBody consumes BEGIN ATOMIC when it opens a body. As in psql's
+// psqlscan.l, only a CREATE [OR REPLACE] FUNCTION or PROCEDURE statement
+// outside parentheses opens one; the first body statement starts after ATOMIC.
+func (l *lexer) opensBody(w string) bool {
+	if l.head != headRoutine || l.parenDepth > 0 || !strings.EqualFold(w, "BEGIN") {
+		return false
+	}
+	end, ok := l.wordAfter("ATOMIC")
+	if !ok {
+		return false
+	}
+	l.pos, l.atStart, l.head = end, true, headStart
+	l.atomicDepth++
+	return true
+}
+
+// trackHead advances the statement head by word w.
+func (l *lexer) trackHead(w string) {
+	if l.head == headDone || l.head == headRoutine {
+		return
+	}
+	l.head = headSteps[headStep{l.head, strings.ToUpper(w)}]
+}
+
+// followedBy reports whether the next word of the same statement is want.
 func (l *lexer) followedBy(want string) bool {
+	_, ok := l.wordAfter(want)
+	return ok
+}
+
+// wordAfter reports whether the next word of the same statement, after
+// whitespace and comments, is want, and where it ends; an unterminated
+// comment fails the main scan.
+func (l *lexer) wordAfter(want string) (int, bool) {
 	probe := lexer{src: l.src, pos: l.pos}
 	if probe.skipGap() != nil {
-		return false
+		return 0, false
 	}
 	rest := probe.src[probe.pos:]
 	if len(rest) < len(want) || !strings.EqualFold(rest[:len(want)], want) {
-		return false
+		return 0, false
 	}
-	return len(rest) == len(want) || !isIdentCont(rest[len(want)])
+	if len(rest) > len(want) && isIdentCont(rest[len(want)]) {
+		return 0, false
+	}
+	return probe.pos + len(want), true
 }
 
 // skipGap skips whitespace and comments, stopping at a token or semicolon;
@@ -326,11 +390,15 @@ func isIdentCont(c byte) bool { return isIdentPart(c) || c == '$' }
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // atomicBatch builds the simple-protocol batch that runs body and writes
-// version as clean in one implicit transaction. It returns the batch and the
-// rune length of the prefix before body, for error positions.
+// version as clean in one implicit transaction. The batch writes version dirty
+// before body, so a body that ends the transaction early and then fails, which
+// skips the read-back, still leaves that dirty row committed; a plain failure
+// rolls it back with the rest. It returns the batch and the rune length of the
+// prefix before body, for error positions.
 func (p *Postgres) atomicBatch(body string, version int) (string, int) {
 	table := quoteIdentifier(p.config.migrationsSchemaName) + `.` + quoteIdentifier(p.config.migrationsTableName)
-	prefix := fmt.Sprintf("SELECT set_config('%s', '%d', true);", atomicStepSetting, version)
+	prefix := fmt.Sprintf("SELECT set_config('%s', '%d', true);\nDELETE FROM %s;\nINSERT INTO %s (version, dirty) VALUES (%d, true);\n",
+		atomicStepSetting, version, table, table, version)
 	// As in writeVersion, a clean nil version keeps no row; a dirty one does.
 	suffix := fmt.Sprintf("\n;\nTRUNCATE %s;\nINSERT INTO %s (version, dirty) SELECT %d, d FROM (SELECT current_setting('%s', true) IS DISTINCT FROM '%d' AS d) s WHERE %d >= 0 OR d;",
 		table, table, version, atomicStepSetting, version, version)

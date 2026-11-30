@@ -112,6 +112,12 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"unclosed case ends at semicolon", "SELECT CASE; END;", "END", false},
 		{"commit inside atomic body", "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; COMMIT; END;", "COMMIT", false},
 		{"begin atomic at statement start", "BEGIN ATOMIC; SELECT 1;", "BEGIN", false},
+		{"begin atomic as select columns", "CREATE TABLE atomic_probe(id int); SELECT begin atomic FROM (VALUES (1)) AS t(begin); END; SELECT 1/0;", "END", false},
+		{"end alias inside atomic body", "CREATE FUNCTION atomic_alias() RETURNS int LANGUAGE SQL BEGIN ATOMIC SELECT 1 AS end; END;", "", false},
+		{"end label and qualified end inside body", "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1 end; SELECT t.end FROM t; END;", "", false},
+		{"or replace begin atomic body", "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC SELECT 1; END;", "", false},
+		{"begin atomic inside parentheses", "CREATE FUNCTION f(begin atomic) RETURNS int LANGUAGE sql RETURN 1; END;", "END", false},
+		{"routine head ends at semicolon", "CREATE FUNCTION f() RETURNS int LANGUAGE sql RETURN 1; SELECT begin atomic FROM (VALUES (1)) AS t(begin); END;", "END", false},
 		{"unterminated string", "SELECT 'x;", "", true},
 		{"unterminated comment", "/* x", "", true},
 		{"unterminated dollar", "DO $$ BEGIN", "", true},
@@ -339,7 +345,7 @@ func TestAtomicStepIntegration(t *testing.T) {
 		wantT2   bool
 		wantLine uint
 	}{
-		{"marked commits once clean", atomicOpt, marker + "CREATE TABLE t2 (id int);\nDO $$ BEGIN PERFORM 1; END $$;", "", 2, "1,t 1,f 2,f", true, 0},
+		{"marked commits dirty and clean writes together", atomicOpt, marker + "CREATE TABLE t2 (id int);\nDO $$ BEGIN PERFORM 1; END $$;", "", 2, "1,t 1,f 2,t 2,f", true, 0},
 		{"unmarked keeps legacy order", atomicOpt, "CREATE TABLE t2 (id int);", "", 2, "1,t 1,f 2,t 2,f", true, 0},
 		{"option off ignores marker", "", marker + "CREATE TABLE t2 (id int);", "", 2, "1,t 1,f 2,t 2,f", true, 0},
 		{"marked failure leaves previous clean", atomicOpt, marker + "CREATE TABLE t2 (id int);\nSELECT nosuchcol FROM t1;", "nosuchcol", 1, "1,t 1,f", false, 4},
@@ -413,7 +419,7 @@ func TestAtomicStepDownAndForce(t *testing.T) {
 	if v, dirty := versionRow(t, db); v != 2 || dirty {
 		t.Fatalf("after force: (%d, %v)", v, dirty)
 	}
-	want := "1,t 1,f 2,f 1,f -1,t 2,f"
+	want := "1,t 1,f 2,t 2,f 1,t 1,f -1,t 2,f"
 	if got := versionLog(t, db); got != want {
 		t.Fatalf("version log = %q, want %q", got, want)
 	}
@@ -442,8 +448,8 @@ func TestAtomicSetVersionStashesNil(t *testing.T) {
 }
 
 // TestAtomicStepDownToNil covers a marked down file whose target is the nil
-// version: a failure keeps version 1 clean, a success leaves no row and no
-// dirty -1 write.
+// version: a failure keeps version 1 clean, a success leaves no row; the log
+// keeps only the batch's leading dirty -1 write, which the batch then removes.
 func TestAtomicStepDownToNil(t *testing.T) {
 	t.Parallel()
 	dsn := atomicDSN(t)
@@ -464,7 +470,7 @@ func TestAtomicStepDownToNil(t *testing.T) {
 	if rows != 0 || tableExists(t, db, "t1") {
 		t.Fatalf("after down: %d version rows, t1 %v", rows, tableExists(t, db, "t1"))
 	}
-	if got, want := versionLog(t, db), "1,t 1,f"; got != want {
+	if got, want := versionLog(t, db), "1,t 1,f -1,t"; got != want {
 		t.Fatalf("version log = %q, want %q", got, want)
 	}
 }
@@ -563,11 +569,10 @@ func TestBookkeepingCallsUseCallTimeout(t *testing.T) {
 	}
 }
 
-// TestAtomicBatchRuntimeGuard drives the batch past the static scan: a body
-// that commits early leaves the version row dirty, not clean, and runAtomic
-// refuses a dirty read-back.
-func TestAtomicBatchRuntimeGuard(t *testing.T) {
-	t.Parallel()
+// openGuardDriver opens an atomic-step driver on a fresh database whose
+// version row is (1, false).
+func openGuardDriver(t *testing.T) (*Postgres, *sql.DB) {
+	t.Helper()
 	dsn := atomicDSN(t)
 	db := resetDB(t, dsn)
 	if _, err := db.Exec("INSERT INTO schema_migrations VALUES (1, false)"); err != nil {
@@ -578,7 +583,15 @@ func TestAtomicBatchRuntimeGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = d.Close() })
-	p := d.(*Postgres)
+	return d.(*Postgres), db
+}
+
+// TestAtomicBatchRuntimeGuard drives the batch past the static scan: a body
+// that commits early and runs to the end leaves the version row dirty, not
+// clean, and runAtomic refuses a dirty read-back.
+func TestAtomicBatchRuntimeGuard(t *testing.T) {
+	t.Parallel()
+	p, db := openGuardDriver(t)
 	body := "CREATE TABLE t2 (id int); COMMIT; SELECT 1"
 	batch, off := p.atomicBatch(body, 2)
 	if err := p.execStatement([]byte(batch), []byte(body), off); err != nil {
@@ -595,6 +608,24 @@ func TestAtomicBatchRuntimeGuard(t *testing.T) {
 	}
 	if v, dirty := versionRow(t, db); v != 3 || !dirty {
 		t.Fatalf("version after read-back = (%d, %v), want (3, true)", v, dirty)
+	}
+}
+
+// TestAtomicBatchFailureAfterEarlyEnd covers the failure path the read-back
+// never sees: the batch's leading dirty write is committed by the early end.
+func TestAtomicBatchFailureAfterEarlyEnd(t *testing.T) {
+	t.Parallel()
+	p, db := openGuardDriver(t)
+	body := "CREATE TABLE t2 (id int); COMMIT; SELECT 1/0"
+	batch, off := p.atomicBatch(body, 2)
+	if err := p.execStatement([]byte(batch), []byte(body), off); err == nil {
+		t.Fatal("batch err = nil, want division by zero")
+	}
+	if v, dirty := versionRow(t, db); v != 2 || !dirty {
+		t.Fatalf("version after failure past early end = (%d, %v), want (2, true)", v, dirty)
+	}
+	if !tableExists(t, db, "t2") {
+		t.Fatal("t2 missing: the early end did not commit")
 	}
 }
 
