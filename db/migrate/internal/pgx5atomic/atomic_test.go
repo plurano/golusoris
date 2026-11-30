@@ -10,9 +10,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -20,6 +22,8 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	pgtest "github.com/golusoris/golusoris/testutil/pg"
 )
@@ -81,6 +85,9 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"quoted identifier", `CREATE TABLE "begin" (id int); SELECT "x;commit";`, "", false},
 		{"keyword as column", "SELECT 1 AS commit;", "", false},
 		{"parameter dollar", "PREPARE q(int) AS SELECT $1; COMMIT;", "COMMIT", false},
+		{"dollar inside identifiers", "CREATE TABLE a$t$ (id int); COMMIT; CREATE TABLE b$t$ (id int);", "COMMIT", false},
+		{"dollar identifier alone", "CREATE TABLE a$t$ (id int);", "", false},
+		{"dollar identifier before quote", "SELECT x$e'a\\'; COMMIT; --';", "COMMIT", false},
 		{"unterminated string", "SELECT 'x;", "", true},
 		{"unterminated comment", "/* x", "", true},
 		{"unterminated dollar", "DO $$ BEGIN", "", true},
@@ -380,6 +387,150 @@ func TestAtomicStepDownAndForce(t *testing.T) {
 	want := "1,t 1,f 2,f 1,f -1,t 2,f"
 	if got := versionLog(t, db); got != want {
 		t.Fatalf("version log = %q, want %q", got, want)
+	}
+}
+
+func TestAtomicSetVersionStashesNil(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		version int
+		want    bool
+	}{
+		{"nil version", database.NilVersion, true},
+		{"below nil", database.NilVersion - 1, false},
+		{"zero", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := &Postgres{config: &Config{AtomicStep: true}}
+			if got := p.atomicSetVersion(tc.version, true); got != tc.want || p.atomicHasPending != tc.want {
+				t.Fatalf("atomicSetVersion(%d, true) = %v pending %v, want %v", tc.version, got, p.atomicHasPending, tc.want)
+			}
+		})
+	}
+}
+
+// TestAtomicStepDownToNil covers a marked down file whose target is the nil
+// version: a failure keeps version 1 clean, a success leaves no row and no
+// dirty -1 write.
+func TestAtomicStepDownToNil(t *testing.T) {
+	t.Parallel()
+	dsn := atomicDSN(t)
+	db := resetDB(t, dsn)
+	files := baseFiles()
+	files["1_one.down.sql"] = &fstest.MapFile{Data: []byte(marker + "DROP TABLE t1;\nSELECT nosuchcol FROM version_log;")}
+	must(t, newMigrate(t, dsn, atomicOpt, files).Up())
+	checkErr(t, newMigrate(t, dsn, atomicOpt, files).Steps(-1), "nosuchcol", 4)
+	if v, dirty := versionRow(t, db); v != 1 || dirty || !tableExists(t, db, "t1") {
+		t.Fatalf("after failed down: (%d, %v), t1 %v", v, dirty, tableExists(t, db, "t1"))
+	}
+	files["1_one.down.sql"] = &fstest.MapFile{Data: []byte(marker + "DROP TABLE t1;")}
+	must(t, newMigrate(t, dsn, atomicOpt, files).Steps(-1))
+	var rows int
+	if err := db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 || tableExists(t, db, "t1") {
+		t.Fatalf("after down: %d version rows, t1 %v", rows, tableExists(t, db, "t1"))
+	}
+	if got, want := versionLog(t, db), "1,t 1,f"; got != want {
+		t.Fatalf("version log = %q, want %q", got, want)
+	}
+}
+
+func TestWithInstanceClosesConnOnTableError(t *testing.T) {
+	t.Parallel()
+	db, err := sql.Open("pgx/v5", atomicDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := WithInstance(db, &Config{MigrationsTable: `"nosuch"."t"`, MigrationsTableQuoted: true}); err == nil {
+		t.Fatal("WithInstance accepted a migrations table in a missing schema")
+	}
+	if inUse := db.Stats().InUse; inUse != 0 {
+		t.Fatalf("connections in use after failed WithInstance = %d, want 0", inUse)
+	}
+}
+
+// stallCap ends a stalled read that no context deadline ended first; it is far
+// below defaultStepTimeout, so a step-bounded call fails without a deadline error.
+const stallCap = 10 * time.Second
+
+// stallConn drops writes once stalled, so the server never answers the next query.
+type stallConn struct {
+	net.Conn
+	stalled *atomic.Bool
+}
+
+func (c stallConn) Write(b []byte) (int, error) {
+	if !c.stalled.Load() {
+		return c.Conn.Write(b)
+	}
+	if err := c.SetReadDeadline(time.Now().Add(stallCap)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// stallDriver opens a driver whose connections stall once the flag is set.
+func stallDriver(t *testing.T, dsn string) (*Postgres, *atomic.Bool) {
+	t.Helper()
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stalled := new(atomic.Bool)
+	dialer := &net.Dialer{}
+	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, dialErr := dialer.DialContext(ctx, network, addr)
+		if dialErr != nil {
+			return nil, dialErr
+		}
+		return stallConn{Conn: conn, stalled: stalled}, nil
+	}
+	db := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = db.Close() })
+	d, err := WithInstance(db, &Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	return d.(*Postgres), stalled
+}
+
+// TestBookkeepingCallsUseCallTimeout stalls the server under each bookkeeping
+// call: the call must end on the call deadline, not the one-hour step bound.
+//
+//nolint:paralleltest // lowers the package-global migrate.DefaultLockTimeout
+func TestBookkeepingCallsUseCallTimeout(t *testing.T) {
+	dsn := atomicDSN(t)
+	resetDB(t, dsn)
+	cases := []struct {
+		name string
+		call func(*Postgres) error
+	}{
+		{"version write", func(p *Postgres) error { return p.writeVersion(2, false) }},
+		{"string mode check", (*Postgres).requireConformingStrings},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, stalled := stallDriver(t, dsn)
+			saved := migrate.DefaultLockTimeout
+			migrate.DefaultLockTimeout = 300 * time.Millisecond
+			t.Cleanup(func() { migrate.DefaultLockTimeout = saved })
+			stalled.Store(true)
+			err := tc.call(p)
+			// database.Error (v4.20.1) has no Unwrap; check its OrigErr.
+			if dbErr, ok := errors.AsType[*database.Error](err); ok {
+				err = dbErr.OrigErr
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+		})
 	}
 }
 

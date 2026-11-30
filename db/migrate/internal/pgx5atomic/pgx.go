@@ -120,7 +120,7 @@ func WithInstance(instance *sql.DB, config *Config) (database.Driver, error) {
 	}
 
 	if err := px.ensureVersionTable(); err != nil {
-		return nil, err
+		return nil, errors.Join(err, conn.Close())
 	}
 
 	return px, nil
@@ -433,7 +433,7 @@ func (p *Postgres) SetVersion(version int, dirty bool) error {
 
 // writeVersion replaces the version row in its own transaction.
 func (p *Postgres) writeVersion(version int, dirty bool) error {
-	ctx, cancel := p.atomicContext()
+	ctx, cancel := p.callContext()
 	defer cancel()
 	tx, err := p.conn.BeginTx(ctx, &sql.TxOptions{})
 	if err != nil {

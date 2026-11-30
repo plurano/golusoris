@@ -183,7 +183,7 @@ func (l *lexer) escapeString() bool {
 	if p != 'E' && p != 'e' {
 		return false
 	}
-	return l.pos < 2 || !isIdentPart(l.src[l.pos-2])
+	return l.pos < 2 || !isIdentCont(l.src[l.pos-2])
 }
 
 func (l *lexer) skipQuoted(q byte, backslash bool) error {
@@ -226,10 +226,11 @@ func (l *lexer) skipDollar() error {
 	return nil
 }
 
-// word consumes an identifier or keyword.
+// word consumes an identifier or keyword; as in PostgreSQL, a $ after the
+// first character continues it, so no $tag$ starts inside an identifier.
 func (l *lexer) word() string {
 	start := l.pos
-	for l.pos < len(l.src) && isIdentPart(l.src[l.pos]) {
+	for l.pos < len(l.src) && isIdentCont(l.src[l.pos]) {
 		l.pos++
 	}
 	if !l.atStart {
@@ -261,6 +262,9 @@ func isIdentStart(c byte) bool {
 
 func isIdentPart(c byte) bool { return isIdentStart(c) || isDigit(c) }
 
+// isIdentCont reports a byte that continues an unquoted identifier.
+func isIdentCont(c byte) bool { return isIdentPart(c) || c == '$' }
+
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // atomicBatch builds the simple-protocol batch that runs body and writes
@@ -269,8 +273,9 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 func (p *Postgres) atomicBatch(body string, version int) (string, int) {
 	table := quoteIdentifier(p.config.migrationsSchemaName) + `.` + quoteIdentifier(p.config.migrationsTableName)
 	prefix := fmt.Sprintf("SELECT set_config('%s', '%d', true);", atomicStepSetting, version)
-	suffix := fmt.Sprintf("\n;\nTRUNCATE %s;\nINSERT INTO %s (version, dirty) VALUES (%d, current_setting('%s', true) IS DISTINCT FROM '%d');",
-		table, table, version, atomicStepSetting, version)
+	// As in writeVersion, a clean nil version keeps no row; a dirty one does.
+	suffix := fmt.Sprintf("\n;\nTRUNCATE %s;\nINSERT INTO %s (version, dirty) SELECT %d, d FROM (SELECT current_setting('%s', true) IS DISTINCT FROM '%d' AS d) s WHERE %d >= 0 OR d;",
+		table, table, version, atomicStepSetting, version, version)
 	return prefix + body + suffix, len([]rune(prefix))
 }
 
@@ -307,7 +312,7 @@ func (p *Postgres) atomicContext() (context.Context, context.CancelFunc) {
 	return boundedContext(p.config.StatementTimeout, defaultStepTimeout)
 }
 
-// callContext bounds one bookkeeping call (lock, version, table checks):
+// callContext bounds one bookkeeping call (lock, version row, table and setting checks):
 // x-statement-timeout, else migrate.DefaultLockTimeout.
 func (p *Postgres) callContext() (context.Context, context.CancelFunc) {
 	return boundedContext(p.config.StatementTimeout, migrate.DefaultLockTimeout)
@@ -326,7 +331,7 @@ func boundedContext(timeout, fallback time.Duration) (context.Context, context.C
 func (p *Postgres) atomicSetVersion(version int, dirty bool) bool {
 	if dirty {
 		p.atomicDone = false
-		if version < 0 {
+		if version < database.NilVersion {
 			p.atomicHasPending = false
 			return false
 		}
@@ -365,7 +370,7 @@ func (p *Postgres) runPending(migration io.Reader) error {
 // requireConformingStrings refuses the atomic step unless plain string
 // literals treat backslashes literally, as the scan assumes.
 func (p *Postgres) requireConformingStrings() error {
-	ctx, cancel := p.atomicContext()
+	ctx, cancel := p.callContext()
 	defer cancel()
 	var mode string
 	if err := p.conn.QueryRowContext(ctx, "SELECT current_setting('standard_conforming_strings')").Scan(&mode); err != nil {

@@ -10,13 +10,15 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 
 ## Contract
 
-- `x-atomic-step=true`: `SetVersion(v, true)` defers dirty write; `Run` reads body first.
-- Body with `AtomicStepMarker` line before first statement: body + clean version write run as one implicit transaction. Failure leaves previous version clean.
+- `x-atomic-step=true`: `SetVersion(v, true)` defers dirty write, `NilVersion` included; `Run` reads body first.
+- Body with `AtomicStepMarker` line before first statement: body + clean version write run as one implicit transaction. Failure leaves previous version clean. Marked down to `NilVersion`: success leaves no row (as `writeVersion`), failure leaves previous version clean.
 - Unmarked body under atomic step: dirty write, then body; upstream behavior.
 - Marked body refused before run: top-level `BEGIN`/`COMMIT`/`ROLLBACK`/`END`/`SAVEPOINT`/... (`ErrAtomicStepTransactionControl`), `standard_conforming_strings` off (`ErrAtomicStepStringMode`).
+- Scan: `$` after first character continues unquoted identifier (PostgreSQL rule); no `$tag$` starts inside one, no `E'...'` after one.
 - Runtime guard: batch sets transaction-local `migrate.atomic_step` first, derives `dirty` from that setting last; `runAtomic` reads back and refuses dirty or wrong version. Early commit never looks clean.
 - `x-atomic-step` + `x-multi-statement` refused (`ErrAtomicStepMultiStatement`).
-- Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version and table calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
+- Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version read/write, table and `standard_conforming_strings` calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
+- `WithInstance` closes dedicated conn when version-table setup fails; upstream leaks conn.
 - No `database.Register`, no `init()`: upstream registers `pgx5` name. Callers use `Open` + `migrate.NewWithInstance`.
 - `Open` parse failure -> `errParseURL`, never raw `url.Parse` error (text echoes URL + password). Upstream returns raw error.
 - Upstream drift for repo gates: `errors.AsType`, `slices.Backward` (pre-push `go fix` check). Apply `go fix` rewrites by hand; go1.27.4 `slicesbackward` emits non-compiling `for i, i := range`.
@@ -32,3 +34,4 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Changing scan, batch, read-back, call bounds or URL errors: keep mutants killed.
 - Scan + batch mutants: marker ignored, tx control unchecked, read-back dropped, semicolon no restart, multi-statement conflict, max-size fallback.
 - Bound + error mutants: deadline fallback dropped, call fallback widened, parse error wrapped, line index from value, line index searched forward.
+- Review-round mutants: nil stash refused, nil clean row written, `$` ends identifier, `E` after `$` identifier, conn kept on table error, version write or string check on step bound.
