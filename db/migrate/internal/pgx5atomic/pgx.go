@@ -15,6 +15,7 @@ import (
 	"io"
 	nurl "net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -45,6 +46,9 @@ var (
 	// ErrNoSchema reports a connection whose current schema is empty.
 	ErrNoSchema = errors.New("no schema")
 )
+
+// errParseURL replaces the url.Parse error, whose text echoes the URL and its password.
+var errParseURL = errors.New("pgx5atomic: parse url: invalid database url")
 
 // Config holds the driver options parsed from the URL or passed to WithInstance.
 type Config struct {
@@ -181,7 +185,7 @@ func splitMigrationsTable(config *Config) error {
 func (p *Postgres) Open(url string) (database.Driver, error) {
 	purl, err := nurl.Parse(url)
 	if err != nil {
-		return nil, fmt.Errorf("pgx5atomic: parse url: %w", err)
+		return nil, errParseURL
 	}
 	config, err := configFromURL(purl)
 	if err != nil {
@@ -367,8 +371,7 @@ func (p *Postgres) execStatement(query []byte, statement []byte, offset int) err
 		return nil
 	}
 	if _, err := p.conn.ExecContext(ctx, string(query)); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
+		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok {
 			line, col, lineColOK := computeLineFromPos(string(statement), int(pgErr.Position)-offset)
 			message := "migration failed: " + pgErr.Message
 			if lineColOK {
@@ -411,8 +414,8 @@ func runesCount(input []rune, target rune) int {
 }
 
 func runesLastIndex(input []rune, target rune) int {
-	for i := len(input) - 1; i >= 0; i-- {
-		if input[i] == target {
+	for i, r := range slices.Backward(input) {
+		if r == target {
 			return i
 		}
 	}

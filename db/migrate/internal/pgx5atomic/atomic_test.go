@@ -142,6 +142,38 @@ func TestComputeLineFromPosBounds(t *testing.T) {
 	}
 }
 
+func TestOpenParseErrorHidesURL(t *testing.T) {
+	t.Parallel()
+	drv, err := (&Postgres{}).Open("pgx5://u:hunter2@%zz/db")
+	if err == nil {
+		_ = drv.Close()
+		t.Fatal("Open: no error for an unparsable url")
+	}
+	if !errors.Is(err, errParseURL) || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("Open err = %v, want errParseURL without the password", err)
+	}
+}
+
+func TestComputeLineFromPos(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input     string
+		pos       int
+		line, col uint
+	}{
+		{"SELECT *\nFROM foo", 15, 2, 6},
+		{"SELECT *\n\nFROM foo", 16, 3, 6},
+		{"SELECT *\r\nFROMM foo", 10, 2, 1},
+		{"SELECT *\nFROM foo", 17, 2, 8},
+		{"SELECT 1", 3, 1, 3},
+	} {
+		line, col, ok := computeLineFromPos(tc.input, tc.pos)
+		if !ok || line != tc.line || col != tc.col {
+			t.Fatalf("%q pos %d: got (%d, %d, %v), want (%d, %d, true)", tc.input, tc.pos, line, col, ok, tc.line, tc.col)
+		}
+	}
+}
+
 // atomicDSN starts a fresh Postgres container; it skips under -short or without Docker.
 func atomicDSN(t *testing.T) string {
 	t.Helper()

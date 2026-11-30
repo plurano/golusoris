@@ -18,6 +18,8 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - `x-atomic-step` + `x-multi-statement` refused (`ErrAtomicStepMultiStatement`).
 - Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version and table calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
 - No `database.Register`, no `init()`: upstream registers `pgx5` name. Callers use `Open` + `migrate.NewWithInstance`.
+- `Open` parse failure -> `errParseURL`, never raw `url.Parse` error (text echoes URL + password). Upstream returns raw error.
+- Upstream drift for repo gates: `errors.AsType`, `slices.Backward` (pre-push `go fix` check). Apply `go fix` rewrites by hand; go1.27.4 `slicesbackward` emits non-compiling `for i, i := range`.
 
 ## Licence
 
@@ -27,4 +29,6 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 ## Tests
 
 - Integration via `testutil/pg` container; skipped under `-short` or without Docker.
-- Changing scan, batch, read-back or call bounds: keep mutants killed (marker ignored, tx control unchecked, read-back dropped, semicolon no restart, multi-statement conflict, max-size fallback, deadline fallback dropped, call fallback widened).
+- Changing scan, batch, read-back, call bounds or URL errors: keep mutants killed.
+- Scan + batch mutants: marker ignored, tx control unchecked, read-back dropped, semicolon no restart, multi-statement conflict, max-size fallback.
+- Bound + error mutants: deadline fallback dropped, call fallback widened, parse error wrapped, line index from value, line index searched forward.
