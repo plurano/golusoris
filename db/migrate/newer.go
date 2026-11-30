@@ -55,10 +55,18 @@ func latestVersion(src source.Driver) (uint, bool, error) {
 	return 0, false, fmt.Errorf("db/migrate: source holds more than %d versions", maxSourceVersions)
 }
 
+// joinsErrors reports whether err joins several errors, as golang-migrate
+// does when releasing the lock after Up fails too.
+func joinsErrors(err error) bool {
+	var multi interface{ Unwrap() []error }
+	return errors.As(err, &multi) && len(multi.Unwrap()) > 1
+}
+
 // toleratesNewer reports whether upErr only means that a clean database is
-// past the newest source version, and logs that Up left it as it is.
+// past the newest source version, and logs that Up left it as it is. An
+// error that also carries an unlock failure is never tolerated.
 func (m *Migrator) toleratesNewer(upErr error) bool {
-	if !m.hasLatest || !errors.Is(upErr, os.ErrNotExist) {
+	if !m.hasLatest || !errors.Is(upErr, os.ErrNotExist) || joinsErrors(upErr) {
 		return false
 	}
 	v, dirty, err := m.m.Version()

@@ -6,6 +6,8 @@ package migrate
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -32,10 +34,24 @@ func sourceFS(versions ...string) fstest.MapFS {
 // readmeOnly is a source directory without migrations.
 var readmeOnly = fstest.MapFS{"README.md": {Data: []byte("no migrations")}}
 
-// stubMigrator builds a Migrator over files and a stub database at version.
-func stubMigrator(t *testing.T, files fstest.MapFS, version int, dirty bool) (*Migrator, *stub.Stub, *bytes.Buffer) {
+// errUnlock stands for a failed advisory-lock release after Up.
+var errUnlock = errors.New("failed to release migration lock")
+
+// unlockFails is a stub driver whose lock release reports errUnlock.
+type unlockFails struct{ *stub.Stub }
+
+// Unlock releases the stub lock, then reports errUnlock.
+func (u unlockFails) Unlock() error {
+	if err := u.Stub.Unlock(); err != nil {
+		return fmt.Errorf("stub unlock: %w", err)
+	}
+	return errUnlock
+}
+
+// stubMigrator builds a Migrator over tc.files and a stub database at tc.version.
+func stubMigrator(t *testing.T, tc upCase) (*Migrator, *stub.Stub, *bytes.Buffer) {
 	t.Helper()
-	src, err := iofs.New(files, ".")
+	src, err := iofs.New(tc.files, ".")
 	if err != nil {
 		t.Fatalf("iofs.New: %v", err)
 	}
@@ -51,8 +67,11 @@ func stubMigrator(t *testing.T, files fstest.MapFS, version int, dirty bool) (*M
 	if !ok {
 		t.Fatalf("stub driver is %T", drv)
 	}
-	st.CurrentVersion = version
-	st.IsDirty = dirty
+	st.CurrentVersion = tc.version
+	st.IsDirty = tc.dirty
+	if tc.failUnlock {
+		drv = unlockFails{Stub: st}
+	}
 	mm, err := migrate.NewWithInstance("iofs", src, "stub", drv)
 	if err != nil {
 		t.Fatalf("NewWithInstance: %v", err)
@@ -80,6 +99,7 @@ type upCase struct {
 	wantVersion int
 	wantWarn    bool
 	wantDirty   bool
+	failUnlock  bool
 }
 
 var upCases = []upCase{
@@ -87,6 +107,10 @@ var upCases = []upCase{
 	{
 		name: "newer dirty fails", files: sourceFS("1", "2"), version: 3, dirty: true,
 		wantErr: "Dirty database version 3", wantVersion: 3, wantDirty: true,
+	},
+	{
+		name: "newer clean with unlock failure fails", files: sourceFS("1", "2"), version: 3, failUnlock: true,
+		wantErr: errUnlock.Error(), wantVersion: 3,
 	},
 	{name: "older clean migrates", files: sourceFS("1", "2"), version: 1, wantVersion: 2},
 	{name: "equal is no change", files: sourceFS("1", "2"), version: 2, wantVersion: 2},
@@ -106,7 +130,7 @@ func TestUpToleratesNewerCleanDatabase(t *testing.T) {
 	for _, tc := range upCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			m, st, buf := stubMigrator(t, tc.files, tc.version, tc.dirty)
+			m, st, buf := stubMigrator(t, tc)
 			err := m.Up()
 			switch {
 			case tc.wantErr == "" && err != nil:
