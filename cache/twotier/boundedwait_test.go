@@ -196,7 +196,7 @@ func isL2StubHookType(signature *ast.FuncType) bool {
 func isAllowedL2HookCall(callee string) bool {
 	switch callee {
 	case "tryStaleL1Install", "exitOnce.Do", "string", "signal", "fillHook", "signalGet", "signalOld", "match",
-		"ctx.Done", "ctx.Err":
+		"ctx.Done", "ctx.Err", "time.Now":
 		return true
 	default:
 		return false

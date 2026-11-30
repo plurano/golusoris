@@ -22,15 +22,21 @@ const farL2Deadline = time.Hour
 // enteredL2CallLimit holds the contexts of a pending write and the read that waits behind it.
 const enteredL2CallLimit = 2
 
-// stallL2 parks the matching L2 calls until their context ends or the test releases them, and hands each call's context to the test.
-func stallL2(stub *stubL2, match func(op, key string) bool, release <-chan struct{}) <-chan context.Context {
-	entered := make(chan context.Context, enteredL2CallLimit)
+// stalledL2Call records a matching L2 call's context and the time the stub hook entered it.
+type stalledL2Call struct {
+	ctx     context.Context
+	entered time.Time
+}
+
+// stallL2 parks the matching L2 calls until their context ends or the test releases them, and hands each call to the test.
+func stallL2(stub *stubL2, match func(op, key string) bool, release <-chan struct{}) <-chan stalledL2Call {
+	entered := make(chan stalledL2Call, enteredL2CallLimit)
 	stub.ctxWait = func(ctx context.Context, op, key string) error {
 		if !match(op, key) {
 			return nil
 		}
 		select {
-		case entered <- ctx:
+		case entered <- stalledL2Call{ctx: ctx, entered: time.Now()}:
 		default:
 		}
 		select {
@@ -51,35 +57,35 @@ func farDeadlineContext(t *testing.T) context.Context {
 	return ctx
 }
 
-// receiveL2Context waits on the test goroutine for the next matching L2 call.
-func receiveL2Context(t *testing.T, entered <-chan context.Context) context.Context {
+// receiveL2Call waits on the test goroutine for the next matching L2 call.
+func receiveL2Call(t *testing.T, entered <-chan stalledL2Call) stalledL2Call {
 	t.Helper()
 	select {
-	case ctx := <-entered:
-		return ctx
+	case call := <-entered:
+		return call
 	case <-time.After(l2LockTimeout):
 		t.Fatal("cache/twotier: the matching L2 call never reached the stub")
-		return nil
+		return stalledL2Call{}
 	}
 }
 
 // requireCallerDeadline checks that an L2 call waits under the caller's deadline, not under l2_timeout.
-func requireCallerDeadline(t *testing.T, entered <-chan context.Context, caller context.Context) {
+func requireCallerDeadline(t *testing.T, entered <-chan stalledL2Call, caller context.Context) {
 	t.Helper()
 	want, callerBounded := caller.Deadline()
-	got, bounded := receiveL2Context(t, entered).Deadline()
+	got, bounded := receiveL2Call(t, entered).ctx.Deadline()
 	require.True(t, callerBounded && bounded, "cache/twotier: L2 call lost the caller deadline")
 	require.True(t, got.Equal(want), "cache/twotier: L2 call deadline %s, want caller deadline %s", got, want)
 }
 
 // requireL2ReadBound checks that a stalled L2 read carries l2_timeout although the caller allows far longer.
-func requireL2ReadBound(t *testing.T, entered <-chan context.Context) {
+// The hook-entry time keeps test-goroutine scheduling delay out of the comparison.
+func requireL2ReadBound(t *testing.T, entered <-chan stalledL2Call) {
 	t.Helper()
-	ctx := receiveL2Context(t, entered)
-	observed := time.Now()
-	deadline, bounded := ctx.Deadline()
+	call := receiveL2Call(t, entered)
+	deadline, bounded := call.ctx.Deadline()
 	require.True(t, bounded, "cache/twotier: L2 read has no deadline")
-	require.LessOrEqual(t, deadline.Sub(observed), testL2Timeout, "cache/twotier: L2 read deadline exceeds l2_timeout")
+	require.LessOrEqual(t, deadline.Sub(call.entered), testL2Timeout, "cache/twotier: L2 read deadline exceeds l2_timeout")
 }
 
 // TestFillAndRepairWritesWaitUnderCallerContext keeps a timed-out fill or repair write from leaving the fill gate while Redis may still run it.

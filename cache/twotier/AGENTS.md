@@ -106,8 +106,8 @@ L1 stores live Go value; L2 stores its JSON encoding (Redis is byte
 store, and JSON keeps cache language-agnostic across replicas). Store
 JSON-round-trippable values only. Unfenced Get on corrupt L2 value ->
 best-effort repair: attempts delete + refill through origin loader; failed
-step logged, loader value still served; failed delete leaves corrupt entry
-in Redis.
+step logged, loader value still served; failed delete + no replacing refill
+-> corrupt entry left in Redis.
 
 ## Disabled / nil-passthrough mode
 
