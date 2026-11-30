@@ -57,6 +57,7 @@ check_module() {
   fi
 }
 
+# A snapshot must name its pin in the heading, Pinned and Source lines and in every Links tag.
 check_snapshot() {
   local snapshot_file="$1"
   local expected="$2"
