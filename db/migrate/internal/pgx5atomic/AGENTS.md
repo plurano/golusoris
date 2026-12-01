@@ -17,7 +17,8 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Scan: `$` after first character continues unquoted identifier (PostgreSQL rule); no `$tag$` starts inside one, no `E'...'` after one.
 - Scan: string continued after whitespace with newline (`--` comments allowed) keeps escape mode (PostgreSQL 17 `scan.l` quotecontinue); `E'x'` newline `'a\'b'` = one E string.
 - Scan: `BEGIN ATOMIC` opens body only after `CREATE [OR REPLACE] FUNCTION|PROCEDURE` head, outside parentheses (psql rule). Body `END` closes only at statement start; not top level. Semicolon resets head + paren depth.
-- Runtime guard: batch sets transaction-local `migrate.atomic_step` first, writes `(v, dirty)` row next, derives `dirty` from that setting last; `runAtomic` reads back and refuses dirty or wrong version. Early commit never looks clean: run to end keeps row dirty; failure after early commit leaves committed dirty row.
+- Scan: `PREPARE TRANSACTION` = tx control unless `AS` or `(` follows `TRANSACTION` (then statement name, PostgreSQL `PrepareStmt`).
+- Runtime guard: batch sets transaction-local `migrate.atomic_step` first, writes `(v, true)` row next; guard statement before clean write fails batch unless setting still holds `v`; `runAtomic` reads back, refuses dirty or wrong version. Body reset (`RESET ALL`, `RESET migrate.atomic_step`, `set_config`) rolls back whole; early commit leaves committed dirty row + error, never clean.
 - `x-atomic-step` + `x-multi-statement` refused (`ErrAtomicStepMultiStatement`).
 - Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version read/write, table and `standard_conforming_strings` calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
 - `WithInstance` closes dedicated conn when version-table setup fails; upstream leaks conn.
@@ -37,5 +38,6 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Scan + batch mutants: marker ignored, tx control unchecked, read-back dropped, semicolon no restart, multi-statement conflict, max-size fallback.
 - Bound + error mutants: deadline fallback dropped, call fallback widened, parse error wrapped, line index from value, line index searched forward.
 - Review-round mutants: nil stash refused, nil clean row written, `$` ends identifier, `E` after `$` identifier, conn kept on table error, version write or string check on step bound.
+- Guard-round mutants: guard statement dropped, guard compares wrong value, `AS` after `TRANSACTION` ignored, `(` after `TRANSACTION` ignored, gap error after `TRANSACTION` read as statement name.
 - Continuation mutants: continuation off, newline not required, comment not skipped, continuation forces escape, CR not newline, space not skipped. Double-quoted identifier continuing = equivalent (same bytes, same state).
 - Nesting mutants: atomic depth ignored, routine head check dropped, paren check dropped, body `END` start check dropped, head kept across semicolon, `OR REPLACE` path dropped, leading dirty write dropped.

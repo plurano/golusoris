@@ -23,10 +23,14 @@ import (
 const AtomicStepMarker = "-- migrate:atomic-step"
 
 // atomicStepSetting is a transaction-local setting the atomic batch sets first
-// and reads back just before it writes the version. If the body ended the
-// implicit transaction early, the setting is gone and the version row is
-// written dirty, so a partial migration that runs to the end never looks clean.
+// and checks just before it writes the version clean. A body that resets it
+// (RESET ALL) or ends the implicit transaction early fails that guard, so a
+// partial migration never looks clean.
 const atomicStepSetting = "migrate.atomic_step"
+
+// atomicGuardText leads the error the batch guard raises when the setting no
+// longer holds the version.
+const atomicGuardText = "atomic step guard: migrate.atomic_step lost, body reset it or ended its transaction early"
 
 // defaultStepTimeout bounds one migration body or atomic batch when
 // x-statement-timeout is unset; a longer body sets x-statement-timeout.
@@ -88,7 +92,8 @@ func isMarkerComment(rest string) bool {
 }
 
 // txControlKeywords are statement-leading keywords that end, open or split a
-// transaction. PREPARE counts only as PREPARE TRANSACTION.
+// transaction. PREPARE counts only as PREPARE TRANSACTION 'gid', never as a
+// statement named transaction.
 var txControlKeywords = map[string]bool{
 	"ABORT": true, "BEGIN": true, "COMMIT": true, "END": true,
 	"RELEASE": true, "ROLLBACK": true, "SAVEPOINT": true, "START": true,
@@ -347,7 +352,7 @@ func (l *lexer) word() string {
 	}
 	l.atStart = false
 	kw := strings.ToUpper(w)
-	if kw == "PREPARE" && l.followedBy("TRANSACTION") {
+	if kw == "PREPARE" && l.preparesTransaction() {
 		return "PREPARE TRANSACTION"
 	}
 	if txControlKeywords[kw] {
@@ -393,10 +398,22 @@ func (l *lexer) trackHead(w string) {
 	l.head = headSteps[headStep{l.head, strings.ToUpper(w)}]
 }
 
-// followedBy reports whether the next word of the same statement is want.
-func (l *lexer) followedBy(want string) bool {
-	_, ok := l.wordAfter(want)
-	return ok
+// preparesTransaction reports PREPARE TRANSACTION 'gid'. AS or ( after
+// TRANSACTION makes TRANSACTION a prepared-statement name (PostgreSQL
+// PrepareStmt); anything else after it counts as transaction control.
+func (l *lexer) preparesTransaction() bool {
+	end, ok := l.wordAfter("TRANSACTION")
+	if !ok {
+		return false
+	}
+	probe := lexer{src: l.src, pos: end}
+	if _, named := probe.wordAfter("AS"); named {
+		return false
+	}
+	if probe.skipGap() != nil {
+		return true
+	}
+	return !strings.HasPrefix(probe.src[probe.pos:], "(")
 }
 
 // wordAfter reports whether the next word of the same statement, after
@@ -445,17 +462,19 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // atomicBatch builds the simple-protocol batch that runs body and writes
 // version as clean in one implicit transaction. The batch writes version dirty
-// before body, so a body that ends the transaction early and then fails, which
-// skips the read-back, still leaves that dirty row committed; a plain failure
-// rolls it back with the rest. It returns the batch and the rune length of the
-// prefix before body, for error positions.
+// before body, so a body that ends the transaction early and then fails still
+// leaves that dirty row committed; a plain failure rolls it back with the rest.
+// A guard statement before the clean write fails the batch unless the setting
+// still holds version, so a body that resets it rolls back whole and an early
+// end keeps the committed dirty row. It returns the batch and the rune length
+// of the prefix before body, for error positions.
 func (p *Postgres) atomicBatch(body string, version int) (string, int) {
 	table := quoteIdentifier(p.config.migrationsSchemaName) + `.` + quoteIdentifier(p.config.migrationsTableName)
 	prefix := fmt.Sprintf("SELECT set_config('%s', '%d', true);\nDELETE FROM %s;\nINSERT INTO %s (version, dirty) VALUES (%d, true);\n",
 		atomicStepSetting, version, table, table, version)
-	// As in writeVersion, a clean nil version keeps no row; a dirty one does.
-	suffix := fmt.Sprintf("\n;\nTRUNCATE %s;\nINSERT INTO %s (version, dirty) SELECT %d, d FROM (SELECT current_setting('%s', true) IS DISTINCT FROM '%d' AS d) s WHERE %d >= 0 OR d;",
-		table, table, version, atomicStepSetting, version, version)
+	// As in writeVersion, a clean nil version keeps no row.
+	suffix := fmt.Sprintf("\n;\nSELECT CAST('%[1]s: ' || coalesce(current_setting('%[2]s', true), 'unset') AS int) WHERE current_setting('%[2]s', true) IS DISTINCT FROM '%[3]d';\nTRUNCATE %[4]s;\nINSERT INTO %[4]s (version, dirty) SELECT %[3]d, false WHERE %[3]d >= 0;",
+		atomicGuardText, atomicStepSetting, version, table)
 	return prefix + body + suffix, len([]rune(prefix))
 }
 

@@ -88,14 +88,6 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"abort", "ABORT;", "ABORT", false},
 		{"savepoint", "SELECT 1; SAVEPOINT s1;", "SAVEPOINT", false},
 		{"release", "RELEASE SAVEPOINT s1;", "RELEASE", false},
-		{"prepare transaction", "PREPARE TRANSACTION 'x';", "PREPARE TRANSACTION", false},
-		{"prepare statement", "PREPARE q AS SELECT 1; DEALLOCATE q;", "", false},
-		{"prepare transaction after block comment", "CREATE TABLE p (id int); PREPARE/* c */TRANSACTION 'p';", "PREPARE TRANSACTION", false},
-		{"prepare transaction after nested comment", "PREPARE /* a /* b */ c */ TRANSACTION 'x';", "PREPARE TRANSACTION", false},
-		{"prepare transaction after line comment", "PREPARE -- c\nTRANSACTION 'x';", "PREPARE TRANSACTION", false},
-		{"prepare statement after comment", "PREPARE /* c */ q AS SELECT 1;", "", false},
-		{"prepare unterminated comment", "PREPARE /* x", "", true},
-		{"prepare lookahead stops at semicolon", "PREPARE;\nTRANSACTION;", "", false},
 		{"vertical tab before commit", "SELECT 1;\vCOMMIT;", "COMMIT", false},
 		{"prepare transaction after vertical tab", "PREPARE\vTRANSACTION 'x';", "PREPARE TRANSACTION", false},
 		{"line comment ends at carriage return", "SELECT 1; -- c\rCOMMIT;", "COMMIT", false},
@@ -114,7 +106,6 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"parameter dollar", "PREPARE q(int) AS SELECT $1; COMMIT;", "COMMIT", false},
 		{"dollar inside identifiers", "CREATE TABLE a$t$ (id int); COMMIT; CREATE TABLE b$t$ (id int);", "COMMIT", false},
 		{"dollar identifier alone", "CREATE TABLE a$t$ (id int);", "", false},
-		{"dollar statement name", "PREPARE transaction$plan AS SELECT 1;", "", false},
 		{"dollar identifier before quote", "SELECT x$e'a\\'; COMMIT; --';", "COMMIT", false},
 		{"begin atomic body", "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END;", "", false},
 		{"begin atomic then commit", "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END; COMMIT;", "COMMIT", false},
@@ -135,6 +126,32 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"unterminated comment", "/* x", "", true},
 		{"unterminated dollar", "DO $$ BEGIN", "", true},
 		{"empty", "", "", false},
+	})
+}
+
+// TestTopLevelTxControlPrepare covers PREPARE TRANSACTION 'gid' against a
+// prepared statement named transaction (PostgreSQL TransactionStmt, PrepareStmt).
+func TestTopLevelTxControlPrepare(t *testing.T) {
+	t.Parallel()
+	checkTxControl(t, []txControlCase{
+		{"prepare transaction", "PREPARE TRANSACTION 'x';", "PREPARE TRANSACTION", false},
+		{"prepare statement", "PREPARE q AS SELECT 1; DEALLOCATE q;", "", false},
+		{"prepare transaction after block comment", "CREATE TABLE p (id int); PREPARE/* c */TRANSACTION 'p';", "PREPARE TRANSACTION", false},
+		{"prepare transaction after nested comment", "PREPARE /* a /* b */ c */ TRANSACTION 'x';", "PREPARE TRANSACTION", false},
+		{"prepare transaction after line comment", "PREPARE -- c\nTRANSACTION 'x';", "PREPARE TRANSACTION", false},
+		{"prepare statement after comment", "PREPARE /* c */ q AS SELECT 1;", "", false},
+		{"prepare unterminated comment", "PREPARE /* x", "", true},
+		{"prepare lookahead stops at semicolon", "PREPARE;\nTRANSACTION;", "", false},
+		{"dollar statement name", "PREPARE transaction$plan AS SELECT 1;", "", false},
+		{"statement named transaction", "PREPARE transaction AS SELECT 1;", "", false},
+		{"statement named transaction with types", "PREPARE transaction(int) AS SELECT $1;", "", false},
+		{"statement named transaction space before types", "PREPARE transaction (int) AS SELECT $1;", "", false},
+		{"statement named transaction after comment", "PREPARE transaction /* c */ AS SELECT 1;", "", false},
+		{"statement named transaction then commit", "PREPARE transaction AS SELECT 1; COMMIT;", "COMMIT", false},
+		{"prepare transaction dollar gid", "PREPARE TRANSACTION $$x$$;", "PREPARE TRANSACTION", false},
+		{"prepare transaction escape gid", "PREPARE TRANSACTION E'x';", "PREPARE TRANSACTION", false},
+		{"prepare transaction without gid", "PREPARE TRANSACTION;", "PREPARE TRANSACTION", false},
+		{"prepare transaction unterminated comment", "PREPARE TRANSACTION /* gid", "PREPARE TRANSACTION", false},
 	})
 }
 
@@ -375,6 +392,8 @@ func TestAtomicStepIntegration(t *testing.T) {
 		{"option off ignores marker", "", marker + "CREATE TABLE t2 (id int);", "", 2, "1,t 1,f 2,t 2,f", true, 0},
 		{"marked failure leaves previous clean", atomicOpt, marker + "CREATE TABLE t2 (id int);\nSELECT nosuchcol FROM t1;", "nosuchcol", 1, "1,t 1,f", false, 4},
 		{"marked tx control refused before run", atomicOpt, marker + "BEGIN;\nCREATE TABLE t2 (id int);\nCOMMIT;", "atomic step refused: BEGIN", 1, "1,t 1,f", false, 0},
+		{"marked reset all rolls back whole", atomicOpt, marker + "CREATE TABLE t2 (id int);\nRESET ALL;", atomicGuardText, 1, "1,t 1,f", false, 0},
+		{"marked reset setting rolls back whole", atomicOpt, marker + "CREATE TABLE t2 (id int);\nRESET migrate.atomic_step;", atomicGuardText, 1, "1,t 1,f", false, 0},
 		{"unmarked failure leaves dirty", atomicOpt, "CREATE TABLE t2 (id int);\nSELECT nosuchcol FROM t1;", "nosuchcol", 2, "1,t 1,f 2,t", false, 2},
 	}
 	for _, tc := range cases {
@@ -612,27 +631,41 @@ func openGuardDriver(t *testing.T) (*Postgres, *sql.DB) {
 }
 
 // TestAtomicBatchRuntimeGuard drives the batch past the static scan: a body
-// that commits early and runs to the end leaves the version row dirty, not
-// clean, and runAtomic refuses a dirty read-back.
+// that commits early fails the guard and keeps the committed dirty row, and a
+// body that clears the setting rolls back whole.
 func TestAtomicBatchRuntimeGuard(t *testing.T) {
 	t.Parallel()
 	p, db := openGuardDriver(t)
 	body := "CREATE TABLE t2 (id int); COMMIT; SELECT 1"
 	batch, off := p.atomicBatch(body, 2)
-	if err := p.execStatement([]byte(batch), []byte(body), off); err != nil {
-		t.Logf("batch error (expected warning path): %v", err)
+	if err := p.execStatement([]byte(batch), []byte(body), off); err == nil || !strings.Contains(err.Error(), atomicGuardText) {
+		t.Fatalf("batch err = %v, want %q", err, atomicGuardText)
 	}
 	if v, dirty := versionRow(t, db); v != 2 || !dirty {
 		t.Fatalf("version = (%d, %v), want (2, true)", v, dirty)
 	}
-	// A body the scan accepts that clears the setting, as an early end does, must fail the read-back.
-	readErr := p.runAtomic([]byte("SELECT set_config('"+atomicStepSetting+"', '', true);"), 3)
-	var dbErr database.Error
-	if !errors.As(readErr, &dbErr) || !errors.Is(dbErr.OrigErr, ErrAtomicStepTransactionControl) {
-		t.Fatalf("runAtomic err = %v, want ErrAtomicStepTransactionControl", readErr)
+	// A body the scan accepts that clears the setting must roll back whole.
+	guardErr := p.runAtomic([]byte("CREATE TABLE t3 (id int); SELECT set_config('"+atomicStepSetting+"', '', true);"), 3)
+	if guardErr == nil || !strings.Contains(guardErr.Error(), atomicGuardText) {
+		t.Fatalf("runAtomic err = %v, want %q", guardErr, atomicGuardText)
 	}
-	if v, dirty := versionRow(t, db); v != 3 || !dirty {
-		t.Fatalf("version after read-back = (%d, %v), want (3, true)", v, dirty)
+	if v, dirty := versionRow(t, db); v != 2 || !dirty {
+		t.Fatalf("version after guard = (%d, %v), want (2, true)", v, dirty)
+	}
+	if tableExists(t, db, "t3") {
+		t.Fatal("t3 exists: the guard did not roll the body back")
+	}
+}
+
+// TestAtomicBatchReadBack drives a body the guard passes that drops the clean
+// write: runAtomic's read-back must refuse it.
+func TestAtomicBatchReadBack(t *testing.T) {
+	t.Parallel()
+	p, _ := openGuardDriver(t)
+	rule := "CREATE RULE keep_clean_out AS ON INSERT TO schema_migrations DO INSTEAD NOTHING;"
+	var dbErr database.Error
+	if err := p.runAtomic([]byte(rule), 2); !errors.As(err, &dbErr) || !errors.Is(dbErr.OrigErr, ErrAtomicStepTransactionControl) || !strings.Contains(dbErr.Err, "ended its transaction early") {
+		t.Fatalf("read-back err = %v, want %v", err, ErrAtomicStepTransactionControl)
 	}
 }
 
