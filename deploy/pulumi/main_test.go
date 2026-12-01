@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -259,9 +260,85 @@ func TestRunRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
-// TestRunRegistersStackAndExportsOutputs verifies end-to-end resource registration and stack exports.
-func TestRunRegistersStackAndExportsOutputs(t *testing.T) {
-	t.Parallel()
+type runExpectedWiring struct {
+	region             string
+	dbStorageGB        float64
+	dbInstanceClass    string
+	dbEngineVersion    string
+	multiAZ            bool
+	deletionProtection bool
+	skipFinalSnapshot  bool
+	redisNodeType      string
+	appReplicas        float64
+	httpAddr           string
+	certificateARN     string
+}
+
+type runStackTestCase struct {
+	name      string
+	overrides map[string]string
+	want      runExpectedWiring
+}
+
+// customRunStackTestCase returns an end-to-end case setting every optional config key to a non-default value.
+func customRunStackTestCase() runStackTestCase {
+	const customCert = "arn:aws:acm:eu-central-1:123456789012:certificate/custom"
+	return runStackTestCase{
+		name: "non-default optional overrides",
+		overrides: map[string]string{
+			pulumiProjectName + ":region":             "eu-central-1",
+			pulumiProjectName + ":dbStorageGB":        "50",
+			pulumiProjectName + ":dbInstanceClass":    "db.m6g.large",
+			pulumiProjectName + ":dbEngineVersion":    "17.4",
+			pulumiProjectName + ":redisNodeType":      "cache.r6g.large",
+			pulumiProjectName + ":appReplicas":        "3",
+			pulumiProjectName + ":appPort":            "9000",
+			pulumiProjectName + ":multiAZ":            "true",
+			pulumiProjectName + ":deletionProtection": "true",
+			pulumiProjectName + ":certificateArn":     customCert,
+		},
+		want: runExpectedWiring{
+			region:             "eu-central-1",
+			dbStorageGB:        50,
+			dbInstanceClass:    "db.m6g.large",
+			dbEngineVersion:    "17.4",
+			multiAZ:            true,
+			deletionProtection: true,
+			skipFinalSnapshot:  false,
+			redisNodeType:      "cache.r6g.large",
+			appReplicas:        3,
+			httpAddr:           ":9000",
+			certificateARN:     customCert,
+		},
+	}
+}
+
+// runStackTestCases returns the default-config and full non-default-override end-to-end cases.
+func runStackTestCases() []runStackTestCase {
+	return []runStackTestCase{
+		{
+			name: "default config",
+			want: runExpectedWiring{
+				region:             "us-east-1",
+				dbStorageGB:        20,
+				dbInstanceClass:    "db.t4g.small",
+				dbEngineVersion:    "17.2",
+				multiAZ:            false,
+				deletionProtection: false,
+				skipFinalSnapshot:  true,
+				redisNodeType:      "cache.t3.micro",
+				appReplicas:        2,
+				httpAddr:           ":8080",
+				certificateARN:     "arn:aws:acm:us-east-1:123456789012:certificate/test",
+			},
+		},
+		customRunStackTestCase(),
+	}
+}
+
+// runStackForTest executes run under mocks with cfgMap and resolves all four stack exports.
+func runStackForTest(t *testing.T, cfgMap map[string]string) (*dependencyMocks, map[string]string) {
+	t.Helper()
 	mocks := &dependencyMocks{}
 	var (
 		mu       sync.Mutex
@@ -293,12 +370,140 @@ func TestRunRegistersStackAndExportsOutputs(t *testing.T) {
 		})
 		ctx.Export("verified", resolved)
 		return nil
-	}, pulumi.WithMocks(pulumiProjectName, "test", mocks), withConfig(validStackConfigMap()))
+	}, pulumi.WithMocks(pulumiProjectName, "test", mocks), withConfig(cfgMap))
 	if err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
-	assertRunResourceTokens(t, mocks)
-	assertRunExportValues(t, exported)
+	return mocks, exported
+}
+
+// TestRunRegistersStackAndExportsOutputs verifies end-to-end resource wiring and stack exports.
+func TestRunRegistersStackAndExportsOutputs(t *testing.T) {
+	t.Parallel()
+	for _, tt := range runStackTestCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfgMap := validStackConfigMap()
+			maps.Copy(cfgMap, tt.overrides)
+			mocks, exported := runStackForTest(t, cfgMap)
+			assertRunResourceTokens(t, mocks)
+			assertRunExportValues(t, exported)
+			assertRunPostgresInputs(t, mocks, tt.want)
+			assertRunRedisInputs(t, mocks, tt.want)
+			assertRunAppEdgeAndServiceInputs(t, mocks, tt.want)
+			assertRunTaskContainerInputs(t, mocks, tt.want)
+		})
+	}
+}
+
+// assertRunPostgresInputs verifies RDS storage, class, engine, Multi-AZ, and snapshot protection inputs.
+func assertRunPostgresInputs(t *testing.T, mocks *dependencyMocks, want runExpectedWiring) {
+	t.Helper()
+	inst, ok := mocks.find("aws:rds/instance:Instance")
+	if !ok {
+		t.Fatal("missing aws:rds/instance:Instance")
+	}
+	if got := inst.inputs["allocatedStorage"].NumberValue(); got != want.dbStorageGB {
+		t.Errorf("rds allocatedStorage = %v, want %v", got, want.dbStorageGB)
+	}
+	if got := inst.inputs["instanceClass"].StringValue(); got != want.dbInstanceClass {
+		t.Errorf("rds instanceClass = %q, want %q", got, want.dbInstanceClass)
+	}
+	if got := inst.inputs["engineVersion"].StringValue(); got != want.dbEngineVersion {
+		t.Errorf("rds engineVersion = %q, want %q", got, want.dbEngineVersion)
+	}
+	assertRunPostgresProtection(t, inst, want)
+}
+
+// assertRunPostgresProtection verifies RDS Multi-AZ, deletionProtection, and skipFinalSnapshot inputs.
+func assertRunPostgresProtection(t *testing.T, inst dependencyCall, want runExpectedWiring) {
+	t.Helper()
+	if got := inst.inputs["multiAz"].BoolValue(); got != want.multiAZ {
+		t.Errorf("rds multiAz = %v, want %v", got, want.multiAZ)
+	}
+	if got := inst.inputs["deletionProtection"].BoolValue(); got != want.deletionProtection {
+		t.Errorf("rds deletionProtection = %v, want %v", got, want.deletionProtection)
+	}
+	if got := inst.inputs["skipFinalSnapshot"].BoolValue(); got != want.skipFinalSnapshot {
+		t.Errorf("rds skipFinalSnapshot = %v, want %v", got, want.skipFinalSnapshot)
+	}
+}
+
+// assertRunRedisInputs verifies ElastiCache nodeType, multiAzEnabled, and automaticFailoverEnabled inputs.
+func assertRunRedisInputs(t *testing.T, mocks *dependencyMocks, want runExpectedWiring) {
+	t.Helper()
+	group, ok := mocks.find("aws:elasticache/replicationGroup:ReplicationGroup")
+	if !ok {
+		t.Fatal("missing aws:elasticache/replicationGroup:ReplicationGroup")
+	}
+	if got := group.inputs["nodeType"].StringValue(); got != want.redisNodeType {
+		t.Errorf("redis nodeType = %q, want %q", got, want.redisNodeType)
+	}
+	if got := group.inputs["multiAzEnabled"].BoolValue(); got != want.multiAZ {
+		t.Errorf("redis multiAzEnabled = %v, want %v", got, want.multiAZ)
+	}
+	if got := group.inputs["automaticFailoverEnabled"].BoolValue(); got != want.multiAZ {
+		t.Errorf("redis automaticFailoverEnabled = %v, want %v", got, want.multiAZ)
+	}
+}
+
+// assertRunAppEdgeAndServiceInputs verifies ECS service desiredCount and HTTPS listener certificateArn.
+func assertRunAppEdgeAndServiceInputs(t *testing.T, mocks *dependencyMocks, want runExpectedWiring) {
+	t.Helper()
+	svc, ok := mocks.find("aws:ecs/service:Service")
+	if !ok {
+		t.Fatal("missing aws:ecs/service:Service")
+	}
+	if got := svc.inputs["desiredCount"].NumberValue(); got != want.appReplicas {
+		t.Errorf("ecs desiredCount = %v, want %v", got, want.appReplicas)
+	}
+	listener, ok := mocks.find("aws:lb/listener:Listener")
+	if !ok {
+		t.Fatal("missing aws:lb/listener:Listener")
+	}
+	if got := listener.inputs["certificateArn"].StringValue(); got != want.certificateARN {
+		t.Errorf("listener certificateArn = %q, want %q", got, want.certificateARN)
+	}
+}
+
+// parseContainerLogAndHTTPAddr extracts awslogs-region and APP_HTTP_ADDR from containerDefinitions JSON.
+func parseContainerLogAndHTTPAddr(t *testing.T, rendered string) (string, string) {
+	t.Helper()
+	var defs []map[string]any
+	if err := json.Unmarshal([]byte(rendered), &defs); err != nil {
+		t.Fatalf("unmarshal containerDefinitions: %v", err)
+	}
+	if len(defs) != 1 {
+		t.Fatalf("container count = %d, want 1", len(defs))
+	}
+	logCfg, _ := defs[0]["logConfiguration"].(map[string]any)
+	options, _ := logCfg["options"].(map[string]any)
+	logRegion, _ := options["awslogs-region"].(string)
+	envList, _ := defs[0]["environment"].([]any)
+	var httpAddr string
+	for _, raw := range envList {
+		entry, _ := raw.(map[string]any)
+		if entry["name"] == "APP_HTTP_ADDR" {
+			httpAddr, _ = entry["value"].(string)
+		}
+	}
+	return logRegion, httpAddr
+}
+
+// assertRunTaskContainerInputs verifies task definition awslogs-region and APP_HTTP_ADDR values.
+func assertRunTaskContainerInputs(t *testing.T, mocks *dependencyMocks, want runExpectedWiring) {
+	t.Helper()
+	taskDef, ok := mocks.find("aws:ecs/taskDefinition:TaskDefinition")
+	if !ok {
+		t.Fatal("missing aws:ecs/taskDefinition:TaskDefinition")
+	}
+	gotLogRegion, gotHTTPAddr := parseContainerLogAndHTTPAddr(t, taskDef.inputs["containerDefinitions"].StringValue())
+	if gotLogRegion != want.region {
+		t.Errorf("container awslogs-region = %q, want %q", gotLogRegion, want.region)
+	}
+	if gotHTTPAddr != want.httpAddr {
+		t.Errorf("container APP_HTTP_ADDR = %q, want %q", gotHTTPAddr, want.httpAddr)
+	}
 }
 
 // assertRunResourceTokens checks that run registers every expected AWS resource type token.

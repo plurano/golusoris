@@ -133,6 +133,13 @@ func (m *stackMocks) findAll(typeToken string) []recordedCall {
 	return calls
 }
 
+// allCalls returns a snapshot of every recorded resource registration.
+func (m *stackMocks) allCalls() []recordedCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]recordedCall(nil), m.calls...)
+}
+
 // newTestFixtures builds the subnet/security-group/target-group inputs
 // newRegionService needs, via the same mocked resource-registration path as
 // production code.

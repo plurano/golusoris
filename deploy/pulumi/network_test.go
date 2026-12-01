@@ -10,33 +10,39 @@ import (
 	"testing"
 
 	"github.com/pulumi/pulumi-aws/sdk/v7/go/aws/ec2"
+	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
 
 // TestNewNetworkBuildsTwoAZTopology verifies VPC, public/private subnets, single NAT, and route tables.
 func TestNewNetworkBuildsTwoAZTopology(t *testing.T) {
 	t.Parallel()
-	mocks := &dependencyMocks{}
-	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
-		net, err := newNetwork(ctx, "golusoris", "us-east-1")
-		if err != nil {
-			return err
-		}
-		if len(net.PublicSubnets) != 2 || len(net.PrivateSubnets) != 2 {
-			return errors.New("unexpected subnet slice lengths")
-		}
-		return nil
-	}, pulumi.WithMocks(pulumiProjectName, "test", mocks))
-	if err != nil {
-		t.Fatalf("newNetwork() error = %v", err)
+	for _, region := range []string{"us-east-1", "eu-central-1"} {
+		t.Run(region, func(t *testing.T) {
+			t.Parallel()
+			mocks := &dependencyMocks{}
+			err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+				net, err := newNetwork(ctx, "golusoris", region)
+				if err != nil {
+					return err
+				}
+				if len(net.PublicSubnets) != 2 || len(net.PrivateSubnets) != 2 {
+					return errors.New("unexpected subnet slice lengths")
+				}
+				return nil
+			}, pulumi.WithMocks(pulumiProjectName, "test", mocks))
+			if err != nil {
+				t.Fatalf("newNetwork() error = %v", err)
+			}
+			assertNetworkSubnets(t, mocks, region)
+			assertNetworkRoutingAndNAT(t, mocks)
+			assertNetworkDefaultRoutes(t, mocks)
+		})
 	}
-
-	assertNetworkSubnets(t, mocks)
-	assertNetworkRoutingAndNAT(t, mocks)
 }
 
-// assertNetworkSubnets verifies public and private subnet counts, CIDRs, and public-IP flags.
-func assertNetworkSubnets(t *testing.T, mocks *dependencyMocks) {
+// assertNetworkSubnets verifies public and private subnet counts, AZ values, and public-IP flags.
+func assertNetworkSubnets(t *testing.T, mocks *dependencyMocks, wantRegion string) {
 	t.Helper()
 	subnets := mocks.findAll("aws:ec2/subnet:Subnet")
 	if len(subnets) != 4 {
@@ -50,6 +56,10 @@ func assertNetworkSubnets(t *testing.T, mocks *dependencyMocks) {
 		}
 		if gotPublicIP != isPublic {
 			t.Errorf("subnet %s mapPublicIpOnLaunch = %v, want %v", subnet.name, gotPublicIP, isPublic)
+		}
+		wantAZ := wantRegion + subnet.name[len(subnet.name)-1:]
+		if gotAZ := subnet.inputs["availabilityZone"].StringValue(); gotAZ != wantAZ {
+			t.Errorf("subnet %s availabilityZone = %q, want %q", subnet.name, gotAZ, wantAZ)
 		}
 	}
 }
@@ -68,6 +78,41 @@ func assertNetworkRoutingAndNAT(t *testing.T, mocks *dependencyMocks) {
 	}
 	if got := len(mocks.findAll("aws:ec2/routeTableAssociation:RouteTableAssociation")); got != 4 {
 		t.Errorf("route table association count = %d, want 4", got)
+	}
+}
+
+// assertNetworkDefaultRoutes verifies public IGW and private NAT 0.0.0.0/0 default routes.
+func assertNetworkDefaultRoutes(t *testing.T, mocks *dependencyMocks) {
+	t.Helper()
+	byName := make(map[string]dependencyCall, 2)
+	for _, rt := range mocks.findAll("aws:ec2/routeTable:RouteTable") {
+		byName[rt.name] = rt
+	}
+	pub, ok := byName["golusoris-public-rt"]
+	if !ok {
+		t.Fatal("missing golusoris-public-rt")
+	}
+	priv, ok := byName["golusoris-private-rt"]
+	if !ok {
+		t.Fatal("missing golusoris-private-rt")
+	}
+	assertRouteTableSingleRoute(t, pub, "gatewayId", "golusoris-igw-id")
+	assertRouteTableSingleRoute(t, priv, "natGatewayId", "golusoris-nat-id")
+}
+
+// assertRouteTableSingleRoute verifies one 0.0.0.0/0 default route targeting wantTargetKey=wantTargetID.
+func assertRouteTableSingleRoute(t *testing.T, rt dependencyCall, wantTargetKey resource.PropertyKey, wantTargetID string) {
+	t.Helper()
+	routes := rt.inputs["routes"].ArrayValue()
+	if len(routes) != 1 {
+		t.Fatalf("route table %s route count = %d, want 1", rt.name, len(routes))
+	}
+	route := routes[0].ObjectValue()
+	if got := route["cidrBlock"].StringValue(); got != "0.0.0.0/0" {
+		t.Errorf("route table %s cidrBlock = %q, want 0.0.0.0/0", rt.name, got)
+	}
+	if got := route[wantTargetKey].StringValue(); got != wantTargetID {
+		t.Errorf("route table %s %s = %q, want %q", rt.name, wantTargetKey, got, wantTargetID)
 	}
 }
 

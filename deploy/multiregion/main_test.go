@@ -5,12 +5,14 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
 
@@ -280,9 +282,44 @@ func TestRunRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
-// TestRunRegistersMultiRegionStackAndExportsOutputs verifies multi-region resource counts and exported outputs.
-func TestRunRegistersMultiRegionStackAndExportsOutputs(t *testing.T) {
-	t.Parallel()
+type multiRegionRunCase struct {
+	name              string
+	overrides         map[string]string
+	wantPrimaryRegion string
+	wantSecondaryReg  string
+	wantPrimaryCert   string
+	wantSecondaryCert string
+}
+
+// multiRegionRunCases returns default and non-default region stack configurations for run.
+func multiRegionRunCases() []multiRegionRunCase {
+	return []multiRegionRunCase{
+		{
+			name:              "default regions",
+			wantPrimaryRegion: "us-east-1",
+			wantSecondaryReg:  "us-west-2",
+			wantPrimaryCert:   "arn:aws:acm:us-east-1:123456789012:certificate/primary",
+			wantSecondaryCert: "arn:aws:acm:us-west-2:123456789012:certificate/secondary",
+		},
+		{
+			name: "configured non-default regions",
+			overrides: map[string]string{
+				multiregionProjectName + ":primaryRegion":           "eu-central-1",
+				multiregionProjectName + ":secondaryRegion":         "ap-northeast-1",
+				multiregionProjectName + ":primaryCertificateArn":   "arn:aws:acm:eu-central-1:123456789012:certificate/primary-eu",
+				multiregionProjectName + ":secondaryCertificateArn": "arn:aws:acm:ap-northeast-1:123456789012:certificate/secondary-ap",
+			},
+			wantPrimaryRegion: "eu-central-1",
+			wantSecondaryReg:  "ap-northeast-1",
+			wantPrimaryCert:   "arn:aws:acm:eu-central-1:123456789012:certificate/primary-eu",
+			wantSecondaryCert: "arn:aws:acm:ap-northeast-1:123456789012:certificate/secondary-ap",
+		},
+	}
+}
+
+// runMultiRegionStackForTest executes run under mocks and resolves the three stack exports.
+func runMultiRegionStackForTest(t *testing.T, cfgMap map[string]string) (*stackMocks, map[string]string) {
+	t.Helper()
 	mocks := &stackMocks{}
 	var (
 		mu       sync.Mutex
@@ -312,12 +349,194 @@ func TestRunRegistersMultiRegionStackAndExportsOutputs(t *testing.T) {
 		})
 		ctx.Export("verified", resolved)
 		return nil
-	}, pulumi.WithMocks(multiregionProjectName, "test", mocks), withMultiRegionConfig(validMultiRegionConfigMap()))
+	}, pulumi.WithMocks(multiregionProjectName, "test", mocks), withMultiRegionConfig(cfgMap))
 	if err != nil {
 		t.Fatalf("run() error = %v", err)
 	}
-	assertMultiRegionResourceCounts(t, mocks)
-	assertMultiRegionExports(t, exported)
+	return mocks, exported
+}
+
+// TestRunRegistersMultiRegionStackAndExportsOutputs verifies multi-region resource wiring and exported outputs.
+func TestRunRegistersMultiRegionStackAndExportsOutputs(t *testing.T) {
+	t.Parallel()
+	for _, tt := range multiRegionRunCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfgMap := validMultiRegionConfigMap()
+			maps.Copy(cfgMap, tt.overrides)
+			mocks, exported := runMultiRegionStackForTest(t, cfgMap)
+			assertMultiRegionResourceCounts(t, mocks)
+			assertMultiRegionExports(t, exported)
+			assertMultiRegionProviderRegions(t, mocks, tt.wantPrimaryRegion, tt.wantSecondaryReg)
+			assertMultiRegionResourceProviders(t, mocks)
+			assertMultiRegionSubnetAZs(t, mocks, tt.wantPrimaryRegion, tt.wantSecondaryReg)
+			assertMultiRegionListenerCerts(t, mocks, tt.wantPrimaryCert, tt.wantSecondaryCert)
+			assertMultiRegionTaskDSNs(t, mocks)
+		})
+	}
+}
+
+// assertMultiRegionProviderRegions verifies primary and secondary AWS provider region inputs.
+func assertMultiRegionProviderRegions(t *testing.T, mocks *stackMocks, wantPrimary, wantSecondary string) {
+	t.Helper()
+	providers := mocks.findAll("pulumi:providers:aws")
+	if len(providers) != 2 {
+		t.Fatalf("provider count = %d, want 2", len(providers))
+	}
+	byName := make(map[string]string, len(providers))
+	for _, prov := range providers {
+		byName[prov.name] = prov.inputs["region"].StringValue()
+	}
+	if byName["primary"] != wantPrimary {
+		t.Errorf("primary provider region = %q, want %q", byName["primary"], wantPrimary)
+	}
+	if byName["secondary"] != wantSecondary {
+		t.Errorf("secondary provider region = %q, want %q", byName["secondary"], wantSecondary)
+	}
+}
+
+// assertMultiRegionResourceProviders verifies every regional resource uses its region's AWS provider.
+func assertMultiRegionResourceProviders(t *testing.T, mocks *stackMocks) {
+	t.Helper()
+	var primaryCount, secondaryCount int
+	for _, call := range mocks.allCalls() {
+		if strings.HasPrefix(call.name, "golusoris-primary-") {
+			primaryCount++
+			if !strings.Contains(call.provider, "pulumi:providers:aws::primary") {
+				t.Errorf("resource %s provider = %q, want primary provider", call.name, call.provider)
+			}
+		}
+		if strings.HasPrefix(call.name, "golusoris-secondary-") {
+			secondaryCount++
+			if !strings.Contains(call.provider, "pulumi:providers:aws::secondary") {
+				t.Errorf("resource %s provider = %q, want secondary provider", call.name, call.provider)
+			}
+		}
+	}
+	if primaryCount == 0 || secondaryCount == 0 {
+		t.Fatalf("regional resource counts = (%d, %d), want both > 0", primaryCount, secondaryCount)
+	}
+}
+
+// subnetExpectedRegion maps a regional subnet resource name to its expected AWS region.
+func subnetExpectedRegion(name, primaryRegion, secondaryRegion string) (string, bool) {
+	if strings.HasPrefix(name, "golusoris-primary-") {
+		return primaryRegion, true
+	}
+	if strings.HasPrefix(name, "golusoris-secondary-") {
+		return secondaryRegion, true
+	}
+	return "", false
+}
+
+// assertMultiRegionSubnetAZs verifies every subnet availabilityZone starts with and matches its region AZ.
+func assertMultiRegionSubnetAZs(t *testing.T, mocks *stackMocks, primaryRegion, secondaryRegion string) {
+	t.Helper()
+	subnets := mocks.findAll("aws:ec2/subnet:Subnet")
+	if len(subnets) != 8 {
+		t.Fatalf("subnet count = %d, want 8", len(subnets))
+	}
+	for _, subnet := range subnets {
+		wantRegion, ok := subnetExpectedRegion(subnet.name, primaryRegion, secondaryRegion)
+		if !ok {
+			t.Fatalf("unexpected subnet name %q", subnet.name)
+		}
+		gotAZ := subnet.inputs["availabilityZone"].StringValue()
+		wantAZ := wantRegion + subnet.name[len(subnet.name)-1:]
+		if !strings.HasPrefix(gotAZ, wantRegion) || gotAZ != wantAZ {
+			t.Errorf("subnet %s availabilityZone = %q, want %q", subnet.name, gotAZ, wantAZ)
+		}
+	}
+}
+
+// assertMultiRegionListenerCerts verifies each region's HTTPS listener carries its regional ACM certificate.
+func assertMultiRegionListenerCerts(t *testing.T, mocks *stackMocks, wantPrimaryCert, wantSecondaryCert string) {
+	t.Helper()
+	listeners := mocks.findAll("aws:lb/listener:Listener")
+	if len(listeners) != 2 {
+		t.Fatalf("listener count = %d, want 2", len(listeners))
+	}
+	byName := make(map[string]string, len(listeners))
+	for _, listener := range listeners {
+		byName[listener.name] = listener.inputs["certificateArn"].StringValue()
+	}
+	if byName["golusoris-primary-listener"] != wantPrimaryCert {
+		t.Errorf("primary listener cert = %q, want %q", byName["golusoris-primary-listener"], wantPrimaryCert)
+	}
+	if byName["golusoris-secondary-listener"] != wantSecondaryCert {
+		t.Errorf("secondary listener cert = %q, want %q", byName["golusoris-secondary-listener"], wantSecondaryCert)
+	}
+}
+
+// propertyStringValue unwraps an optional Pulumi secret wrapper and returns its string value.
+func propertyStringValue(prop resource.PropertyValue) string {
+	if prop.IsSecret() {
+		prop = prop.SecretValue().Element
+	}
+	if !prop.IsString() {
+		return ""
+	}
+	return prop.StringValue()
+}
+
+// taskAppDBDSNRef returns the APP_DB_DSN secret ARN referenced in a task definition's container JSON.
+func taskAppDBDSNRef(t *testing.T, taskDef recordedCall) string {
+	t.Helper()
+	var defs []map[string]any
+	rendered := taskDef.inputs["containerDefinitions"].StringValue()
+	if err := json.Unmarshal([]byte(rendered), &defs); err != nil {
+		t.Fatalf("unmarshal %s containerDefinitions: %v", taskDef.name, err)
+	}
+	if len(defs) != 1 {
+		t.Fatalf("%s container count = %d, want 1", taskDef.name, len(defs))
+	}
+	secrets, _ := defs[0]["secrets"].([]any)
+	for _, raw := range secrets {
+		entry, _ := raw.(map[string]any)
+		if entry["name"] == "APP_DB_DSN" {
+			ref, _ := entry["valueFrom"].(string)
+			return ref
+		}
+	}
+	return ""
+}
+
+// secretDSNByARN maps each Secrets Manager secret's mock ARN to its SecretVersion secretString.
+func secretDSNByARN(mocks *stackMocks) map[string]string {
+	versions := mocks.findAll("aws:secretsmanager/secretVersion:SecretVersion")
+	byID := make(map[string]string, len(versions))
+	for _, ver := range versions {
+		byID[ver.inputs["secretId"].StringValue()] = propertyStringValue(ver.inputs["secretString"])
+	}
+	secrets := mocks.findAll("aws:secretsmanager/secret:Secret")
+	byARN := make(map[string]string, len(secrets))
+	for _, sec := range secrets {
+		arn := "arn:aws:mock:" + sec.typeToken + ":" + sec.name
+		byARN[arn] = byID[sec.name+"-id"]
+	}
+	return byARN
+}
+
+// assertMultiRegionTaskDSNs verifies primary and secondary task definitions resolve writer and replica DSNs.
+func assertMultiRegionTaskDSNs(t *testing.T, mocks *stackMocks) {
+	t.Helper()
+	dsnByARN := secretDSNByARN(mocks)
+	tasks := mocks.findAll("aws:ecs/taskDefinition:TaskDefinition")
+	if len(tasks) != 2 {
+		t.Fatalf("task definition count = %d, want 2", len(tasks))
+	}
+	gotByTask := make(map[string]string, len(tasks))
+	for _, task := range tasks {
+		gotByTask[task.name] = dsnByARN[taskAppDBDSNRef(t, task)]
+	}
+	const wantPrimary = "postgres://appuser:s3cr3t%21pass@golusoris-primary.example.invalid:5432/app?sslmode=require"
+	const wantSecondary = "postgres://appuser:s3cr3t%21pass@golusoris-secondary.example.invalid:5432/app?sslmode=require"
+	if gotByTask["golusoris-primary-task"] != wantPrimary {
+		t.Errorf("primary task DSN = %q, want %q", gotByTask["golusoris-primary-task"], wantPrimary)
+	}
+	if gotByTask["golusoris-secondary-task"] != wantSecondary {
+		t.Errorf("secondary task DSN = %q, want %q", gotByTask["golusoris-secondary-task"], wantSecondary)
+	}
 }
 
 // assertMultiRegionResourceCounts checks providers, VPCs, global DB, regional services, and DNS records.
