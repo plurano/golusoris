@@ -45,6 +45,19 @@ func TestHasAtomicStepMarker(t *testing.T) {
 		{"after a statement", "SELECT 1;\n-- migrate:atomic-step\n", false},
 		{"suffix text", "-- migrate:atomic-step please\nSELECT 1;", false},
 		{"empty", "", false},
+		{"after line 255", strings.Repeat("-- l\n", 300) + "-- migrate:atomic-step\nSELECT 1;", true},
+		{"carriage returns", "-- hdr\r-- migrate:atomic-step\rSELECT 1;", true},
+		{"crlf", "-- hdr\r\n-- migrate:atomic-step\r\nSELECT 1;", true},
+		{"end of body", "-- hdr\n-- migrate:atomic-step", true},
+		{"after block comment", "/* SPDX-License-Identifier: MIT */\n-- migrate:atomic-step\nSELECT 1;", true},
+		{"after multi-line block comment", "/*\n * licence\n */\n\n-- migrate:atomic-step\nSELECT 1;", true},
+		{"after nested block comment", "/* a /* b */ c */\n-- migrate:atomic-step\nSELECT 1;", true},
+		{"carriage return after block comment", "/* hdr */\r-- migrate:atomic-step\rSELECT 1;", true},
+		{"inside block comment", "/*\n-- migrate:atomic-step\n*/\nSELECT 1;", false},
+		{"block comment before marker on its line", "/* x */ -- migrate:atomic-step\nSELECT 1;", false},
+		{"after block and line comment on one line", "/* x */ -- note\n-- migrate:atomic-step\nSELECT 1;", true},
+		{"unterminated block comment", "/* x\n-- migrate:atomic-step\n", false},
+		{"after statement on a later line", "-- hdr\nSELECT 1;\n-- migrate:atomic-step\n", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

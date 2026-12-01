@@ -19,7 +19,7 @@ import (
 )
 
 // AtomicStepMarker opts one migration file into the atomic step. It must be a
-// line of its own among the comment lines before the first statement.
+// -- comment alone on its line among the comments before the first statement.
 const AtomicStepMarker = "-- migrate:atomic-step"
 
 // atomicStepSetting is a transaction-local setting the atomic batch sets first
@@ -47,24 +47,44 @@ var ErrAtomicStepMultiStatement = errors.New("x-atomic-step cannot be combined w
 // which the transaction-control scan would misread backslashes in strings.
 var ErrAtomicStepStringMode = errors.New("atomic step: standard_conforming_strings must be on")
 
-// hasAtomicStepMarker reports whether the leading comment block of body holds
-// AtomicStepMarker on a line of its own.
+// hasAtomicStepMarker reports whether the comments before the first statement
+// of body hold AtomicStepMarker as a -- comment alone on its line.
 func hasAtomicStepMarker(body string) bool {
-	lines := strings.SplitN(body, "\n", 256)
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
+	l := lexer{src: body}
+	lineStart := true
+	for l.pos < len(l.src) {
+		rest := l.src[l.pos:]
 		switch {
-		case trimmed == "":
-			continue
-		case trimmed == AtomicStepMarker:
-			return true
-		case strings.HasPrefix(trimmed, "--"):
-			continue
+		case strings.IndexByte("\n\r", rest[0]) >= 0:
+			lineStart = true
+			l.pos++
+		case strings.IndexByte(" \t\f\v", rest[0]) >= 0:
+			l.pos++
+		case strings.HasPrefix(rest, "--"):
+			if lineStart && isMarkerComment(rest) {
+				return true
+			}
+			l.skipLineComment()
+			lineStart = true
+		case strings.HasPrefix(rest, "/*"):
+			lineStart = false
+			if l.skipBlockComment() != nil {
+				return false
+			}
 		default:
 			return false
 		}
 	}
 	return false
+}
+
+// isMarkerComment reports whether the -- comment opening rest is
+// AtomicStepMarker with only white space up to the line end.
+func isMarkerComment(rest string) bool {
+	if end := strings.IndexAny(rest, "\n\r"); end >= 0 {
+		rest = rest[:end]
+	}
+	return strings.TrimSpace(rest) == AtomicStepMarker
 }
 
 // txControlKeywords are statement-leading keywords that end, open or split a
