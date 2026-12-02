@@ -58,6 +58,8 @@ func TestNewPostgresHardenedSettings(t *testing.T) {
 	}{
 		{name: "dev single AZ skips final snapshot", multiAZ: false, deletionProtection: false, wantSkipSnapshot: true},
 		{name: "prod multi AZ keeps final snapshot", multiAZ: true, deletionProtection: true, wantSkipSnapshot: false},
+		{name: "multi AZ without deletion protection skips final snapshot", multiAZ: true, deletionProtection: false, wantSkipSnapshot: true},
+		{name: "single AZ with deletion protection keeps final snapshot", multiAZ: false, deletionProtection: true, wantSkipSnapshot: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

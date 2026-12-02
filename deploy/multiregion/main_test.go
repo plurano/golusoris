@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -369,6 +370,7 @@ func TestRunRegistersMultiRegionStackAndExportsOutputs(t *testing.T) {
 			assertMultiRegionExports(t, exported)
 			assertMultiRegionProviderRegions(t, mocks, tt.wantPrimaryRegion, tt.wantSecondaryReg)
 			assertMultiRegionResourceProviders(t, mocks)
+			assertMultiRegionNetworkPlacement(t, mocks)
 			assertMultiRegionSubnetAZs(t, mocks, tt.wantPrimaryRegion, tt.wantSecondaryReg)
 			assertMultiRegionListenerCerts(t, mocks, tt.wantPrimaryCert, tt.wantSecondaryCert)
 			assertMultiRegionTaskDSNs(t, mocks)
@@ -570,6 +572,87 @@ func propertyStringValue(prop resource.PropertyValue) string {
 		return ""
 	}
 	return prop.StringValue()
+}
+
+// propertyStringSlice converts an array PropertyValue into its string elements.
+func propertyStringSlice(prop resource.PropertyValue) []string {
+	if !prop.IsArray() {
+		return nil
+	}
+	arr := prop.ArrayValue()
+	out := make([]string, 0, len(arr))
+	for _, elem := range arr {
+		out = append(out, propertyStringValue(elem))
+	}
+	return out
+}
+
+// serviceSubnetIDs extracts networkConfiguration.subnets from an ECS service call.
+func serviceSubnetIDs(call recordedCall) []string {
+	netCfg, ok := call.inputs["networkConfiguration"]
+	if !ok || !netCfg.IsObject() {
+		return nil
+	}
+	return propertyStringSlice(netCfg.ObjectValue()["subnets"])
+}
+
+// checkCallPublicSubnets verifies ALB and ECS service public subnet IDs for role and returns checks performed.
+func checkCallPublicSubnets(t *testing.T, call recordedCall, role string, want []string) int {
+	t.Helper()
+	switch call.typeToken {
+	case "aws:lb/loadBalancer:LoadBalancer":
+		wantName := "golusoris-" + role + "-alb"
+		if got := propertyStringSlice(call.inputs["subnets"]); call.name != wantName || !slices.Equal(got, want) {
+			t.Errorf("alb %s subnets = %v, want %s %v", call.name, got, wantName, want)
+		}
+		return 1
+	case "aws:ecs/service:Service":
+		wantName := "golusoris-" + role + "-svc"
+		if got := serviceSubnetIDs(call); call.name != wantName || !slices.Equal(got, want) {
+			t.Errorf("service %s networkConfiguration.subnets = %v, want %s %v", call.name, got, wantName, want)
+		}
+		return 1
+	default:
+		return 0
+	}
+}
+
+// assertRegionRoleNetworkPlacement verifies vpcId and public subnet wiring for one region role.
+func assertRegionRoleNetworkPlacement(t *testing.T, calls []recordedCall, role string) {
+	t.Helper()
+	wantVPC := "golusoris-" + role + "-vpc-id"
+	wantSubnets := []string{
+		"golusoris-" + role + "-public-a-id",
+		"golusoris-" + role + "-public-b-id",
+	}
+	vpcChecked := 0
+	subnetsChecked := 0
+	for _, call := range calls {
+		if vpcProp, ok := call.inputs["vpcId"]; ok {
+			vpcChecked++
+			if got := propertyStringValue(vpcProp); got != wantVPC {
+				t.Errorf("resource %s vpcId = %q, want %q", call.name, got, wantVPC)
+			}
+		}
+		subnetsChecked += checkCallPublicSubnets(t, call, role, wantSubnets)
+	}
+	if vpcChecked == 0 || subnetsChecked < 2 {
+		t.Fatalf("%s network checks = (vpcId:%d, subnets:%d), want (>=1, >=2)", role, vpcChecked, subnetsChecked)
+	}
+}
+
+// assertMultiRegionNetworkPlacement verifies each regional stack consumes its own VPC and public subnets.
+func assertMultiRegionNetworkPlacement(t *testing.T, mocks *stackMocks) {
+	t.Helper()
+	byRole := make(map[string][]recordedCall, 2)
+	for _, call := range mocks.allCalls() {
+		if role, ok := resourceRegionRole(call.name); ok {
+			byRole[role] = append(byRole[role], call)
+		}
+	}
+	for _, role := range []string{"primary", "secondary"} {
+		assertRegionRoleNetworkPlacement(t, byRole[role], role)
+	}
 }
 
 // taskAppDBDSNRef returns the APP_DB_DSN secret ARN referenced in a task definition's container JSON.

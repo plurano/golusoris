@@ -313,26 +313,48 @@ func customRunStackTestCase() runStackTestCase {
 	}
 }
 
-// runStackTestCases returns the default-config and full non-default-override end-to-end cases.
+// defaultRunExpectedWiring returns the expected resource inputs when optional stack keys use defaults.
+func defaultRunExpectedWiring() runExpectedWiring {
+	return runExpectedWiring{
+		region:             "us-east-1",
+		dbStorageGB:        20,
+		dbInstanceClass:    "db.t4g.small",
+		dbEngineVersion:    "17.2",
+		multiAZ:            false,
+		deletionProtection: false,
+		skipFinalSnapshot:  true,
+		redisNodeType:      "cache.t3.micro",
+		appReplicas:        2,
+		httpAddr:           ":8080",
+		certificateARN:     "arn:aws:acm:us-east-1:123456789012:certificate/test",
+	}
+}
+
+// mixedFlagsRunStackTestCase returns an end-to-end case with multiAZ enabled and deletionProtection disabled.
+func mixedFlagsRunStackTestCase() runStackTestCase {
+	want := defaultRunExpectedWiring()
+	want.multiAZ = true
+	want.deletionProtection = false
+	want.skipFinalSnapshot = true
+	return runStackTestCase{
+		name: "multiAZ without deletion protection",
+		overrides: map[string]string{
+			pulumiProjectName + ":multiAZ":            "true",
+			pulumiProjectName + ":deletionProtection": "false",
+		},
+		want: want,
+	}
+}
+
+// runStackTestCases returns default, full-override, and mixed-protection end-to-end cases.
 func runStackTestCases() []runStackTestCase {
 	return []runStackTestCase{
 		{
 			name: "default config",
-			want: runExpectedWiring{
-				region:             "us-east-1",
-				dbStorageGB:        20,
-				dbInstanceClass:    "db.t4g.small",
-				dbEngineVersion:    "17.2",
-				multiAZ:            false,
-				deletionProtection: false,
-				skipFinalSnapshot:  true,
-				redisNodeType:      "cache.t3.micro",
-				appReplicas:        2,
-				httpAddr:           ":8080",
-				certificateARN:     "arn:aws:acm:us-east-1:123456789012:certificate/test",
-			},
+			want: defaultRunExpectedWiring(),
 		},
 		customRunStackTestCase(),
+		mixedFlagsRunStackTestCase(),
 	}
 }
 
