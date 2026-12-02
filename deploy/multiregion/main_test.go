@@ -7,6 +7,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -617,27 +618,243 @@ func checkCallPublicSubnets(t *testing.T, call recordedCall, role string, want [
 	}
 }
 
-// assertRegionRoleNetworkPlacement verifies vpcId and public subnet wiring for one region role.
+// expectedRegionVPCResourceNames returns the ordered logical names of VPC-bound resources for role.
+func expectedRegionVPCResourceNames(role string) []string {
+	return []string{
+		"golusoris-" + role + "-igw",
+		"golusoris-" + role + "-public-rt",
+		"golusoris-" + role + "-private-rt",
+		"golusoris-" + role + "-public-a",
+		"golusoris-" + role + "-public-b",
+		"golusoris-" + role + "-private-a",
+		"golusoris-" + role + "-private-b",
+		"golusoris-" + role + "-alb-sg",
+		"golusoris-" + role + "-task-sg",
+		"golusoris-" + role + "-tg",
+		"golusoris-" + role + "-db-sg",
+	}
+}
+
+// indexCallsByName indexes recorded calls by logical resource name and flags duplicate registrations.
+func indexCallsByName(tb testing.TB, calls []recordedCall) map[string]recordedCall {
+	tb.Helper()
+	byName := make(map[string]recordedCall, len(calls))
+	for _, call := range calls {
+		if _, exists := byName[call.name]; exists {
+			tb.Errorf("duplicate regional resource %s recorded", call.name)
+			continue
+		}
+		byName[call.name] = call
+	}
+	return byName
+}
+
+// checkExpectedVPCResource verifies name was recorded and carries vpcId equal to wantVPC.
+func checkExpectedVPCResource(tb testing.TB, byName map[string]recordedCall, name, wantVPC string) {
+	tb.Helper()
+	call, recorded := byName[name]
+	if !recorded {
+		tb.Errorf("expected VPC resource %s was not recorded", name)
+		return
+	}
+	vpcProp, hasVPC := call.inputs["vpcId"]
+	if !hasVPC {
+		tb.Errorf("resource %s missing vpcId input, want %q", name, wantVPC)
+		return
+	}
+	if got := propertyStringValue(vpcProp); got != wantVPC {
+		tb.Errorf("resource %s vpcId = %q, want %q", name, got, wantVPC)
+	}
+}
+
+// checkUnexpectedVPCResources fails when a regional resource outside expectedSet carries a vpcId input.
+func checkUnexpectedVPCResources(tb testing.TB, calls []recordedCall, expectedSet map[string]struct{}) {
+	tb.Helper()
+	var unexpected []string
+	for _, call := range calls {
+		if _, hasVPC := call.inputs["vpcId"]; !hasVPC {
+			continue
+		}
+		if _, expected := expectedSet[call.name]; !expected {
+			unexpected = append(unexpected, call.name)
+		}
+	}
+	slices.Sort(unexpected)
+	for _, name := range unexpected {
+		tb.Errorf("unexpected resource %s carries vpcId input", name)
+	}
+}
+
+// assertRegionRoleVPCPlacement verifies the exact set of VPC-bound resources and their vpcId inputs for role.
+func assertRegionRoleVPCPlacement(tb testing.TB, calls []recordedCall, role string) {
+	tb.Helper()
+	wantVPC := "golusoris-" + role + "-vpc-id"
+	expectedNames := expectedRegionVPCResourceNames(role)
+	expectedSet := make(map[string]struct{}, len(expectedNames))
+	for _, name := range expectedNames {
+		expectedSet[name] = struct{}{}
+	}
+	byName := indexCallsByName(tb, calls)
+	for _, name := range expectedNames {
+		checkExpectedVPCResource(tb, byName, name, wantVPC)
+	}
+	checkUnexpectedVPCResources(tb, calls, expectedSet)
+}
+
+// assertRegionRoleNetworkPlacement verifies exact vpcId resource wiring and public subnet placement for role.
 func assertRegionRoleNetworkPlacement(t *testing.T, calls []recordedCall, role string) {
 	t.Helper()
-	wantVPC := "golusoris-" + role + "-vpc-id"
+	assertRegionRoleVPCPlacement(t, calls, role)
 	wantSubnets := []string{
 		"golusoris-" + role + "-public-a-id",
 		"golusoris-" + role + "-public-b-id",
 	}
-	vpcChecked := 0
 	subnetsChecked := 0
 	for _, call := range calls {
-		if vpcProp, ok := call.inputs["vpcId"]; ok {
-			vpcChecked++
-			if got := propertyStringValue(vpcProp); got != wantVPC {
-				t.Errorf("resource %s vpcId = %q, want %q", call.name, got, wantVPC)
-			}
-		}
 		subnetsChecked += checkCallPublicSubnets(t, call, role, wantSubnets)
 	}
-	if vpcChecked == 0 || subnetsChecked < 2 {
-		t.Fatalf("%s network checks = (vpcId:%d, subnets:%d), want (>=1, >=2)", role, vpcChecked, subnetsChecked)
+	if subnetsChecked < 2 {
+		t.Fatalf("%s public subnet checks = %d, want >= 2", role, subnetsChecked)
+	}
+}
+
+// vpcPlacementSpyTB captures Errorf messages while delegating testing.TB methods.
+type vpcPlacementSpyTB struct {
+	testing.TB
+	errors []string
+}
+
+// Errorf records formatted assertion failures without failing the parent test.
+func (s *vpcPlacementSpyTB) Errorf(format string, args ...any) {
+	s.errors = append(s.errors, fmt.Sprintf(format, args...))
+}
+
+// validPrimaryVPCPlacementCalls builds a baseline regional call slice with VPC and non-VPC resources.
+func validPrimaryVPCPlacementCalls() []recordedCall {
+	wantVPC := resource.NewStringProperty("golusoris-primary-vpc-id")
+	expected := expectedRegionVPCResourceNames("primary")
+	calls := make([]recordedCall, 0, len(expected)+3)
+	calls = append(calls,
+		recordedCall{name: "golusoris-primary-vpc", inputs: resource.PropertyMap{}},
+		recordedCall{name: "golusoris-primary-alb", inputs: resource.PropertyMap{}},
+		recordedCall{name: "golusoris-primary", inputs: resource.PropertyMap{}},
+	)
+	for _, name := range expected {
+		calls = append(calls, recordedCall{
+			name:   name,
+			inputs: resource.PropertyMap{"vpcId": wantVPC},
+		})
+	}
+	return calls
+}
+
+// vpcPlacementCase defines one input mutation and exact expected failure list for assertRegionRoleVPCPlacement.
+type vpcPlacementCase struct {
+	name       string
+	mutate     func([]recordedCall) []recordedCall
+	wantErrors []string
+}
+
+// dropRecordedCallByName returns calls without entries matching target.
+func dropRecordedCallByName(calls []recordedCall, target string) []recordedCall {
+	filtered := make([]recordedCall, 0, len(calls))
+	for _, call := range calls {
+		if call.name != target {
+			filtered = append(filtered, call)
+		}
+	}
+	return filtered
+}
+
+// setRecordedCallInputs replaces inputs on the named recordedCall.
+func setRecordedCallInputs(calls []recordedCall, target string, inputs resource.PropertyMap) []recordedCall {
+	for i := range calls {
+		if calls[i].name == target {
+			calls[i].inputs = inputs
+		}
+	}
+	return calls
+}
+
+// vpcPlacementMissingAndMismatchCases returns positive, missing-resource, missing-input, and mismatch cases.
+func vpcPlacementMissingAndMismatchCases() []vpcPlacementCase {
+	wrongVPC := resource.PropertyMap{"vpcId": resource.NewStringProperty("golusoris-secondary-vpc-id")}
+	return []vpcPlacementCase{
+		{
+			name:   "valid expected set with non-VPC resources",
+			mutate: func(c []recordedCall) []recordedCall { return c },
+		},
+		{
+			name:       "missing expected resource",
+			mutate:     func(c []recordedCall) []recordedCall { return dropRecordedCallByName(c, "golusoris-primary-igw") },
+			wantErrors: []string{"expected VPC resource golusoris-primary-igw was not recorded"},
+		},
+		{
+			name: "missing vpcId input",
+			mutate: func(c []recordedCall) []recordedCall {
+				return setRecordedCallInputs(c, "golusoris-primary-tg", resource.PropertyMap{})
+			},
+			wantErrors: []string{`resource golusoris-primary-tg missing vpcId input, want "golusoris-primary-vpc-id"`},
+		},
+		{
+			name: "wrong vpcId input value",
+			mutate: func(c []recordedCall) []recordedCall {
+				return setRecordedCallInputs(c, "golusoris-primary-db-sg", wrongVPC)
+			},
+			wantErrors: []string{`resource golusoris-primary-db-sg vpcId = "golusoris-secondary-vpc-id", want "golusoris-primary-vpc-id"`},
+		},
+	}
+}
+
+// vpcPlacementSetBoundaryCases returns unexpected-VPC, deterministic-order, and duplicate-resource cases.
+func vpcPlacementSetBoundaryCases() []vpcPlacementCase {
+	vpcProp := resource.PropertyMap{"vpcId": resource.NewStringProperty("golusoris-primary-vpc-id")}
+	return []vpcPlacementCase{
+		{
+			name: "unexpected VPC-bearing resources sorted",
+			mutate: func(c []recordedCall) []recordedCall {
+				return append(c,
+					recordedCall{name: "golusoris-primary-z-sg", inputs: vpcProp},
+					recordedCall{name: "golusoris-primary-a-sg", inputs: vpcProp},
+				)
+			},
+			wantErrors: []string{
+				"unexpected resource golusoris-primary-a-sg carries vpcId input",
+				"unexpected resource golusoris-primary-z-sg carries vpcId input",
+			},
+		},
+		{
+			name: "deterministic expected order on missing resources",
+			mutate: func(c []recordedCall) []recordedCall {
+				return dropRecordedCallByName(dropRecordedCallByName(c, "golusoris-primary-db-sg"), "golusoris-primary-igw")
+			},
+			wantErrors: []string{
+				"expected VPC resource golusoris-primary-igw was not recorded",
+				"expected VPC resource golusoris-primary-db-sg was not recorded",
+			},
+		},
+		{
+			name:       "duplicate regional resource",
+			mutate:     func(c []recordedCall) []recordedCall { return append(c, recordedCall{name: "golusoris-primary-vpc"}) },
+			wantErrors: []string{"duplicate regional resource golusoris-primary-vpc recorded"},
+		},
+	}
+}
+
+// TestAssertRegionRoleVPCPlacement verifies exact-set, missing-input, unexpected-input, and ordering checks.
+func TestAssertRegionRoleVPCPlacement(t *testing.T) {
+	t.Parallel()
+	cases := slices.Concat(vpcPlacementMissingAndMismatchCases(), vpcPlacementSetBoundaryCases())
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			spy := &vpcPlacementSpyTB{TB: t}
+			calls := tt.mutate(validPrimaryVPCPlacementCalls())
+			assertRegionRoleVPCPlacement(spy, calls, "primary")
+			if !slices.Equal(spy.errors, tt.wantErrors) {
+				t.Errorf("errors = %q, want %q", spy.errors, tt.wantErrors)
+			}
+		})
 	}
 }
 
