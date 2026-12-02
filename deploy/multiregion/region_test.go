@@ -49,6 +49,7 @@ type stackMocks struct {
 
 const testAppImage = "example.invalid/app@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
+// NewResource records resource registrations, injects configured failures, and synthesizes outputs.
 func (m *stackMocks) NewResource(args pulumi.MockResourceArgs) (string, resource.PropertyMap, error) {
 	m.mu.Lock()
 	m.calls = append(m.calls, recordedCall{
@@ -58,20 +59,49 @@ func (m *stackMocks) NewResource(args pulumi.MockResourceArgs) (string, resource
 		deps:      append([]string(nil), args.RegisterRPC.GetDependencies()...),
 		provider:  args.Provider,
 	})
+	failErr, shouldFail := m.fail[args.TypeToken]
 	m.mu.Unlock()
 
-	if err, ok := m.fail[args.TypeToken]; ok {
-		return "", resource.PropertyMap{}, err
+	if shouldFail {
+		return "", resource.PropertyMap{}, failErr
 	}
+	return args.Name + "-id", mockStackResourceState(args), nil
+}
+
+// mockStackResourceState populates synthesized provider outputs for mocked AWS resources.
+func mockStackResourceState(args pulumi.MockResourceArgs) resource.PropertyMap {
 	state := args.Inputs.Copy()
 	state["arn"] = resource.NewStringProperty("arn:aws:mock:" + args.TypeToken + ":" + args.Name)
-	if args.TypeToken == "aws:rds/subnetGroup:SubnetGroup" {
+	switch args.TypeToken {
+	case "aws:rds/subnetGroup:SubnetGroup":
 		state["name"] = resource.NewStringProperty(args.Name)
-	}
-	if args.TypeToken == "aws:rds/cluster:Cluster" {
+	case "aws:rds/cluster:Cluster":
 		state["endpoint"] = resource.NewStringProperty(args.Name + ".example.invalid")
+	case "aws:lb/loadBalancer:LoadBalancer":
+		state["dnsName"] = resource.NewStringProperty(args.Name + ".lb.example.invalid")
+		state["zoneId"] = resource.NewStringProperty("ZALBMOCK")
 	}
-	return args.Name + "-id", state, nil
+	return state
+}
+
+// injectStackResourceFault forces synchronous RegisterResource failure when match returns true.
+func injectStackResourceFault(
+	ctx *pulumi.Context,
+	match func(*pulumi.ResourceTransformationArgs) bool,
+) error {
+	var faultParent pulumi.ResourceState
+	if err := ctx.RegisterComponentResource("test:fault:Parent", "fault-parent", &faultParent); err != nil {
+		return err
+	}
+	return ctx.RegisterStackTransformation(func(args *pulumi.ResourceTransformationArgs) *pulumi.ResourceTransformationResult {
+		if args.Type != "test:fault:Parent" && match(args) {
+			opts := make([]pulumi.ResourceOption, 0, len(args.Opts)+1)
+			opts = append(opts, args.Opts...)
+			opts = append(opts, pulumi.Parent(&faultParent))
+			return &pulumi.ResourceTransformationResult{Props: args.Props, Opts: opts}
+		}
+		return nil
+	})
 }
 
 func (m *stackMocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, error) {
@@ -101,6 +131,13 @@ func (m *stackMocks) findAll(typeToken string) []recordedCall {
 		}
 	}
 	return calls
+}
+
+// allCalls returns a snapshot of every recorded resource registration.
+func (m *stackMocks) allCalls() []recordedCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]recordedCall(nil), m.calls...)
 }
 
 // newTestFixtures builds the subnet/security-group/target-group inputs
@@ -350,6 +387,8 @@ func TestValidateStackConfigRequiresRegionalTLSAndDNSInputs(t *testing.T) {
 		{name: "hosted zone", field: "hostedZoneId", mutate: func(cfg *stackConfig) { cfg.HostedZoneID = "" }},
 		{name: "primary certificate", field: "primaryCertificateArn", mutate: func(cfg *stackConfig) { cfg.PrimaryCertificateARN = "" }},
 		{name: "secondary certificate", field: "secondaryCertificateArn", mutate: func(cfg *stackConfig) { cfg.SecondaryCertificateARN = "" }},
+		{name: "missing app image", field: "appImage", mutate: func(cfg *stackConfig) { cfg.AppImage = "" }},
+		{name: "mutable app image", field: "validate appImage", mutate: func(cfg *stackConfig) { cfg.AppImage = "example.invalid/app:latest" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -519,5 +558,154 @@ func TestNewRegionService_FailsClosedOnResourceFailure(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("newRegionService() = nil, want error")
+	}
+}
+
+// TestNewRegionStackWiresFrontendAndService verifies regional ALB DNS and hosted zone outputs.
+func TestNewRegionStackWiresFrontendAndService(t *testing.T) {
+	t.Parallel()
+	mocks := &stackMocks{}
+	var (
+		mu     sync.Mutex
+		albDNS string
+		zoneID string
+	)
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		prov, err := aws.NewProvider(ctx, "primary", &aws.ProviderArgs{Region: pulumi.String("us-east-1")})
+		if err != nil {
+			return err
+		}
+		net, err := newMockRegionNetwork(ctx, "test")
+		if err != nil {
+			return err
+		}
+		cfg := testRegionConfig()
+		cfg.CertificateARN = "arn:aws:acm:us-east-1:123456789012:certificate/primary"
+		stack, err := newRegionStack(ctx, "test", prov, net, cfg)
+		if err != nil {
+			return err
+		}
+		resolved := pulumi.All(stack.ALBDNS, stack.ALBZone).ApplyT(func(vals []any) string {
+			mu.Lock()
+			albDNS = vals[0].(string)
+			zoneID = vals[1].(string)
+			mu.Unlock()
+			return "ok"
+		})
+		ctx.Export("albCheck", resolved)
+		return nil
+	}, pulumi.WithMocks("golusoris-multiregion-test", "test", mocks))
+	if err != nil {
+		t.Fatalf("newRegionStack() error = %v", err)
+	}
+	if albDNS != "test-alb.lb.example.invalid" || zoneID != "ZALBMOCK" {
+		t.Errorf("newRegionStack outputs = (%q, %q), want (test-alb.lb.example.invalid, ZALBMOCK)", albDNS, zoneID)
+	}
+}
+
+// runRegionNetworkWithFault provisions newRegionNetwork while injecting a fault on targetName.
+func runRegionNetworkWithFault(targetName string) error {
+	return pulumi.RunErr(func(ctx *pulumi.Context) error {
+		prov, err := aws.NewProvider(ctx, "primary", &aws.ProviderArgs{Region: pulumi.String("us-east-1")})
+		if err != nil {
+			return err
+		}
+		if err = injectStackResourceFault(ctx, func(args *pulumi.ResourceTransformationArgs) bool {
+			return args.Name == targetName
+		}); err != nil {
+			return err
+		}
+		_, err = newRegionNetwork(ctx, "test", "us-east-1", pulumi.Provider(prov))
+		return err
+	}, pulumi.WithMocks("golusoris-multiregion-test", "test", &stackMocks{}))
+}
+
+// TestNewRegionNetworkPropagatesErrors verifies error wrapping across regional VPC and subnet creation.
+func TestNewRegionNetworkPropagatesErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		targetName string
+		wantPrefix string
+	}{
+		{name: "vpc", targetName: "test-vpc", wantPrefix: "pulumi: create vpc test:"},
+		{name: "igw", targetName: "test-igw", wantPrefix: "pulumi: create igw test:"},
+		{name: "public rt", targetName: "test-public-rt", wantPrefix: "pulumi: create route table test-public:"},
+		{name: "private rt", targetName: "test-private-rt", wantPrefix: "pulumi: create route table test-private:"},
+		{name: "subnet", targetName: "test-public-a", wantPrefix: "pulumi: create subnet test-public-a:"},
+		{name: "association", targetName: "test-private-a-rta", wantPrefix: "pulumi: associate subnet test-private-a:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := runRegionNetworkWithFault(tt.targetName)
+			if err == nil || !strings.Contains(err.Error(), tt.wantPrefix) {
+				t.Fatalf("newRegionNetwork() error = %v, want prefix %q", err, tt.wantPrefix)
+			}
+		})
+	}
+}
+
+// regionStackErrorCases returns fault-injection targets across newRegionStack.
+func regionStackErrorCases() []struct {
+	name       string
+	targetName string
+	wantPrefix string
+} {
+	return []struct {
+		name       string
+		targetName string
+		wantPrefix string
+	}{
+		{name: "alb sg", targetName: "test-alb-sg", wantPrefix: "pulumi: create alb sg test:"},
+		{name: "task sg", targetName: "test-task-sg", wantPrefix: "pulumi: create task sg test:"},
+		{name: "alb", targetName: "test-alb", wantPrefix: "pulumi: create alb test:"},
+		{name: "target group", targetName: "test-tg", wantPrefix: "pulumi: create target group test:"},
+		{name: "listener", targetName: "test-listener", wantPrefix: "pulumi: create listener test:"},
+		{name: "exec role", targetName: "test-exec-role", wantPrefix: "pulumi: create exec role test:"},
+		{name: "exec attach", targetName: "test-exec-attach", wantPrefix: "pulumi: attach exec policy test:"},
+		{name: "dsn secret", targetName: "test-dsn", wantPrefix: "pulumi: create secret test-dsn:"},
+		{name: "dsn version", targetName: "test-dsn-v", wantPrefix: "pulumi: create secret version test-dsn:"},
+		{name: "secret read", targetName: "test-secret-read", wantPrefix: "pulumi: attach secret-read policy test:"},
+		{name: "task definition", targetName: "test-task", wantPrefix: "pulumi: create task definition test:"},
+		{name: "cluster", targetName: "test-cluster", wantPrefix: "pulumi: create cluster test:"},
+		{name: "service", targetName: "test-svc", wantPrefix: "pulumi: create service test:"},
+	}
+}
+
+// runRegionStackWithFault provisions newRegionStack while injecting a fault on targetName.
+func runRegionStackWithFault(targetName string) error {
+	return pulumi.RunErr(func(ctx *pulumi.Context) error {
+		prov, err := aws.NewProvider(ctx, "primary", &aws.ProviderArgs{Region: pulumi.String("us-east-1")})
+		if err != nil {
+			return err
+		}
+		net, err := newMockRegionNetwork(ctx, "net")
+		if err != nil {
+			return err
+		}
+		if err = injectStackResourceFault(ctx, func(args *pulumi.ResourceTransformationArgs) bool {
+			return args.Name == targetName
+		}); err != nil {
+			return err
+		}
+		cfg := testRegionConfig()
+		cfg.CertificateARN = "arn:aws:acm:us-east-1:123456789012:certificate/primary"
+		_, err = newRegionStack(ctx, "test", prov, net, cfg)
+		return err
+	}, pulumi.WithMocks("golusoris-multiregion-test", "test", &stackMocks{}))
+}
+
+// TestNewRegionStackPropagatesErrors verifies error wrapping across regional ALB, IAM, secret, and ECS creation.
+func TestNewRegionStackPropagatesErrors(t *testing.T) {
+	t.Parallel()
+	for _, tt := range regionStackErrorCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := runRegionStackWithFault(tt.targetName)
+			if err == nil || !strings.Contains(err.Error(), tt.wantPrefix) {
+				t.Fatalf("newRegionStack() error = %v, want prefix %q", err, tt.wantPrefix)
+			}
+		})
 	}
 }
