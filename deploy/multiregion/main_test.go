@@ -395,38 +395,131 @@ func assertMultiRegionProviderRegions(t *testing.T, mocks *stackMocks, wantPrima
 	}
 }
 
-// assertMultiRegionResourceProviders verifies every regional resource uses its region's AWS provider.
+// resourceRegionRole maps exact or hyphen-prefixed golusoris-primary and golusoris-secondary names to their region role.
+func resourceRegionRole(name string) (string, bool) {
+	if name == "golusoris-primary" || strings.HasPrefix(name, "golusoris-primary-") {
+		return "primary", true
+	}
+	if name == "golusoris-secondary" || strings.HasPrefix(name, "golusoris-secondary-") {
+		return "secondary", true
+	}
+	return "", false
+}
+
+// assertMultiRegionResourceProviders verifies regional resources, RDS clusters, and the global cluster use expected AWS providers.
 func assertMultiRegionResourceProviders(t *testing.T, mocks *stackMocks) {
 	t.Helper()
-	var primaryCount, secondaryCount int
+	counts := make(map[string]int, 2)
 	for _, call := range mocks.allCalls() {
-		if strings.HasPrefix(call.name, "golusoris-primary-") {
-			primaryCount++
-			if !strings.Contains(call.provider, "pulumi:providers:aws::primary") {
-				t.Errorf("resource %s provider = %q, want primary provider", call.name, call.provider)
-			}
+		role, ok := resourceRegionRole(call.name)
+		if !ok {
+			continue
 		}
-		if strings.HasPrefix(call.name, "golusoris-secondary-") {
-			secondaryCount++
-			if !strings.Contains(call.provider, "pulumi:providers:aws::secondary") {
-				t.Errorf("resource %s provider = %q, want secondary provider", call.name, call.provider)
-			}
+		counts[role]++
+		if !strings.Contains(call.provider, "pulumi:providers:aws::"+role) {
+			t.Errorf("resource %s provider = %q, want %s provider", call.name, call.provider, role)
 		}
 	}
-	if primaryCount == 0 || secondaryCount == 0 {
-		t.Fatalf("regional resource counts = (%d, %d), want both > 0", primaryCount, secondaryCount)
+	if counts["primary"] == 0 || counts["secondary"] == 0 {
+		t.Fatalf("regional resource counts = (%d, %d), want both > 0", counts["primary"], counts["secondary"])
+	}
+	assertMultiRegionRDSClustersRecorded(t, mocks)
+	assertMultiRegionGlobalClusterProvider(t, mocks)
+}
+
+// assertMultiRegionRDSClustersRecorded verifies writer and replica RDS clusters are recorded with exact regional names.
+func assertMultiRegionRDSClustersRecorded(t *testing.T, mocks *stackMocks) {
+	t.Helper()
+	clusters := mocks.findAll("aws:rds/cluster:Cluster")
+	if len(clusters) != 2 {
+		t.Fatalf("rds cluster count = %d, want 2", len(clusters))
+	}
+	byName := make(map[string]recordedCall, len(clusters))
+	for _, cluster := range clusters {
+		byName[cluster.name] = cluster
+	}
+	for _, wantName := range []string{"golusoris-primary", "golusoris-secondary"} {
+		cluster, ok := byName[wantName]
+		if !ok {
+			t.Errorf("rds cluster %q not recorded", wantName)
+			continue
+		}
+		if gotID := propertyStringValue(cluster.inputs["clusterIdentifier"]); gotID != wantName {
+			t.Errorf("rds cluster %q clusterIdentifier = %q, want %q", wantName, gotID, wantName)
+		}
 	}
 }
 
-// subnetExpectedRegion maps a regional subnet resource name to its expected AWS region.
+// assertMultiRegionGlobalClusterProvider verifies golusoris-global is registered with the primary AWS provider.
+func assertMultiRegionGlobalClusterProvider(t *testing.T, mocks *stackMocks) {
+	t.Helper()
+	globals := mocks.findAll("aws:rds/globalCluster:GlobalCluster")
+	if len(globals) != 1 {
+		t.Fatalf("global cluster count = %d, want 1", len(globals))
+	}
+	global := globals[0]
+	if global.name != "golusoris-global" {
+		t.Fatalf("global cluster name = %q, want %q", global.name, "golusoris-global")
+	}
+	if gotID := propertyStringValue(global.inputs["globalClusterIdentifier"]); gotID != "golusoris-global" {
+		t.Errorf("global cluster identifier = %q, want %q", gotID, "golusoris-global")
+	}
+	if !strings.Contains(global.provider, "pulumi:providers:aws::primary") {
+		t.Errorf("resource %s provider = %q, want primary provider", global.name, global.provider)
+	}
+}
+
+// subnetExpectedRegion maps a regional resource name to primaryRegion or secondaryRegion via resourceRegionRole.
 func subnetExpectedRegion(name, primaryRegion, secondaryRegion string) (string, bool) {
-	if strings.HasPrefix(name, "golusoris-primary-") {
+	role, ok := resourceRegionRole(name)
+	if !ok {
+		return "", false
+	}
+	if role == "primary" {
 		return primaryRegion, true
 	}
-	if strings.HasPrefix(name, "golusoris-secondary-") {
-		return secondaryRegion, true
+	return secondaryRegion, true
+}
+
+// regionNameCase holds one input and expected classification for regional resource names.
+type regionNameCase struct {
+	name       string
+	wantRole   string
+	wantRegion string
+	wantOK     bool
+}
+
+// regionNameCases returns exact, hyphen-prefixed, and non-matching resource name cases.
+func regionNameCases() []regionNameCase {
+	return []regionNameCase{
+		{name: "golusoris-primary", wantRole: "primary", wantRegion: "us-east-1", wantOK: true},
+		{name: "golusoris-primary-public-a", wantRole: "primary", wantRegion: "us-east-1", wantOK: true},
+		{name: "golusoris-secondary", wantRole: "secondary", wantRegion: "us-west-2", wantOK: true},
+		{name: "golusoris-secondary-private-b", wantRole: "secondary", wantRegion: "us-west-2", wantOK: true},
+		{name: "golusoris-primaryextra", wantOK: false},
+		{name: "golusoris-secondaryextra", wantOK: false},
+		{name: "golusoris-global", wantOK: false},
+		{name: "golusoris-record-primary", wantOK: false},
+		{name: "golusoris-record-secondary", wantOK: false},
 	}
-	return "", false
+}
+
+// TestResourceRegionRoleAndSubnetExpectedRegion verifies exact, prefixed, and boundary regional name classification.
+func TestResourceRegionRoleAndSubnetExpectedRegion(t *testing.T) {
+	t.Parallel()
+	for _, tt := range regionNameCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			gotRole, gotOK := resourceRegionRole(tt.name)
+			if gotOK != tt.wantOK || gotRole != tt.wantRole {
+				t.Errorf("resourceRegionRole(%q) = (%q, %v), want (%q, %v)", tt.name, gotRole, gotOK, tt.wantRole, tt.wantOK)
+			}
+			gotRegion, gotRegOK := subnetExpectedRegion(tt.name, "us-east-1", "us-west-2")
+			if gotRegOK != tt.wantOK || gotRegion != tt.wantRegion {
+				t.Errorf("subnetExpectedRegion(%q) = (%q, %v), want (%q, %v)", tt.name, gotRegion, gotRegOK, tt.wantRegion, tt.wantOK)
+			}
+		})
+	}
 }
 
 // assertMultiRegionSubnetAZs verifies every subnet availabilityZone starts with and matches its region AZ.
