@@ -114,7 +114,7 @@ audit_locks() {
 		"$UV_IMAGE" sh -eu -c '
 			uv venv --python "$AUDIT_PYTHON_VERSION" "$AUDIT_HOME/venv"
 			uv pip install --python "$AUDIT_HOME/venv/bin/python" --require-hashes \
-				--no-deps --no-build --requirement "$AUDIT_SRC/scripts/ci/tiny-trainer-pip-audit.lock"
+				--no-deps --no-build --requirement /src/scripts/ci/tiny-trainer-pip-audit.lock
 			flagged=""
 			for lock in "$@"; do
 				if ! "$AUDIT_HOME/venv/bin/pip-audit" --strict --require-hashes --disable-pip \
