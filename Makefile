@@ -140,6 +140,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/govulncheck-policy_test.sh
 	@bash scripts/ci/semgrep-policy_test.sh
 	@bash scripts/ci/gosec-scan_test.sh
+	@bash scripts/ci/install-gosec_test.sh
 	@bash scripts/ci/security-gates_test.sh
 	@bash scripts/ci/shellcheck-policy_test.sh
 	@bash scripts/ci/shellcheck-hook_test.sh
