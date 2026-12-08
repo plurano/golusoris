@@ -111,9 +111,14 @@ tools-bootstrap: ## install repository-managed developer tools at exact versions
 lefthook-validate: ## verify lefthook.yml parses and matches the lefthook schema
 	@lefthook validate
 
+.PHONY: mutation-changed
+mutation-changed: ## run mutation testing on changed Go lines
+	@python3 -B scripts/ci/mutation_changed.py
+
 .PHONY: ci-policy-test
 ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sidecar-publish-policy-test tiny-trainer-locks-policy-test docs-upstream-verify skill-frontmatter ## verify required-job fail-closed and not-applicable semantics
 	@bash scripts/ci/check-required-jobs_test.sh
+	@python3 -B scripts/ci/mutation_changed_test.py
 	@bash scripts/ci/sarif-upload-policy_test.sh
 	@bash scripts/ci/check-dco_test.sh
 	@bash scripts/ci/check-merge-comments_test.sh
@@ -424,7 +429,7 @@ endif
 endif
 
 .PHONY: verify-all
-verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
+verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test mutation-changed release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
 	@echo "All verification gates passed cleanly."
 
 # BEGIN praetor documentation gate

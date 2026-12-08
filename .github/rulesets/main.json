@@ -151,6 +151,9 @@
             "context": "Vulnerabilities (govulncheck)"
           },
           {
+            "context": "Mutation on changed lines (weak tests)"
+          },
+          {
             "context": "Platform Neutrality (Linux)"
           },
           {

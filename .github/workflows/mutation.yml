@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+name: Mutation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# A test that passes whatever a changed line does is weak: a mutant of that line survives it.
+# main requires this context after its first hosted green, so the merge queue runs it too.
+jobs:
+  mutation-changed:
+    name: Mutation on changed lines (weak tests)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Stop on a draft pull request
+        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0   # the gate diffs against the merge base
+      - name: Decide the CI scope gate
+        shell: bash
+        env:
+          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: |
+          gated="$(python3 -B scripts/ci/ci_scope.py gate)"
+          case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac
+          echo "CI_GATED=$gated" >> "$GITHUB_ENV"
+          echo "ci-scope: gate=$gated" >> "$GITHUB_STEP_SUMMARY"
+      - name: Pull Docker Hub images through mirror.gcr.io
+        if: env.CI_GATED != 'skip'
+        uses: ./.github/actions/docker-hub-mirror
+      - uses: ./.github/actions/setup-go
+        if: env.CI_GATED != 'skip'
+      # The unmutated baseline builds every changed package, including the cgo ones.
+      - name: Install cgo system libraries
+        if: env.CI_GATED != 'skip'
+        timeout-minutes: 15
+        uses: ./.github/actions/install-cgo-libs
+      - name: Install the pinned go-mutesting
+        if: env.CI_GATED != 'skip'
+        run: |
+          set -euo pipefail
+          . tools/tool-versions.env
+          bash scripts/ci/retry.sh go install "github.com/avito-tech/go-mutesting/cmd/go-mutesting@${GO_MUTESTING_VERSION}"
+          printf '%s/bin\n' "$(go env GOPATH)" >> "$GITHUB_PATH"
+      - name: Test the gate against the real tool
+        if: env.CI_GATED != 'skip'
+        env:
+          MUTATION_TEST_REQUIRED: '1'
+        run: python3 -B scripts/ci/mutation_changed_test.py
+      - name: Fail on surviving mutants of changed lines
+        if: env.CI_GATED != 'skip'
+        env:
+          # A push to main checks the commit it lands; dispatch compares main with itself.
+          MUTATION_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || (github.event_name == 'push' && 'HEAD~1') || '' }}
+        run: python3 -B scripts/ci/mutation_changed.py
