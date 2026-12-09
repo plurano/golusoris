@@ -97,9 +97,30 @@ missing_base_skips() {
 	[[ "$output" == *'skip: no merge base with origin/main'* ]]
 }
 
+# cgo_ready is true when go would run cgo here, so a missing header reaches the C compiler.
+cgo_ready() {
+	[[ "$(go env CGO_ENABLED)" == 1 ]] && command -v "$(go env CC)" >/dev/null 2>&1
+}
+
+# missing_cgo_library_is_named plants a cgo include of an absent header and expects the library hint, not the go fix advice.
+missing_cgo_library_is_named() {
+	local root="$suite_root/cgo"
+	if ! cgo_ready; then
+		printf 'split-modules hook: missing-library case skipped: cgo or its C compiler is unavailable\n'
+		cases_skipped=1
+		return 0
+	fi
+	write_fixture "$root"
+	printf '//go:build cgo\n\npackage a\n\n// #include <golusoris_missing_header.h>\nimport "C"\n' >"$root/split/a/c.go"
+	commit_all "$root" planted-cgo
+	expect_failure_matching 'could not compile a cgo package' run_hook "$root"
+}
+
+cases_skipped=0
 clean_change_passes
 planted_fix_fails
 planted_tidy_fails
 unchanged_module_is_out_of_scope
 missing_base_skips
-printf 'split-modules hook: 5 cases passed\n'
+missing_cgo_library_is_named
+printf 'split-modules hook: %d cases passed, %d skipped\n' "$((6 - cases_skipped))" "$cases_skipped"
