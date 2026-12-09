@@ -12,7 +12,7 @@ Own go.mod sub-module; import directly: `github.com/golusoris/golusoris/hw/gpio`
 ## API
 
 ```go
-gpio.Init()                          // load host drivers — call once at startup
+gpio.Init()                          // run registered drivers — call once at startup
 
 pin, err := gpio.OpenPin("GPIO17")   // by name
 pin.High(); pin.Low(); pin.Read()
@@ -26,14 +26,18 @@ conn, err := port.Connect(speedHz, mode, bits); port.Close()
 
 ## Why periph.io/x/conn
 
-Pure-Go peripheral I/O with driver registry that auto-detects host
-(Raspberry Pi, BeagleBone, etc.) at `Init` time.
+Pure-Go peripheral I/O (no cgo) with driver registry. Host detection
+(Raspberry Pi, BeagleBone, etc.) needs host driver package, e.g.
+`periph.io/x/host/v3`; this module imports none.
 
 ## Notes
 
-- `Init` must run before any Open call — it populates driver registry.
-- Separate go.mod because Linux peripheral drivers are irrelevant on
- non-embedded targets.
+- `Init` must run before any Open call; runs only drivers app registered.
+ No driver registered: `Init` succeeds, every Open fails.
+- Separate go.mod: keeps periph.io out of module graph of apps without
+ peripheral hardware.
+- Tests: periph fakes (`gpiotest`, `i2ctest`, `spitest`) registered in
+ process-global registries; tests that register run serially.
 - `OpenPin` opens for output; `Dir`/`Out`/`In` are exported for callers that
  branch on direction.
 - Bus/port handles wrap closers — `Close` them; not safe for concurrent Tx.
