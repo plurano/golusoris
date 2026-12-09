@@ -4,13 +4,16 @@
 
 // Package gpio provides GPIO, SPI, and I²C helpers using periph.io.
 //
-// This is a separate go.mod sub-module because periph.io/x/conn pulls Linux
-// CGO drivers that are irrelevant on non-embedded targets.
+// This is a separate go.mod sub-module so that applications without
+// peripheral hardware do not pull periph.io into their module graph.
 // Import directly: github.com/golusoris/golusoris/hw/gpio
 //
 // # Initialization
 //
-// Call [Init] once at startup; it loads all available host drivers.
+// Call [Init] once at startup, after the host drivers are registered. This
+// module registers none itself: import a host driver package such as
+// periph.io/x/host/v3, whose package init registers them, so that [Init]
+// runs them.
 //
 //	if err := gpio.Init(); err != nil {
 //	    log.Fatal(err)
@@ -18,10 +21,10 @@
 //
 // # GPIO
 //
-//	pin, err := gpio.OpenPin("GPIO17", gpio.Out)
-//	pin.High()
-//	pin.Low()
-//	pin.Toggle()
+//	pin, err := gpio.OpenPin("GPIO17")
+//	err = pin.High()
+//	err = pin.Low()
+//	level := pin.Read()
 //
 // # I²C
 //
@@ -53,7 +56,8 @@ const (
 	In = gpio.Low
 )
 
-// Init loads all available host drivers.
+// Init runs the periph drivers registered so far; with none registered it
+// succeeds and every Open call finds nothing.
 // Must be called before any GPIO/SPI/I²C operations.
 func Init() error {
 	if _, err := driverreg.Init(); err != nil {
