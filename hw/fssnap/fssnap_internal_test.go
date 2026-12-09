@@ -6,7 +6,11 @@ package fssnap
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -30,6 +34,9 @@ func TestMain(m *testing.M) {
 }
 
 func runFakeTool() (int, bool) {
+	if !isFakeToolCopy() {
+		return 0, false
+	}
 	switch os.Getenv(fakeToolEnv) {
 	case "1":
 		if _, err := os.Stderr.WriteString("fixture diagnostic\n"); err != nil {
@@ -37,17 +44,40 @@ func runFakeTool() (int, bool) {
 		}
 		return 7, true
 	case "ok":
-		args := strings.Join(os.Args[1:], "\n") + "\n"
-		if err := os.WriteFile(os.Getenv(fakeArgsEnv), []byte(args), 0o600); err != nil {
-			return 2, true
-		}
-		if _, err := os.Stdout.WriteString(os.Getenv(fakeStdoutEnv)); err != nil {
-			return 2, true
-		}
-		return 0, true
+		return recordFakeCall(), true
 	default:
 		return 0, false
 	}
+}
+
+// isFakeToolCopy reports whether this process runs from an installed tool copy, so a stray env in the test runner is ignored.
+func isFakeToolCopy() bool {
+	self, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	name := strings.TrimSuffix(filepath.Base(self), ".exe")
+	return name == string(toolZFS) || name == string(toolBtrfs)
+}
+
+// recordFakeCall appends one JSON line per invocation, so a repeated call with the same argv stays visible.
+func recordFakeCall() int {
+	line, err := json.Marshal(os.Args[1:])
+	if err != nil {
+		return 2
+	}
+	file, err := os.OpenFile(os.Getenv(fakeArgsEnv), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 2
+	}
+	_, writeErr := file.Write(append(line, '\n'))
+	if closeErr := file.Close(); writeErr != nil || closeErr != nil {
+		return 2
+	}
+	if _, err := os.Stdout.WriteString(os.Getenv(fakeStdoutEnv)); err != nil {
+		return 2
+	}
+	return 0
 }
 
 // installFakeTool copies this test binary into dir under the executable name PATH lookup resolves for name.
@@ -82,13 +112,68 @@ func useFakeTool(t *testing.T, name tool, stdout string) (argsFile string) {
 	return argsFile
 }
 
-func readFakeArgs(t *testing.T, argsFile string) []string {
+// fakeCalls returns the argv of every fake tool invocation, in order.
+func fakeCalls(t *testing.T, argsFile string) [][]string {
 	t.Helper()
 	data, err := os.ReadFile(argsFile)
 	if err != nil {
 		t.Fatalf("read fake tool args: %v", err)
 	}
-	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	calls := make([][]string, 0, len(lines))
+	for _, line := range lines {
+		var args []string
+		if err := json.Unmarshal([]byte(line), &args); err != nil {
+			t.Fatalf("decode fake tool args %q: %v", line, err)
+		}
+		calls = append(calls, args)
+	}
+	return calls
+}
+
+func readFakeArgs(t *testing.T, argsFile string) []string {
+	t.Helper()
+	calls := fakeCalls(t, argsFile)
+	if len(calls) != 1 {
+		t.Fatalf("fake tool ran %d times, want 1: %q", len(calls), calls)
+	}
+	return calls[0]
+}
+
+//nolint:paralleltest // useFakeTool calls t.Setenv (PATH and fake-tool env), which forbids t.Parallel.
+func TestFakeToolRecordsEveryCall(t *testing.T) {
+	argsFile := useFakeTool(t, toolZFS, "")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for range 2 {
+		if err := ZFS.Snapshot(ctx, "tank/data", "daily"); err != nil {
+			t.Fatalf("ZFS.Snapshot() error = %v", err)
+		}
+	}
+	want := [][]string{{"snapshot", "tank/data@daily"}, {"snapshot", "tank/data@daily"}}
+	if got := fakeCalls(t, argsFile); !reflect.DeepEqual(got, want) {
+		t.Fatalf("fake tool calls = %q, want %q", got, want)
+	}
+}
+
+func TestFakeToolEnvIgnoredByTestRunner(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable(): %v", err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "args.txt")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, self, "-test.run=^$")
+	cmd.Env = append(os.Environ(), fakeToolEnv+"=ok", fakeArgsEnv+"="+argsFile)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "PASS") {
+		t.Fatalf("test runner with %s=ok: err = %v, output %q, want PASS", fakeToolEnv, err, out)
+	}
+	if _, err := os.Stat(argsFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("test runner acted as a fake tool: args file stat err = %v", err)
+	}
 }
 
 //nolint:paralleltest // useFakeTool calls t.Setenv (PATH and fake-tool env), which forbids t.Parallel.
