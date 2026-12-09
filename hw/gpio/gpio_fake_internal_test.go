@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"periph.io/x/conn/v3/conntest"
 	periphgpio "periph.io/x/conn/v3/gpio"
 	"periph.io/x/conn/v3/gpio/gpioreg"
 	"periph.io/x/conn/v3/gpio/gpiotest"
@@ -201,7 +200,7 @@ func TestOpenI2CUnregisteredBus(t *testing.T) {
 
 //nolint:paralleltest // mutates periph's process-global SPI registry.
 func TestSPIConnectOnceThenFails(t *testing.T) {
-	registerSPI(t, fakeSPIName, &spitest.Playback{Playback: conntest.Playback{DontPanic: true}})
+	registerSPI(t, fakeSPIName, &spitest.Playback{DontPanic: true})
 	port, err := OpenSPI(fakeSPIName)
 	if err != nil {
 		t.Fatalf("OpenSPI(%q) = %v", fakeSPIName, err)

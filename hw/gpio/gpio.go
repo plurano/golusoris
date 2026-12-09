@@ -22,14 +22,24 @@
 // # GPIO
 //
 //	pin, err := gpio.OpenPin("GPIO17")
-//	err = pin.High()
-//	err = pin.Low()
+//	if err != nil {
+//	    return err
+//	}
+//	if err := pin.High(); err != nil {
+//	    return err
+//	}
 //	level := pin.Read()
 //
 // # I²C
 //
-//	bus, err := gpio.OpenI2C(1)   // /dev/i2c-1
-//	err = bus.Tx(0x48, write, read)
+//	bus, err := gpio.OpenI2C(1) // /dev/i2c-1
+//	if err != nil {
+//	    return err
+//	}
+//	defer bus.Close()
+//	if err := bus.Tx(0x48, write, read); err != nil {
+//	    return err
+//	}
 package gpio
 
 import (
