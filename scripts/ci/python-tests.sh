@@ -135,6 +135,7 @@ run_tests() {
 		'scripts/ci/skill_frontmatter_test.py'
 		'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
 		'scripts/ci/docstring_coverage_policy_test.py'
+		'scripts/ci/docker_mirror_order_test.py'
 	)
 	local test_file bare_before
 	local -A seen=()
