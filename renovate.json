@@ -9,6 +9,9 @@
     "dependencies"
   ],
   "prConcurrentLimit": 5,
+  "branchConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "commitHourlyLimit": 4,
   "gomod": {
     "enabled": true,
     "vulnerabilityAlerts": {
@@ -17,7 +20,7 @@
     }
   },
   "postUpdateOptions": [
-    "gomodTidy"
+    "gomodTidyAll"
   ],
   "dockerfile": {
     "managerFilePatterns": [
@@ -123,6 +126,19 @@
       "depNameTemplate": "fsfe/reuse",
       "versioningTemplate": "docker",
       "autoReplaceStringTemplate": "REUSE_VERSION={{{newValue}}}\\nREUSE_IMAGE_DIGEST={{{newDigest}}}"
+    },
+    {
+      "customType": "regex",
+      "description": "Update llvm-mingw and its archive SHA-256 together.",
+      "managerFilePatterns": [
+        "/^tools/tool-versions\\.env$/"
+      ],
+      "matchStrings": [
+        "LLVM_MINGW_VERSION=(?<currentValue>[0-9]{8})\\nLLVM_MINGW_UCRT_AARCH64_SHA256=(?<currentDigest>[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "mstorsjo/llvm-mingw",
+      "versioningTemplate": "loose"
     },
     {
       "customType": "regex",
@@ -460,6 +476,19 @@
   ],
   "packageRules": [
     {
+      "description": "actionlint pins this pre-release; go mod tidy moves it with actionlint updates.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchFileNames": [
+        "scripts/ci/cmd/workflow_actor_parser/go.mod"
+      ],
+      "matchPackageNames": [
+        "go.yaml.in/yaml/v4"
+      ],
+      "enabled": false
+    },
+    {
       "description": "Resolve pinned Wolfi APK packages from the official x86_64 repository.",
       "matchDatasources": [
         "apk"
@@ -508,6 +537,13 @@
       "platformAutomerge": true
     },
     {
+      "description": "Review llvm-mingw updates because the digest comes from downloaded release assets and only the Windows arm64 leg proves the pair.",
+      "matchPackageNames": [
+        "mstorsjo/llvm-mingw"
+      ],
+      "automerge": false
+    },
+    {
       "description": "chromedp and cdproto move together: a tagged cdproto removes APIs that older chromedp calls (pdf build broke on #597), so one pull request bumps both.",
       "matchDatasources": [
         "go"
@@ -518,6 +554,14 @@
       ],
       "groupName": "chromedp",
       "automerge": false
+    },
+    {
+      "description": "Update the yq policy tool and backup-restore image together.",
+      "matchPackageNames": [
+        "github.com/mikefarah/yq/v4",
+        "mikefarah/yq"
+      ],
+      "groupName": "yq"
     },
     {
       "description": "Review media image and APK updates as one ABI-tested set.",
@@ -604,6 +648,16 @@
         "github-actions"
       ],
       "groupName": "github actions"
+    },
+    {
+      "description": "goenvoy tags each module on its own; one branch carries every goenvoy bump of a Renovate run instead of one pull request per module.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "github.com/golusoris/goenvoy/**"
+      ],
+      "groupName": "goenvoy modules"
     },
     {
       "description": "Keep Go module directives current through reviewed product-org pull requests.",
@@ -717,7 +771,9 @@
         "github.com/cordanaLLM/praetor/**",
         "github.com/cordanaLLM/praetor/cmd/standardsctl",
         "cordanaLLM/praetor",
-        "cordanaLLM/praetor/**"
+        "cordanaLLM/praetor/**",
+        "tekmora/praetor",
+        "tekmora/praetor/**"
       ],
       "enabled": false
     },

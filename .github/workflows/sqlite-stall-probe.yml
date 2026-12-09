@@ -9,6 +9,7 @@ on:
     paths:
       - 'db/sqlite/stallprobe_test.go'
       - '.github/workflows/sqlite-stall-probe.yml'
+      - 'scripts/ci/sqlite-probe-load-summary.sh'
   workflow_dispatch:
 
 permissions:
@@ -22,7 +23,8 @@ jobs:
   probe:
     name: SQLite Stall Probe (${{ matrix.os }}, ${{ matrix.variant }}, ${{ matrix.attempt }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Windows file-load runs past Go's 10m default; leave room for the 25m load timeout (issue 1222).
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +41,7 @@ jobs:
             variant: defender-excluded
     steps:
       - name: Stop on a draft pull request
-        uses: golusoris/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
+        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Go
@@ -67,16 +69,24 @@ jobs:
           if [[ "$VARIANT" == "file-load" ]]; then
             export STALLPROBE_P=4 STALLPROBE_N=600
             # Same short mode as the Platform Neutrality job; the failing packages plus file-heavy neighbours.
-            go test -short -count=3 ./storage/... ./db/... ./idempotency/... ./cache/... ./jobs/... > "$RUNNER_TEMP/load.log" 2>&1 &
+            go test -short -count=3 -timeout 25m ./storage/... ./db/... ./idempotency/... ./cache/... ./jobs/... > "$RUNNER_TEMP/load.log" 2>&1 &
             load_pid=$!
             probe_rc=0
             go test -p 4 -tags stallprobe -run StallProbe -count=1 -v ./db/sqlite/ || probe_rc=$?
             load_rc=0
             wait "$load_pid" || load_rc=$?
             echo "probe_rc=$probe_rc load_rc=$load_rc"
-            if [[ "$load_rc" != 0 ]]; then grep -E -- '--- FAIL|^FAIL' "$RUNNER_TEMP/load.log" | sed -n '1,40p'; fi
+            bash scripts/ci/sqlite-probe-load-summary.sh "$RUNNER_TEMP/load.log" || echo "load summary failed" >&2
             [[ "$probe_rc" == 0 && "$load_rc" == 0 ]]
           else
             export STALLPROBE_P=1
             go test -p 4 -tags stallprobe -run StallProbe -count=1 -v ./db/sqlite/
           fi
+      - name: Upload file-load test log
+        if: failure() && matrix.variant == 'file-load'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: ${{ runner.temp }}/load.log
+          name: sqlite-probe-load-${{ matrix.os }}-${{ matrix.attempt }}
+          retention-days: 7
+          if-no-files-found: ignore

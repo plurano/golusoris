@@ -166,6 +166,9 @@
             "context": "Platform Neutrality (Windows)"
           },
           {
+            "context": "Platform Neutrality (Windows arm64)"
+          },
+          {
             "context": "Go API Compatibility"
           },
           {
@@ -173,6 +176,9 @@
           },
           {
             "context": "Scorecard Analysis"
+          },
+          {
+            "context": "Semgrep analysis"
           },
           {
             "context": "Build and smoke (litert sidecar)"

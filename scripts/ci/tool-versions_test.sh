@@ -8,6 +8,37 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 
+check_llvm_mingw_pin() {
+	python3 - "$1" "$repo_root/renovate.json" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+content = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+version = re.findall(r"(?m)^LLVM_MINGW_VERSION=([0-9]{8})$", content)
+digest = re.findall(r"(?m)^LLVM_MINGW_UCRT_AARCH64_SHA256=([0-9a-f]{64})$", content)
+if len(version) != 1 or len(digest) != 1:
+    raise SystemExit("llvm-mingw requires one dated version and one SHA-256 archive digest")
+managers = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))["customManagers"]
+paired = [manager for manager in managers if manager.get("depNameTemplate") == "mstorsjo/llvm-mingw"]
+if len(paired) != 1:
+    raise SystemExit("llvm-mingw requires exactly one paired Renovate manager")
+manager = paired[0]
+if manager.get("datasourceTemplate") != "github-release-attachments" or manager.get("versioningTemplate") != "loose":
+    raise SystemExit("llvm-mingw pair requires release-attachment datasource and loose versioning")
+pattern = re.sub(r"\(\?<([A-Za-z]+)>", r"(?P<\1>", manager["matchStrings"][0])
+matches = [match.groupdict() for match in re.finditer(pattern, content)]
+if matches != [dict(currentValue=version[0], currentDigest=digest[0])]:
+    raise SystemExit("llvm-mingw version and digest must match one adjacent Renovate pair")
+for generic_pattern in managers[0]["matchStrings"]:
+    pattern = re.sub(r"\(\?<([A-Za-z]+)>", r"(?P<\1>", generic_pattern)
+    if any("LLVM_MINGW_VERSION=" in match.group() for match in re.finditer(pattern, content)):
+        raise SystemExit("llvm-mingw version must not also match the generic Renovate manager")
+PY
+}
+check_llvm_mingw_pin "$repo_root/tools/tool-versions.env"
+
 duplicate_pins="$(awk -F= '/^[A-Za-z0-9_]+=/ { print $1 }' "$repo_root/tools/tool-versions.env" | sort | uniq -d)"
 if [[ -n "$duplicate_pins" ]]; then
 	printf 'duplicate tool pin in tools/tool-versions.env: %s\n' "$duplicate_pins" >&2
@@ -36,6 +67,7 @@ for value in \
 	"$BUF_VERSION" \
 	"v$SHELLCHECK_VERSION" \
 	"$ACTIONLINT_VERSION" \
+	"$SHFMT_VERSION" \
 	"v$GORELEASER_VERSION" \
 	"v$SYFT_VERSION" \
 	"v$COSIGN_VERSION" \
@@ -124,6 +156,7 @@ for variable in \
 	CONTROLLER_GEN_VERSION \
 	GO_MUTESTING_VERSION \
 	HELM_VERSION \
+	SHFMT_VERSION \
 	ACTIONLINT_VERSION; do
 	if ! grep -Fq "\$(${variable})" "$repo_root/Makefile"; then
 		printf 'tools-bootstrap does not consume %s\n' "$variable" >&2
@@ -372,6 +405,33 @@ check_release_tool_installs "$repo_root/.github/workflows"
 check_ci_go_defaults "$repo_root/.github/workflows/ci-go.yml"
 install_suite="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-tool-installs.XXXXXX")"
 trap 'rm -rf "$install_suite"' EXIT
+for mutation in missing-digest short-digest long-digest invalid-version broken-pair double-tracking; do
+	fixture="$install_suite/llvm-mingw-$mutation.env"
+	expected_error='llvm-mingw requires one dated version and one SHA-256 archive digest'
+	case "$mutation" in
+	missing-digest) sed '/^LLVM_MINGW_UCRT_AARCH64_SHA256=/d' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	short-digest) sed '/^LLVM_MINGW_UCRT_AARCH64_SHA256=/s/.$//' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	long-digest) sed '/^LLVM_MINGW_UCRT_AARCH64_SHA256=/s/$/0/' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	invalid-version) sed '/^LLVM_MINGW_VERSION=/s/.$//' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	broken-pair)
+		sed '/^LLVM_MINGW_VERSION=/G' "$repo_root/tools/tool-versions.env" >"$fixture"
+		expected_error='llvm-mingw version and digest must match one adjacent Renovate pair'
+		;;
+	double-tracking)
+		awk '/^LLVM_MINGW_VERSION=/ { print "# renovate: datasource=github-releases depName=mstorsjo/llvm-mingw versioning=loose" } { print }' "$repo_root/tools/tool-versions.env" >"$fixture"
+		expected_error='llvm-mingw version must not also match the generic Renovate manager'
+		;;
+	esac
+	if cmp -s "$repo_root/tools/tool-versions.env" "$fixture"; then
+		printf 'llvm-mingw negative control did not mutate: %s\n' "$mutation" >&2
+		exit 1
+	fi
+	if check_llvm_mingw_pin "$fixture" >"$install_suite/llvm-mingw-error" 2>&1; then
+		printf 'llvm-mingw pin check accepted negative control: %s\n' "$mutation" >&2
+		exit 1
+	fi
+	grep -Fq "$expected_error" "$install_suite/llvm-mingw-error"
+done
 # expect_install_rejection <mutation-name> <file> <sed-expression>
 expect_install_rejection() {
 	local name="$1" file="$2" expression="$3"
@@ -643,7 +703,10 @@ for workflow in "${custom_semgrep_workflows[@]}"; do
 		exit 1
 	fi
 done
-if ! grep -Fq 'SEMGREP_IMAGE_DIGEST' "$repo_root/.github/workflows/security-scan.yml"; then
+if ! grep -Fq 'bash scripts/ci/semgrep-registry.sh' \
+	"$repo_root/.github/workflows/security-scan.yml" || \
+	! grep -Fq 'tools/tool-versions.env' "$repo_root/scripts/ci/semgrep-registry.sh" || \
+	! grep -Fq "@\${SEMGREP_IMAGE_DIGEST}" "$repo_root/scripts/ci/semgrep-registry.sh"; then
 	printf 'registry Semgrep workflow does not consume the image digest authority\n' >&2
 	exit 1
 fi

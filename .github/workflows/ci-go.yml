@@ -7,7 +7,7 @@
 # Apps call it with:
 #   jobs:
 #     ci:
-#       uses: golusoris/golusoris/.github/workflows/ci-go.yml@main
+#       uses: plurano/golusoris/.github/workflows/ci-go.yml@main
 #       with:
 #         runs-on: ubuntu-26.04
 #         working-directory: .
@@ -24,7 +24,7 @@ on:
         type: string
         default: ubuntu-26.04
       working-directory:
-        description: "Directory holding the Go module's go.mod, relative to the repository root (empty path segment = the repo root). Wired via job-level `defaults.run.working-directory`, so it only reaches `run:` steps — `uses:` steps (setup-go, upload-artifact, upload-sarif) take root-relative paths regardless and are adjusted explicitly where needed."
+        description: "Directory holding the Go module's go.mod, relative to the repository root (empty path segment = the repo root). Wired via job-level `defaults.run.working-directory`, so it only reaches `run:` steps — `uses` steps (setup-go, upload-artifact, upload-sarif) take root-relative paths regardless and are adjusted explicitly where needed."
         type: string
         default: "."
       go-version-file:
@@ -54,12 +54,12 @@ on:
         description: golang.org/x/tools version gosec is built against (Go 1.27.2 export data needs >= v0.51.0)
         type: string
         # renovate: datasource=go depName=golang.org/x/tools versioning=semver
-        default: v0.52.0
+        default: v0.53.0
       govulncheck-version:
         description: Exact govulncheck version
         type: string
         # renovate: datasource=go depName=golang.org/x/vuln versioning=semver
-        default: v1.9.0
+        default: v1.10.0
       apidiff-version:
         description: Exact go-apidiff version
         type: string
@@ -198,7 +198,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -294,7 +294,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -341,7 +341,7 @@ jobs:
       # A fork pull request gets no security-events write token; skip rather than fail open.
       - name: Upload SARIF
         if: always() && github.event.pull_request.head.repo.fork != true
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
         with:
           sarif_file: ${{ inputs.working-directory }}/gosec.sarif
           # One category per module: uploads that share a category on the same
@@ -399,7 +399,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -492,7 +492,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -616,7 +616,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -636,7 +636,7 @@ jobs:
   # ruleset paths are always given by the caller relative to the repo root.
   spectral:
     name: OpenAPI lint (spectral)
-    if: ${{ github.actor != 'renovate[bot]' && inputs.openapi-spec != '' }}
+    if: ${{ inputs.openapi-spec != '' }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
@@ -668,11 +668,23 @@ jobs:
             scripts/ci
           path: .golusoris-ci
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: .golusoris-ci/go.mod
           cache: false
+      - name: Compute the vacuum cache key
+        id: vacuum-key
+        run: |
+          key="$(bash .golusoris-ci/scripts/ci/install-vacuum.sh --cache-key)"
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Cache verified vacuum
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vacuum-cache
+          key: ${{ steps.vacuum-key.outputs.key }}
       - name: Install vacuum (module sum pinned)
+        env:
+          VACUUM_CACHE_DIR: ${{ runner.temp }}/vacuum-cache
         run: bash .golusoris-ci/scripts/ci/install-vacuum.sh "$RUNNER_TEMP/vacuum-bin"
       - name: Verify default OpenAPI ruleset contract
         run: VACUUM="$RUNNER_TEMP/vacuum-bin/vacuum" bash .golusoris-ci/scripts/ci/openapi-ruleset-test.sh
@@ -742,7 +754,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true

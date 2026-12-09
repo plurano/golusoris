@@ -17,10 +17,12 @@ trap 'find "$suite_root" -depth -delete' EXIT
 new_repo() {
 	local name="$1"
 	local root="$suite_root/$name"
-	mkdir -p "$root/scripts/ci" "$root/tools" "$root/.github/workflows" \
+	mkdir -p "$root/scripts/ci/lib" "$root/tools" "$root/.github/workflows" \
 		"$root/.gitea/workflows"
 	install -m 0755 "$repo_root/scripts/ci/actionlint.sh" \
 		"$root/scripts/ci/actionlint.sh"
+	install -m 0644 "$repo_root/scripts/ci/lib/lint-tools.sh" \
+		"$root/scripts/ci/lib/lint-tools.sh"
 	install -m 0644 "$repo_root/tools/tool-versions.env" \
 		"$root/tools/tool-versions.env"
 	install -m 0644 "$repo_root/.github/actionlint.yaml" \
@@ -44,39 +46,39 @@ check_rebuild_trigger_contract() {
 	fi
 }
 
+check_yq() {
+	local bin="$1" version
+	if [[ ! -x "$bin" ]] || ! version="$("$bin" --version)" ||
+		[[ "$version" != "yq (https://github.com/mikefarah/yq/) version $YQ_VERSION" ]]; then
+		printf 'pinned yq %s is required (got %s); run make tools-bootstrap\n' \
+			"$YQ_VERSION" "${version:-unavailable}" >&2
+		return 1
+	fi
+}
+
 check_scorecard_policy_contract() {
-	local workflow="$1"
-	local ruleset="$2"
-	python3 - "$workflow" "$ruleset" <<'PY'
+	local workflow="$1" ruleset="$2"
+	"$yq_bin" -o=json '.' "$workflow" >"$suite_root/scorecard-analysis.json" || return
+	python3 - "$suite_root/scorecard-analysis.json" "$ruleset" <<'PY'
 import json
 import pathlib
-import re
 import sys
 
-workflow = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-ruleset = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
-
-match = re.search(r"(?ms)^on:\n(?P<body>.*?)(?=^permissions:)", workflow)
-if match is None:
-    raise SystemExit("scorecard workflow lacks bounded on block")
-triggers = match.group("body")
-if re.search(r"(?m)^  pull_request:\n    branches: \[main\]$", triggers) is None:
+workflow, ruleset = (json.loads(pathlib.Path(p).read_text(encoding="utf-8")) for p in sys.argv[1:])
+events = workflow["on"]
+if (events.get("pull_request") or {}).get("branches") != ["main"]:
     raise SystemExit("scorecard workflow lacks pull_request main trigger")
-if re.search(r"(?m)^  push:\n    branches: \[main\]$", triggers) is None:
-    raise SystemExit("scorecard workflow lacks push main trigger")
-if re.search(r"(?m)^  schedule:$", triggers) is None:
-    raise SystemExit("scorecard workflow lacks schedule trigger")
-if "publish_results: ${{ github.event_name != 'pull_request' }}" not in workflow:
-    raise SystemExit("scorecard PR trigger lacks publish guard")
-
-job = re.search(
-    r"(?ms)^  analysis:\n(?P<body>.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", workflow
-)
-if job is None:
-    raise SystemExit("scorecard workflow lacks analysis job")
-name = re.search(r"(?m)^    name: (?P<name>[^\n]+)$", job.group("body"))
-if name is None or name.group("name") != "Scorecard Analysis":
+if set(events) != {"pull_request", "merge_group", "workflow_dispatch", "workflow_call"}:
+    raise SystemExit("scorecard analysis triggers changed")
+job = workflow["jobs"].get("analysis", {})
+if job.get("name") != "Scorecard Analysis":
     raise SystemExit("scorecard workflow must emit Scorecard Analysis")
+settings = [
+    step.get("with", {}).get("publish_results") for step in job["steps"]
+    if step.get("uses", "").partition("@")[0] == "ossf/scorecard-action"
+]
+if len(settings) != 1 or settings[0] is not False:
+    raise SystemExit("scorecard analysis must disable publication")
 
 contexts = []
 for rule in ruleset.get("rules", []):
@@ -87,6 +89,100 @@ for rule in ruleset.get("rules", []):
 if contexts.count("Scorecard Analysis") != 1:
     raise SystemExit("ruleset must require Scorecard Analysis exactly once")
 PY
+}
+
+check_scorecard_publish_contract() {
+	python3 - "$1" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+workflow = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+events = workflow["on"]
+if (set(events) != {"push", "schedule", "workflow_call", "workflow_dispatch"}
+        or events["push"] != {"branches": ["main"]}
+        or events["schedule"] != [{"cron": "15 6 * * 1"}]):
+    raise SystemExit("scorecard publish triggers must cover main, the weekly scan and both invocations")
+if workflow["permissions"] != {"contents": "read"}:
+    raise SystemExit("scorecard workflow permissions must be contents: read")
+if workflow.keys() - {"name", "run-name", "on", "permissions", "concurrency", "jobs"}:
+    raise SystemExit("scorecard publish workflow fields must exclude env and defaults")
+if len(workflow["jobs"]) != 1:
+    raise SystemExit("scorecard publish workflow must contain exactly one job")
+job = next(iter(workflow["jobs"].values()))
+if job.get("name") == "Scorecard Analysis":
+    raise SystemExit("scorecard publish job must not emit the required context")
+if job.keys() - {"name", "runs-on", "timeout-minutes", "permissions", "steps"}:
+    raise SystemExit("scorecard publish job fields must describe only the runner, permissions and steps")
+if job["runs-on"] != "ubuntu-26.04":
+    raise SystemExit("scorecard publish job must use the literal runner ubuntu-26.04")
+if job["permissions"] != {"contents": "read", "security-events": "write", "id-token": "write"}:
+    raise SystemExit("scorecard publish job permissions must allow signing and SARIF upload")
+
+required = {"actions/checkout", "ossf/scorecard-action", "actions/upload-artifact",
+            "github/codeql-action/upload-sarif"}
+allowed = required | {"step-security/harden-runner"}
+actions = []
+for step in job["steps"]:
+    if "run" in step or "uses" not in step:
+        raise SystemExit("scorecard publish steps must use actions")
+    action, _, ref = step["uses"].partition("@")
+    if action not in allowed:
+        raise SystemExit(f"scorecard publish job has unallowed action: {step['uses']}")
+    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+        raise SystemExit(f"scorecard publish job must pin {action} to a full commit SHA: {step['uses']}")
+    actions.append(action)
+    inputs = step.get("with", {})
+    if action == "ossf/scorecard-action" and inputs.get("publish_results") is not True:
+        raise SystemExit("scorecard action must enable publication")
+    if action == "actions/checkout" and inputs.get("persist-credentials") is not False:
+        raise SystemExit("scorecard checkout must disable persisted credentials")
+if any(actions.count(action) != 1 for action in required):
+    raise SystemExit("scorecard publish job must run its four required actions once each")
+PY
+}
+
+reject_publish_change() {
+	local mutation="$1" diagnostic="$2"
+	local fixture="$suite_root/scorecard-publish-mutated.json"
+	"$yq_bin" -o=json "$mutation" "$publish_workflow" >"$fixture" || return
+	expect_failure_matching "$diagnostic" check_scorecard_publish_contract "$fixture" || {
+		printf 'Scorecard mutation: %s\n' "$mutation" >&2
+		return 1
+	}
+}
+
+test_scorecard_publish_contract() {
+	local publish_workflow="$repo_root/.github/workflows/scorecard-publish.yml"
+	"$yq_bin" -o=json '.' "$publish_workflow" >"$suite_root/scorecard-publish.json"
+	check_scorecard_publish_contract "$suite_root/scorecard-publish.json"
+	local failed=0 key draft_step ref
+	draft_step="$("$yq_bin" -o=json -I=0 '.jobs.analysis.steps[0]' "$repo_root/.github/workflows/scorecard.yml")"
+	reject_publish_change ".jobs[].steps += [$draft_step]" 'unallowed action' || failed=1
+	for ref in v7 3d3c42e5aac5ba805825da76410c181273ba90b 3D3C42E5AAC5BA805825DA76410C181273BA90B1 ''; do
+		reject_publish_change "(.jobs[].steps[] | select(.uses | test(\"^actions/checkout@\"))).uses = \"actions/checkout@$ref\"" \
+			'must pin actions/checkout to a full commit SHA' || failed=1
+	done
+	reject_publish_change '.jobs[].steps += [{"run": "echo notice"}]' 'steps must use actions' || failed=1
+	reject_publish_change 'del(.jobs[].steps[] | select(.uses | test("^actions/upload-artifact@")))' 'required actions' || failed=1
+	reject_publish_change '(.jobs[].steps[] | select(.with | has("persist-credentials"))).with.persist-credentials = true' 'checkout must disable' || failed=1
+	reject_publish_change '(.jobs[].steps[] | select(.with | has("publish_results"))).with.publish_results = false' 'must enable publication' || failed=1
+	reject_publish_change '.on.push.branches = ["other"]' 'publish triggers' || failed=1
+	reject_publish_change 'del(.on.schedule)' 'publish triggers' || failed=1
+	reject_publish_change '.on.pull_request = {}' 'publish triggers' || failed=1
+	reject_publish_change '.permissions.contents = "write"' 'workflow permissions' || failed=1
+	for key in env defaults; do
+		reject_publish_change ".$key = {}" 'workflow fields' || failed=1
+	done
+	for key in env defaults container services; do
+		reject_publish_change ".jobs[].$key = {}" 'job fields' || failed=1
+	done
+	reject_publish_change '.jobs.extra = .jobs.publish' 'exactly one job' || failed=1
+	reject_publish_change '.jobs[].name = "Scorecard Analysis"' 'required context' || failed=1
+	reject_publish_change '.jobs[].runs-on = ["ubuntu-26.04"]' 'literal runner' || failed=1
+	reject_publish_change 'del(.jobs[].permissions.id-token)' 'job permissions' || failed=1
+	(( failed == 0 ))
 }
 
 check_required_contexts_label_free() {
@@ -156,10 +252,9 @@ if missing:
 PY
 }
 
-check_go_cache_writer_contract() {
-	local workflow="$1"
-	local action="${2:-$repo_root/.github/actions/setup-go/action.yml}"
-	python3 - "$workflow" "$action" <<'PY'
+# Cache contracts need identical workflow job boundaries.
+workflow_jobs_prelude() {
+	cat <<'PY'
 import pathlib
 import re
 import sys
@@ -172,6 +267,15 @@ jobs = {}
 for position, start in enumerate(starts):
     end = starts[position + 1] if position + 1 < len(starts) else len(lines)
     jobs[job_pattern.match(lines[start]).group(1)] = lines[start:end]
+PY
+}
+
+check_go_cache_writer_contract() {
+	local workflow="$1"
+	local action="${2:-$repo_root/.github/actions/setup-go/action.yml}"
+	{
+		workflow_jobs_prelude
+		cat <<'PY'
 
 action = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 if "        cache-dependency-path: '**/go.sum'" not in action.splitlines():
@@ -211,6 +315,7 @@ if timeout < 60:
 if "        run: scripts/ci/go-modules.sh verify" not in build:
     raise SystemExit("cache writer build does not verify every module before saving")
 PY
+	} | python3 - "$workflow" "$action"
 }
 
 check_reusable_go_cache_writer_contract() {
@@ -223,19 +328,9 @@ check_reusable_go_cache_writer_contract() {
 # only after the build job wrote it.
 check_reusable_go_cache_users() {
 	local workflow="$1"
-	python3 - "$workflow" <<'PY'
-import pathlib
-import re
-import sys
-
-path = pathlib.Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines()
-job_pattern = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-starts = [index for index, line in enumerate(lines) if job_pattern.match(line)]
-jobs = {}
-for position, start in enumerate(starts):
-    end = starts[position + 1] if position + 1 < len(starts) else len(lines)
-    jobs[job_pattern.match(lines[start]).group(1)] = lines[start:end]
+	{
+		workflow_jobs_prelude
+		cat <<'PY'
 
 cache_jobs = {}
 for name, block in jobs.items():
@@ -273,23 +368,14 @@ for name in sorted(expected - {"build"}):
     if "    needs: build" not in jobs[name]:
         raise SystemExit(f"reusable cache reader {name} does not depend on build")
 PY
+	} | python3 - "$workflow"
 }
 
 check_reusable_go_cache_writer_timeout() {
 	local workflow="$1"
-	python3 - "$workflow" <<'PY'
-import pathlib
-import re
-import sys
-
-path = pathlib.Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines()
-job_pattern = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-starts = [index for index, line in enumerate(lines) if job_pattern.match(line)]
-jobs = {}
-for position, start in enumerate(starts):
-    end = starts[position + 1] if position + 1 < len(starts) else len(lines)
-    jobs[job_pattern.match(lines[start]).group(1)] = lines[start:end]
+	{
+		workflow_jobs_prelude
+		cat <<'PY'
 
 build = jobs["build"]
 timeout = next(
@@ -303,46 +389,85 @@ timeout = next(
 if timeout < 60:
     raise SystemExit("reusable cache writer build timeout must cover cache upload")
 PY
+	} | python3 - "$workflow"
+}
+
+ryuk_module_default() {
+	python3 - "$1" <<'PYM'
+import pathlib
+import re
+import sys
+
+source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+pattern = r'^\s*: "\$\{RYUK_RECONNECTION_TIMEOUT:=([^}]+)\}"$'
+defaults = re.findall(pattern, source, re.MULTILINE)
+if len(defaults) != 1 or "export RYUK_RECONNECTION_TIMEOUT" not in source:
+    raise SystemExit("go-modules.sh must export one Ryuk reconnection timeout default")
+phase = re.search(r'(?ms)^run_phase\(\) \{.*?^\s*case "\$phase" in\n(?P<arms>.*?)^\s*esac', source)
+arm = re.search(
+    r'(?m)^\t\ttest \| test-short\)\n(?:[ \t]*#[^\n]*\n)*' + pattern.lstrip('^'),
+    phase.group("arms") if phase else "",
+)
+if arm is None:
+    raise SystemExit("Ryuk default case arm must be exactly test | test-short)")
+print(defaults[0])
+PYM
+}
+
+check_ryuk_workflow() {
+	python3 - "$@" <<'PYM'
+import pathlib
+import re
+import sys
+
+path, default, references, *contracts = sys.argv[1:]
+text = pathlib.Path(path).read_text(encoding="utf-8")
+lines = text.splitlines()
+steps = []
+for start, line in enumerate(lines):
+    if not line.startswith("      - "):
+        continue
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].strip()
+                and not lines[i].lstrip().startswith("#") and not lines[i].startswith("        ")), len(lines))
+    name = line.removeprefix("      - name: ") if line.startswith("      - name: ") else ""
+    steps.append((start, end, name, "\n".join(lines[start:end])))
+markers = [(i, re.fullmatch(r'\s+RYUK_RECONNECTION_TIMEOUT: (\S+)', line))
+           for i, line in enumerate(lines) if re.match(r'\s*RYUK_RECONNECTION_TIMEOUT:', line)]
+if not markers or any(match is None or match[1] != default for _, match in markers):
+    raise SystemExit(f"{path}: Ryuk reconnection timeout must be {default}")
+for name in contracts:
+    matches = [step for step in steps if step[2] == name]
+    if len(matches) != 1:
+        raise SystemExit(f"{path}: missing or duplicate test step {name}")
+    start, end, _, step = matches[0]
+    if sum(start <= i < end for i, _ in markers) != 1:
+        raise SystemExit(f"{path}: Ryuk reconnection timeout must be {default} in {name}")
+    if "TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT" in step:
+        raise SystemExit(f"{path}: Ryuk timeout must use the supported bare variable")
+    if references == "1":
+        for upstream in ("testcontainers/testcontainers-go#3867", "testcontainers/testcontainers-go#3868"):
+            if upstream not in step:
+                raise SystemExit(f"{path}: Ryuk mitigation lacks upstream reference {upstream}")
+for index, _ in markers:
+    owner = next((step for step in steps if step[0] <= index < step[1]), None)
+    run = re.search(r'(?ms)^        run: (?P<body>.*?)(?=^        \S|\Z)', owner[3]) if owner else None
+    if owner is None or (owner[2] not in contracts and
+                         (run is None or re.search(r'\bgo[ \t]+test\b', run["body"]) is None)):
+        raise SystemExit(f"{path}: marker outside a test step")
+PYM
 }
 
 check_ryuk_reconnection_contract() {
-	local primary_workflow="$1"
-	local reusable_workflow="$2"
-	python3 - "$primary_workflow" "$reusable_workflow" <<'PY'
-import pathlib
-import sys
-
-contracts = (
-    (pathlib.Path(sys.argv[1]), "Run primary-module tests with race detector and coverage"),
-    (pathlib.Path(sys.argv[2]), "Run tests (Linux — full suite)"),
-)
-for path, step_name in contracts:
-    lines = path.read_text(encoding="utf-8").splitlines()
-    marker = f"      - name: {step_name}"
-    try:
-        start = lines.index(marker)
-    except ValueError as error:
-        raise SystemExit(f"{path}: missing test step {step_name}") from error
-    end = next(
-        (
-            index
-            for index in range(start + 1, len(lines))
-            if lines[index].startswith("      - ")
-        ),
-        len(lines),
-    )
-    step = "\n".join(lines[start:end])
-    if step.count("          RYUK_RECONNECTION_TIMEOUT: 30m") != 1:
-        raise SystemExit(f"{path}: Ryuk reconnection timeout must be 30m")
-    if "TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT" in step:
-        raise SystemExit(f"{path}: Ryuk timeout must use the supported bare variable")
-    for upstream in (
-        "testcontainers/testcontainers-go#3867",
-        "testcontainers/testcontainers-go#3868",
-    ):
-        if upstream not in step:
-            raise SystemExit(f"{path}: Ryuk mitigation lacks upstream reference {upstream}")
-PY
+	local primary_workflow="$1" reusable_workflow="$2" default
+	local modules="${3:-$repo_root/scripts/ci/go-modules.sh}"
+	local soak="${4:-$repo_root/.github/workflows/soak.yml}"
+	default="$(ryuk_module_default "$modules")" || return $?
+	check_ryuk_workflow "$primary_workflow" "$default" 1 \
+		'Run primary-module tests with race detector and coverage' || return $?
+	check_ryuk_workflow "$reusable_workflow" "$default" 1 \
+		'Run tests (Linux — full suite)' || return $?
+	check_ryuk_workflow "$soak" "$default" 0 'Run soak tests (go -p 4)' \
+		'Measure examples/minimal against the Pulumi Fargate task size'
 }
 
 write_clean_workflow() {
@@ -374,6 +499,81 @@ jobs:
       - run: echo '${{ unknown }}'
 EOF
 }
+
+test_ryuk_reconnection_contract() {
+	local primary="$repo_root/.github/workflows/ci.yml"
+	local reusable="$repo_root/.github/workflows/ci-go.yml"
+	local modules="$repo_root/scripts/ci/go-modules.sh"
+	check_ryuk_reconnection_contract "$primary" "$reusable"
+	python3 - "$modules" "$reusable" "$suite_root" "$repo_root/.github/workflows/soak.yml" "$primary" <<'PY'
+import pathlib
+import re
+import sys
+
+modules, workflow, root, soak, primary = map(pathlib.Path, sys.argv[1:])
+source = modules.read_text()
+pattern = r'^\s*: "\$\{RYUK_RECONNECTION_TIMEOUT:=[^}]+\}"$'
+missing, count = re.subn(pattern, "", source, flags=re.MULTILINE)
+if count != 1:
+    raise SystemExit("Ryuk default mutation requires exactly one marker")
+(root / "missing-default.sh").write_text(missing)
+(root / "drift-default.sh").write_text(re.sub(pattern, ': "${RYUK_RECONNECTION_TIMEOUT:=10m}"', source, flags=re.MULTILINE))
+(root / "drift-workflow.yml").write_text(re.sub(r'RYUK_RECONNECTION_TIMEOUT: \S+', "RYUK_RECONNECTION_TIMEOUT: 1ns", workflow.read_text()))
+if source.count("\n\t\ttest | test-short)\n") != 1:
+    raise SystemExit("Ryuk arm mutation requires exactly one arm")
+(root / "narrow-arm.sh").write_text(source.replace("\n\t\ttest | test-short)\n", "\n\t\ttest)\n"))
+soak_source = soak.read_text()
+marker = "          RYUK_RECONNECTION_TIMEOUT: 30m\n"
+if soak_source.count(marker) != 2:
+    raise SystemExit("soak mutations require exactly two markers")
+(root / "missing-soak.yml").write_text(soak_source.replace(marker, "", 1))
+sizing = soak_source.index("      - name: Measure examples/minimal against the Pulumi Fargate task size")
+(root / "missing-sizing.yml").write_text(soak_source[:sizing] + soak_source[sizing:].replace(marker, "", 1))
+primary_source = primary.read_text()
+start = primary_source.index("      - name: Run the ClamAV integration suite\n")
+moved = primary_source[:start] + primary_source[start:].replace(marker, "", 1)
+(root / "misplaced-primary.yml").write_text(moved + "      - name: Non-test step\n        env:\n" + marker + "        run: echo clean\n")
+(root / "duplicate-soak.yml").write_text(soak_source.replace(marker, marker + marker, 1))
+PY
+	expect_failure_matching 'must export one Ryuk reconnection timeout default' \
+		check_ryuk_reconnection_contract "$primary" "$reusable" "$suite_root/missing-default.sh"
+	expect_failure_matching 'Ryuk reconnection timeout must be 10m' \
+		check_ryuk_reconnection_contract "$primary" "$reusable" "$suite_root/drift-default.sh"
+	expect_failure_matching 'Ryuk reconnection timeout must be' \
+		check_ryuk_reconnection_contract "$primary" "$suite_root/drift-workflow.yml"
+	local failures=0 planted
+	expect_failure_matching 'Ryuk default case arm must be exactly test | test-short)' \
+		check_ryuk_reconnection_contract "$primary" "$reusable" "$suite_root/narrow-arm.sh" || failures=1
+	for planted in missing-soak missing-sizing duplicate-soak; do
+		expect_failure_matching 'Ryuk reconnection timeout must be' \
+			check_ryuk_reconnection_contract "$primary" "$reusable" "$modules" "$suite_root/$planted.yml" || failures=1
+	done
+	expect_failure_matching 'marker outside a test step' \
+		check_ryuk_reconnection_contract "$suite_root/misplaced-primary.yml" "$reusable" "$modules" || failures=1
+	(( failures == 0 )) || return 1
+	printf 'Ryuk reconnection contract: real files, defaults, arm, soak steps, marker placement passed\n'
+}
+
+if [[ "${1:-}" == --ryuk-only ]]; then
+	test_ryuk_reconnection_contract
+	exit 0
+fi
+
+# shellcheck source=tools/tool-versions.env
+. "$repo_root/tools/tool-versions.env"
+# shellcheck source=scripts/ci/lib/lint-tools.sh
+. "$repo_root/scripts/ci/lib/lint-tools.sh"
+yq_bin="$(locate_tool "${YQ_BIN:-}" yq)"
+readonly yq_bin
+check_yq "$yq_bin"
+
+cat >"$suite_root/yq-wrong" <<'EOF'
+#!/usr/bin/env bash
+printf 'yq (https://github.com/mikefarah/yq/) version v0.0.0\n'
+EOF
+chmod +x "$suite_root/yq-wrong"
+expect_failure_matching 'run make tools-bootstrap' check_yq "$suite_root/yq-wrong"
+expect_failure_matching 'run make tools-bootstrap' check_yq "$suite_root/yq-missing"
 
 clean_root="$(new_repo clean)"
 write_clean_workflow "$clean_root/.github/workflows/clean.yml"
@@ -452,6 +652,8 @@ expect_failure_matching 'must only expose workflow_call inputs' \
 check_scorecard_policy_contract "$repo_root/.github/workflows/scorecard.yml" \
 	"$repo_root/.github/rulesets/main.json"
 
+test_scorecard_publish_contract
+
 check_required_contexts_label_free "$repo_root/.github/rulesets/main.json"
 required_label_negative="$suite_root/ruleset-runner-label.json"
 python3 - "$repo_root/.github/rulesets/main.json" "$required_label_negative" <<'PY'
@@ -471,25 +673,20 @@ expect_failure_matching 'required context contains runner label' \
 	check_required_contexts_label_free "$required_label_negative"
 
 scorecard_pr_negative="$suite_root/scorecard-no-pr.yml"
-python3 - "$repo_root/.github/workflows/scorecard.yml" "$scorecard_pr_negative" <<'PY'
-import pathlib
-import re
-import sys
-
-source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-mutated, count = re.subn(
-    r"(?m)^  pull_request:\n    branches: \[main\]\n",
-    "",
-    source,
-    count=1,
-)
-if count != 1:
-    raise SystemExit("scorecard pull_request mutation failed")
-pathlib.Path(sys.argv[2]).write_text(mutated, encoding="utf-8")
-PY
+"$yq_bin" 'del(.on.pull_request)' "$repo_root/.github/workflows/scorecard.yml" >"$scorecard_pr_negative"
 expect_failure_matching 'scorecard workflow lacks pull_request main trigger' \
 	check_scorecard_policy_contract "$scorecard_pr_negative" \
 	"$repo_root/.github/rulesets/main.json"
+
+scorecard_push_negative="$suite_root/scorecard-analysis-push.yml"
+"$yq_bin" '.on.push = {"branches": ["main"]}' "$repo_root/.github/workflows/scorecard.yml" >"$scorecard_push_negative"
+expect_failure_matching 'scorecard analysis triggers changed' \
+	check_scorecard_policy_contract "$scorecard_push_negative" "$repo_root/.github/rulesets/main.json"
+
+scorecard_guard_negative="$suite_root/scorecard-analysis-publish.yml"
+sed 's/publish_results: false/publish_results: true/' "$repo_root/.github/workflows/scorecard.yml" >"$scorecard_guard_negative"
+expect_failure_matching 'scorecard analysis must disable publication' \
+	check_scorecard_policy_contract "$scorecard_guard_negative" "$repo_root/.github/rulesets/main.json"
 
 scorecard_name_negative="$suite_root/scorecard-renamed-job.yml"
 sed 's/^    name: Scorecard Analysis$/    name: Scorecard Security/' \
@@ -655,22 +852,6 @@ PY
 expect_failure_matching 'reusable cache writer build timeout must cover cache upload' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_timeout_negative"
 
-ryuk_timeout_negative="$suite_root/ci-go-ryuk-timeout-drift.yml"
-python3 - "$repo_root/.github/workflows/ci-go.yml" "$ryuk_timeout_negative" <<'PY'
-import pathlib
-import sys
-
-source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-marker = "          RYUK_RECONNECTION_TIMEOUT: 30m"
-if source.count(marker) != 1:
-    raise SystemExit("Ryuk timeout mutation requires exactly one reusable-workflow marker")
-pathlib.Path(sys.argv[2]).write_text(
-    source.replace(marker, "          RYUK_RECONNECTION_TIMEOUT: 31m", 1),
-    encoding="utf-8",
-)
-PY
-expect_failure_matching 'Ryuk reconnection timeout must be 30m' \
-	check_ryuk_reconnection_contract "$repo_root/.github/workflows/ci.yml" \
-	"$ryuk_timeout_negative"
+test_ryuk_reconnection_contract
 
 printf 'actionlint workflow policy tests passed\n'

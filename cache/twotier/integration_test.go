@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 
 	"github.com/golusoris/golusoris/cache/memory"
 	"github.com/golusoris/golusoris/realtime/pubsub/redis"
+	dragonflytest "github.com/golusoris/golusoris/testutil/dragonfly"
 	redistest "github.com/golusoris/golusoris/testutil/redis"
 )
 
@@ -24,7 +26,16 @@ import (
 // untouched.
 func TestRedisL2_DelPrefix_RealRedis(t *testing.T) {
 	t.Parallel()
-	client := redistest.Start(t)
+	testDelPrefix(t, redistest.Start(t))
+}
+
+func TestDragonflyL2_DelPrefix_RealDragonfly(t *testing.T) {
+	t.Parallel()
+	testDelPrefix(t, dragonflytest.Start(t))
+}
+
+func testDelPrefix(t *testing.T, client rueidis.Client) {
+	t.Helper()
 	l2 := redisL2{client: client}
 	ctx := context.Background()
 
@@ -53,7 +64,16 @@ func TestRedisL2_DelPrefix_RealRedis(t *testing.T) {
 // scan-the-whole-keyspace accident.
 func TestRedisL2_DelPrefix_EmptyPrefixRejected(t *testing.T) {
 	t.Parallel()
-	client := redistest.Start(t)
+	testEmptyPrefix(t, redistest.Start(t))
+}
+
+func TestDragonflyL2_DelPrefix_EmptyPrefixRejected(t *testing.T) {
+	t.Parallel()
+	testEmptyPrefix(t, dragonflytest.Start(t))
+}
+
+func testEmptyPrefix(t *testing.T, client rueidis.Client) {
+	t.Helper()
 	l2 := redisL2{client: client}
 
 	err := l2.DelPrefix(context.Background(), "")
@@ -64,7 +84,16 @@ func TestRedisL2_DelPrefix_EmptyPrefixRejected(t *testing.T) {
 // matches nothing completes cleanly after the first empty SCAN round.
 func TestRedisL2_DelPrefix_NoMatchesIsNoop(t *testing.T) {
 	t.Parallel()
-	client := redistest.Start(t)
+	testNoMatches(t, redistest.Start(t))
+}
+
+func TestDragonflyL2_DelPrefix_NoMatchesIsNoop(t *testing.T) {
+	t.Parallel()
+	testNoMatches(t, dragonflytest.Start(t))
+}
+
+func testNoMatches(t *testing.T, client rueidis.Client) {
+	t.Helper()
 	l2 := redisL2{client: client}
 
 	require.NoError(t, l2.DelPrefix(context.Background(), "nothing-has-this-prefix:"))
@@ -75,7 +104,16 @@ func TestRedisL2_DelPrefix_NoMatchesIsNoop(t *testing.T) {
 // evicts the other's L1 within one second once both subscriptions are up.
 func TestInvalidation_RealRedisAcrossReplicas(t *testing.T) {
 	t.Parallel()
-	client := redistest.Start(t)
+	testInvalidation(t, redistest.Start(t))
+}
+
+func TestInvalidation_RealDragonflyAcrossReplicas(t *testing.T) {
+	t.Parallel()
+	testInvalidation(t, dragonflytest.Start(t))
+}
+
+func testInvalidation(t *testing.T, client rueidis.Client) {
+	t.Helper()
 	newReplica := func() *Typed[int] {
 		l1, err := memory.NewForTest(100, 0)
 		require.NoError(t, err)
@@ -110,4 +148,49 @@ func TestInvalidation_RealRedisAcrossReplicas(t *testing.T) {
 		value, getErr := b.Get(ctx, "k", func(context.Context) (int, error) { return 3, nil })
 		return getErr == nil && value == 3
 	}, time.Second, 10*time.Millisecond, "peer L1 evicted within one second of the Delete")
+}
+
+// admittedReadPause holds every Redis reply far past testL2Timeout, so only the read bound can end the wait.
+const admittedReadPause = 2 * time.Second
+
+// TestRedisL2ReadBoundAdmittedCommand keeps l2_timeout effective on a GET that rueidis sent and Redis has not answered.
+// The default client pipelines through its background writer; DisableCache leaves an idle pipe on the synchronous path.
+func TestRedisL2ReadBoundAdmittedCommand(t *testing.T) {
+	t.Parallel()
+	cases := [...]struct {
+		name   string
+		client func(*testing.T) rueidis.Client
+	}{
+		{name: "pipelined", client: redistest.Start},
+		{name: "synchronous", client: newUncachedRedisClient},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(subtest *testing.T) {
+			subtest.Parallel()
+			requireAdmittedReadBound(subtest, tc.client(subtest))
+		})
+	}
+}
+
+// newUncachedRedisClient starts no background writer, so a lone GET takes the synchronous deadline path.
+func newUncachedRedisClient(t *testing.T) rueidis.Client {
+	t.Helper()
+	client, err := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{redistest.Addr(t)}, DisableCache: true})
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	return client
+}
+
+// requireAdmittedReadBound pauses every client of the server, then checks that getL2 returns at l2_timeout.
+func requireAdmittedReadBound(t *testing.T, client rueidis.Client) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), farL2Deadline)
+	defer cancel()
+	pause := client.B().ClientPause().Timeout(admittedReadPause.Milliseconds()).All().Build()
+	require.NoError(t, client.Do(ctx, pause).Error())
+	tt := &TwoTier{l2: redisL2{client: client}, l2Timeout: testL2Timeout}
+	started := time.Now()
+	_, _, err := tt.getL2(ctx, "n:a")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, time.Since(started), admittedReadPause/2, "cache/twotier: L2 read waited for the paused reply")
 }

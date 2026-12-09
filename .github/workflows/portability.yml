@@ -25,7 +25,7 @@ concurrency:
 
 # main requires these matrix contexts, so the merge queue runs them too; each leg had its first hosted green
 # before it became required: Platform Neutrality (Linux), Platform Neutrality (Linux arm64), Platform Neutrality (macOS), Platform Neutrality (macOS Intel), Platform Neutrality (Windows).
-# Platform Neutrality (Windows arm64) is advisory (continue-on-error) until #1341 is fixed.
+# Windows arm64 runs blocking on windows-11-arm with the pinned llvm-mingw toolchain since its first hosted green (#1341).
 jobs:
   portability:
     name: Platform Neutrality (${{ matrix.name }})
@@ -49,7 +49,7 @@ jobs:
             runner: windows-2025
     steps: &portability-steps
       - name: Stop on a draft pull request
-        uses: golusoris/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
+        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,6 +82,11 @@ jobs:
         env:
           PYTHON: python
         run: bash scripts/ci/release-depth-evidence_test.sh
+      - name: Vacuum installer policy on this platform
+        # The spectral jobs take any runs-on; this leg proves the cache key and install paths on macOS bash 3.2 and Git Bash too.
+        if: env.CI_GATED != 'skip'
+        shell: bash
+        run: bash scripts/ci/install-vacuum_test.sh
       - name: Install cgo system libraries on Linux
         # hw/udev links libudev; media/3d links OpenAL, Vorbis, GL and X11 (go-gl/glfw).
         if: runner.os == 'Linux' && env.CI_GATED != 'skip'
@@ -113,6 +118,61 @@ jobs:
           echo "PACT_GO_LIB_DOWNLOAD_PATH=$pact_dir" >> "$GITHUB_ENV"
           # pact-go's cgo flags search only /tmp, /opt/pact/lib and /usr/local/lib.
           echo "CGO_LDFLAGS=-L$pact_dir -Wl,-rpath,$pact_dir" >> "$GITHUB_ENV"
+      - name: Resolve llvm-mingw archive pin on Windows arm64
+        if: runner.os == 'Windows' && runner.arch == 'ARM64' && env.CI_GATED != 'skip'
+        id: llvm-mingw-pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          . tools/tool-versions.env
+          [[ "$LLVM_MINGW_VERSION" =~ ^[0-9]{8}$ ]]
+          [[ "$LLVM_MINGW_UCRT_AARCH64_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf 'version=%s\n' "$LLVM_MINGW_VERSION" >> "$GITHUB_OUTPUT"
+          printf 'sha256=%s\n' "$LLVM_MINGW_UCRT_AARCH64_SHA256" >> "$GITHUB_OUTPUT"
+      - name: Cache llvm-mingw archive on Windows arm64
+        if: runner.os == 'Windows' && runner.arch == 'ARM64' && env.CI_GATED != 'skip'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .workingdir/cache/llvm-mingw
+          key: llvm-mingw-${{ runner.os }}-${{ runner.arch }}-${{ steps.llvm-mingw-pin.outputs.sha256 }}
+      - name: Install pinned llvm-mingw on Windows arm64
+        if: runner.os == 'Windows' && runner.arch == 'ARM64' && env.CI_GATED != 'skip'
+        timeout-minutes: 18
+        shell: pwsh
+        env:
+          LLVM_MINGW_VERSION: ${{ steps.llvm-mingw-pin.outputs.version }}
+          LLVM_MINGW_UCRT_AARCH64_SHA256: ${{ steps.llvm-mingw-pin.outputs.sha256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "llvm-mingw-$env:LLVM_MINGW_VERSION-ucrt-aarch64"
+          $cache = Join-Path $env:GITHUB_WORKSPACE '.workingdir/cache/llvm-mingw'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          $archive = Join-Path $cache "$name.zip"
+          if (-not (Test-Path -LiteralPath $archive)) {
+            $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$env:LLVM_MINGW_VERSION/$name.zip"
+            foreach ($attempt in 1..3) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile $archive -ConnectionTimeoutSeconds 30 -OperationTimeoutSeconds 300
+                break
+              } catch {
+                if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive -Force }
+                if ($attempt -eq 3) { throw }
+                Start-Sleep -Seconds (10 * $attempt)
+              }
+            }
+          }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:LLVM_MINGW_UCRT_AARCH64_SHA256) {
+            throw 'llvm-mingw archive digest mismatch'
+          }
+          $destination = Join-Path $env:RUNNER_TEMP 'llvm-mingw'
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $bin = Join-Path $destination "$name/bin"
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          $env:CC = 'aarch64-w64-mingw32-clang'
+          $env:CXX = 'aarch64-w64-mingw32-clang++'
+          "CC=$env:CC", "CXX=$env:CXX" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & (Join-Path $bin "$env:CC.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw 'llvm-mingw compiler version check failed' }
       - name: Cache verified Pact FFI on Windows
         if: runner.os == 'Windows' && env.CI_GATED != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -127,7 +187,12 @@ jobs:
           New-Item -ItemType Directory -Force -Path $pactDir | Out-Null
           python -B scripts/ci/pact_ffi.py --cache-dir .workingdir/cache/pact-ffi --lib-dir $pactDir
           $pactDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "CGO_LDFLAGS=-L$pactDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          # pact-go internal/native/lib.go lacks the windows,arm64 cgo link line.
+          if ($env:RUNNER_ARCH -eq 'ARM64') {
+            "CGO_LDFLAGS=-L$pactDir -lpact_ffi" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          } else {
+            "CGO_LDFLAGS=-L$pactDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
           "PACT_GO_LIB_DOWNLOAD_PATH=$pactDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Time SQLite open phases on Windows (#778)
         if: runner.os == 'Windows' && env.CI_GATED != 'skip'
@@ -143,9 +208,8 @@ jobs:
           CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: python -B scripts/ci/portability.py
 
-  portability-advisory:
+  portability-windows-arm64:
     name: Platform Neutrality (Windows arm64)
     runs-on: windows-11-arm
     timeout-minutes: 90
-    continue-on-error: true
     steps: *portability-steps

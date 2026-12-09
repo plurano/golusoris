@@ -19,7 +19,7 @@
 # (scripts/hiss/semgrep-fixtures.sh). That corpus is excluded from this
 # ruleset's own scan — the positive and gap fixtures are violations by
 # construction — so the replay scans a temporary copy instead; the registry
-# rulesets in .github/workflows/security-scan.yml exclude the same directory,
+# rulesets in scripts/ci/semgrep-registry.sh exclude the same directory,
 # which is what keeps that gating job off fixtures that are wrong on purpose.
 # Every comment block states what its rule decides AND what it does not, and
 # each "does not" is pinned by a gap/ fixture that fails the replay the day the
@@ -95,6 +95,33 @@ rules:
       - patterns:
           - pattern: $MCP.StreamableClientTransport{...}
           - pattern-not: '$MCP.StreamableClientTransport{..., HTTPClient: $C, ...}'
+
+  # ── Httpcache callbacks must avoid fatal assertions ────────────────────────
+  # Transport callbacks and HTTP handlers in httpcache tests run on other goroutines.
+  # Other packages stay excluded because client.Do runs RoundTrip on its calling goroutine.
+  # Go statements stay outside scope because testifylint go-require remains excluded repo-wide (.golangci.yml).
+  - id: no-fatal-in-httpcache-transport-callback
+    languages: [go]
+    severity: ERROR
+    message: >-
+      This callback runs on a singleflight or server goroutine; FailNow there
+      hangs the test. Use assert, or record the result and check it on the test
+      goroutine.
+    paths:
+      include:
+        - "/httpx/httpcache/*_test.go"
+      exclude:
+        - "/.config/hiss/testdata/"
+        - "/.config/hiss/semgrep/testdata/"
+    patterns:
+      - pattern-either:
+          - pattern-inside: "func(...) (*http.Response, error) { ... }"
+          - pattern-inside: "func($W http.ResponseWriter, $R *http.Request) { ... }"
+      - pattern-either:
+          - pattern: require.$F(...)
+          - pattern: $T.Fatal(...)
+          - pattern: $T.Fatalf(...)
+          - pattern: $T.FailNow()
 
   # ── No http.ListenAndServe / ListenAndServeTLS ──────────────────────────────
   # The convenience helpers build an *http.Server with zero Read/Write/Idle

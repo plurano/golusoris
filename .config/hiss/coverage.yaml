@@ -165,7 +165,7 @@ rules:
           praetorctl audit (internal/hiss go_ast.go checkFuncLOC) against
           .standards.yaml overrides.complexity.max_func_loc = 60, plus gocyclo
           (min-complexity 10), gocognit (15), funlen (60 lines / 50 statements) and cyclop (18)
-          in .golangci.yml, run for all 31 modules by CI jobs "Lint" and "Module sweep" and by
+          in .golangci.yml, run for all 32 modules by CI jobs "Lint" and "Module sweep" and by
           make ci-all; lefthook pre-commit job golangci-lint covers staged packages.
         rationale: >-
           The scanner decides function length only: positive/overlong-function.go (90
@@ -198,7 +198,7 @@ rules:
         mechanism: >-
           .golangci.yml with govet `enable-all: true` (so the shadow analyzer is on), revive's
           redefines-builtin-id rule, the predeclared and reassign linters and importas, run by
-          CI jobs "Lint" and "Module sweep" across all 31 modules and by make ci-all; lefthook
+          CI jobs "Lint" and "Module sweep" across all 32 modules and by make ci-all; lefthook
           pre-commit job golangci-lint covers staged packages. internal/hiss implements no
           HISS-05 rule.
         rationale: >-
@@ -235,7 +235,7 @@ rules:
         mechanism: >-
           praetorctl audit (internal/hiss go_ast.go checkBlankAssign, checkPanic and
           checkEmptyErrBranch), plus errcheck, errorlint, nilerr, nilnil, nilnesserr and
-          wrapcheck in .golangci.yml, executed across all 31 modules by "Lint" and "Module
+          wrapcheck in .golangci.yml, executed across all 32 modules by "Lint" and "Module
           sweep" plus make ci-all.
         rationale: >-
           positive/discarded-error.go (`_ = os.Remove(path)`), positive/empty-error-branch.go
@@ -322,7 +322,7 @@ rules:
         runner: golangci-lint
         mechanism: >-
           golangci-lint v2 with this repository's .golangci.yml (69 linters enabled, default
-          none), reached across all 31 modules by CI jobs "Lint" and "Module sweep" and by make
+          none), reached across all 32 modules by CI jobs "Lint" and "Module sweep" and by make
           ci-all inside make verify-all; lefthook pre-commit jobs golangci-lint and govet cover
           staged packages. gofumpt, gci and goimports are part of the same config and are also
           enforced by lefthook pre-commit jobs gofumpt and gci. internal/hiss implements no
@@ -334,7 +334,7 @@ rules:
           (govet)'. negative/clean-and-formatted.go produced "0 issues.".
           gap/unexplained-nolint.go carries a bare `//nolint:errcheck` with no reason and also
           produced "0 issues.", because nolintlint is enabled with require-explanation and
-          require-specific unset. `scripts/ci/go-modules.sh list` discovers 31 modules; local
+          require-specific unset. `scripts/ci/go-modules.sh list` discovers 32 modules; local
           make ci-all and hosted primary plus four split shards run this same lint config for
           every discovered module.
       - language: markdown
@@ -496,10 +496,12 @@ rules:
           cache manifest; policy tests require their parity except the declared split-module emulators.
           .standards.yaml declares
           supply_chain.slsa_level 3, enforce_cosign and require_sbom, which praetorctl audit
-          checks as configuration. scripts/ci/govulncheck.sh parses pinned govulncheck v1.8.0
-          symbol JSON for every module and rejects every reachable finding with no exception
-          list; it also rejects invalid or unexpected scanner configuration and any finding
-          that lacks an OSV id or trace.
+          checks as configuration. scripts/ci/govulncheck.sh parses the symbol JSON of
+          govulncheck (pinned by GOVULNCHECK_VERSION in tools/tool-versions.env) for every
+          module and rejects every reachable finding with no exception list; it also rejects invalid or
+          unexpected scanner configuration, a Go version the scanner cannot parse (which
+          would skip every standard-library advisory), and any finding that lacks an OSV id
+          or trace.
         rationale: >-
           No positive fixture exists because every mechanism above decides a repository-global
           property -- the lockfile, the pinned digest, the signed attestation -- that no single
@@ -605,7 +607,7 @@ rules:
         mechanism: >-
           CI job "Test (race + coverage)" applies the 70% aggregate to root/core; four "Module
           sweep" shards race-test every split module and retain coverage without a percentage
-          floor. make ci-all race-tests all 31 modules. lefthook pre-push job build-test and the
+          floor. make ci-all race-tests all 32 modules. lefthook pre-push job build-test and the
           3D-testing PR checkbox provide narrower checks and self-attestation.
         rationale: >-
           Measured with go test -covermode=atomic against each fixture package.
@@ -623,14 +625,18 @@ rules:
         mechanism: >-
           scripts/ci/python-tests.sh requires Python 3.12 or newer and executes the vendored
           Praetor checkpoint suite, command-policy hook suite, and portability-policy suite.
-          Missing, linked, failing, or zero-test suites fail closed. make python-test runs
+          Missing, linked, failing, or zero-test suites fail closed. The runner unsets
+          repository-local git variables before the suites and fails when a suite changes
+          core.bare. make python-test runs
           inside make verify-all; GitHub Test and the Gitea CI gate run the same wrapper.
         rationale: >-
           The production run executes 48 tests: 33 current-Praetor checkpoint tests, five
           command-policy hook tests, and ten portability-policy tests.
           scripts/ci/python-tests-policy_test.sh proves positive/test_failing_suite.py fails and
           negative/test_complete_dimensions.py passes with positive, negative, and boundary
-          cases. gap/test_positive_only.py also passes, proving unittest execution cannot
+          cases. The same script runs a fixture git init under an exported linked-worktree
+          GIT_DIR and a suite that sets core.bare; dropping the unset or the core.bare check
+          fails it. gap/test_positive_only.py also passes, proving unittest execution cannot
           decide 3D shape; gap/untested-public-function.py remains outside the required suites.
   - id: HISS-16
     title: "Canonical AGENTS.md & Server Gates"
@@ -745,8 +751,8 @@ rules:
           module and 1..512 packages per module, then runs go build, go vet, and go test -short
           without a command shell. make portability-test runs the same driver locally;
           .github/workflows/portability.yml runs it on Linux (amd64 and arm64), macOS (arm64 and Intel), and Windows
-          with fail-fast disabled and digest-pinned toolchain actions. A Windows arm64 advisory leg
-          (continue-on-error, windows-11-arm) runs the same steps via YAML anchor until #1341 is resolved.
+          with fail-fast disabled and digest-pinned toolchain actions. The Windows arm64 leg
+          (windows-11-arm) runs the same steps via YAML anchor as a blocking leg since its first hosted green.
         rationale: >-
           scripts/ci/portability_test.py proves every discovered module receives all three
           phases; a Git-reported worktree deletion is excluded while an unknown deletion fails
@@ -756,6 +762,17 @@ rules:
           negative/portable-path.go delegates separators to filepath. The claim remains
           partial: gap/silent-platform-skip_test.go exits green after skipping its only Windows
           behavior because the driver proves packages and phases, not per-test execution.
-          All five required legs (Linux, Linux arm64, macOS, macOS Intel, Windows) are required
-          status contexts in the active ruleset after their first hosted green run. Windows arm64
-          runs as an advisory leg (continue-on-error true) until #1341 is resolved.
+          All six legs (Linux, Linux arm64, macOS, macOS Intel, Windows, Windows arm64) are
+          required status contexts in the active ruleset (read 2026-11-14) after their first
+          hosted green run. Measured 2026-11-14, scripts/ci/portability_test.py rejects unquoted
+          continue-on-error on the arm64 and matrix jobs in
+          test_windows_arm64_toolchain_rejects_nonblocking_arm64_job and
+          test_windows_arm64_toolchain_rejects_nonblocking_matrix_job; sequence-first and quoted
+          keys are rejected by test_windows_arm64_toolchain_rejects_nonblocking_step_first_key
+          and test_windows_arm64_toolchain_rejects_nonblocking_quoted_key. Wrong runners and
+          duplicate arm64 jobs are rejected by test_windows_arm64_job_rejects_wrong_runner and
+          test_windows_arm64_job_rejects_duplicate_job; reordered fields and an added env mapping
+          pass test_windows_arm64_job_accepts_reordered_fields. One measured gap remains:
+          replacing the shared build step's `if: env.CI_GATED != 'skip'` with `if: false` in a
+          workflow text copy still passes WindowsARM64ToolchainTests._assert_toolchain_contract,
+          so the contract does not prove that the build step executes.
