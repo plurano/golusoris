@@ -164,6 +164,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/python-tests-policy_test.sh
 	@bash scripts/ci/python-symlink-tmpdir_test.sh
 	@bash scripts/hooks/python-tests_test.sh
+	@bash scripts/hooks/split-modules_test.sh
 	@bash scripts/ci/semgrep-registry-policy_test.sh
 	@bash scripts/ci/c-quality-policy_test.sh
 	@bash scripts/ci/tiny-trainer-smoke_test.sh
