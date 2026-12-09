@@ -24,6 +24,8 @@ LOGIN = (
 )
 SCOPE_GATE = "      - name: Decide the CI scope gate\n        run: echo run\n"
 PULL = "      - name: Pull images\n        run: docker pull alpine\n"
+INFO = "      - name: Show daemon\n        run: docker info\n"
+TOOL = "      - name: Install tool\n        run: echo install\n"
 
 
 def workflow(*steps: str, on: str = "pull_request") -> str:
@@ -94,10 +96,33 @@ class DockerMirrorOrderTest(TestCase):
         )
 
     def test_r3_unlisted_run_step_before_mirror_fails(self) -> None:
-        """A run step that is not on the allow-list, here a docker pull, is refused."""
-        code, rules, out = self.check(workflow(CHECKOUT, PULL, MIRROR))
+        """A run step that is not on the allow-list is refused even when it pulls nothing."""
+        code, rules, out = self.check(workflow(CHECKOUT, TOOL, MIRROR))
         self.assertEqual((code, rules), (1, ["step-before-mirror"]))
-        self.assertIn("Pull images runs before the mirror", out)
+        self.assertIn("Install tool runs before the mirror", out)
+
+    def test_r1_docker_pull_before_mirror_fails(self) -> None:
+        """A docker pull before the mirror is a pull, not only an unlisted step."""
+        code, rules, out = self.check(workflow(CHECKOUT, PULL, MIRROR))
+        self.assertEqual((code, rules), (1, ["pull-before-mirror"]))
+        self.assertIn(
+            "run step Pull images (`docker pull`) runs before the Docker Hub mirror",
+            out,
+        )
+
+    def test_r1_docker_pull_without_mirror_fails(self) -> None:
+        """A docker pull in a job without the mirror is refused, as for the pulling actions."""
+        code, rules, out = self.check(workflow(CHECKOUT, PULL))
+        self.assertEqual((code, rules), (1, ["pull-before-mirror"]))
+        self.assertIn("in a job without it", out)
+
+    def test_r1_docker_info_without_mirror_passes(self) -> None:
+        """A docker command that pulls nothing needs no mirror."""
+        self.assertEqual(self.check(workflow(CHECKOUT, INFO))[:2], (0, []))
+
+    def test_r1_docker_pull_after_mirror_passes(self) -> None:
+        """A docker pull after the mirror goes through it."""
+        self.assertEqual(self.check(workflow(CHECKOUT, MIRROR, PULL))[:2], (0, []))
 
     def test_r3_login_before_mirror_fails(self) -> None:
         """An action not on the allow-list is refused even when it pulls nothing."""
@@ -110,6 +135,21 @@ class DockerMirrorOrderTest(TestCase):
         """A workflow the parser cannot decode is a finding, not a skip."""
         code, rules, _ = self.check("on: [\n")
         self.assertEqual((code, rules), (1, ["parse-error"]))
+
+    def test_r_root_without_workflows_fails(self) -> None:
+        """A root with an empty workflow folder is a finding, not a pass over nothing."""
+        code, rules, out = self.check()
+        self.assertEqual((code, rules), (1, ["no-workflows"]))
+        self.assertNotIn("no Docker Hub pull", out)
+
+    def test_r_missing_root_fails(self) -> None:
+        """A root without a workflow folder, such as a mistyped --root, is a finding."""
+        with tempfile.TemporaryDirectory() as root:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = policy.main(["--root", str(Path(root) / "missing")])
+        self.assertEqual(code, 1)
+        self.assertIn("no-workflows", out.getvalue())
 
     def test_r_usage_error(self) -> None:
         """An unknown argument exits 2 before any workflow is read."""

@@ -9,6 +9,7 @@ docs/principles.md states the order; this check keeps that line true for every w
 from __future__ import annotations
 
 import json
+import re
 import subprocess  # Raised by the shared workflow parser only. # nosec B404
 import sys
 from pathlib import Path
@@ -44,16 +45,18 @@ RUN_NAMES_BEFORE_MIRROR = frozenset(
         "Read release tool pins",
     }
 )
+# Docker CLI commands in a run step that pull from or build on Docker Hub images.
+DOCKER_CLI = re.compile(r"\bdocker\s+(?:pull|build|run|create|buildx|compose)\b")
 MAX_WORKFLOWS = 500
 MAX_STEPS = 1000
 
 
 class Step(NamedTuple):
-    """One workflow step: its action without the ref, its name, and whether it runs a script."""
+    """One workflow step: its action without the ref, its name, and its run script ("" for none)."""
 
     uses: str
     name: str
-    runs: bool
+    run: str
 
 
 class Finding(NamedTuple):
@@ -99,7 +102,7 @@ def workflow_shape(scalars: list[dict]) -> tuple[set[str], dict[str, list[Step]]
             Step(
                 values.get("uses", "").split("@", 1)[0],
                 values.get("name", ""),
-                "run" in values,
+                values.get("run", ""),
             )
             for _, values in sorted(steps.items())
         ]
@@ -112,7 +115,17 @@ def allowed_before_mirror(step: Step) -> bool:
     """Whether a step is on the allow-list of steps that may run before the mirror."""
     if step.uses:
         return step.uses in USES_BEFORE_MIRROR
-    return step.runs and step.name in RUN_NAMES_BEFORE_MIRROR
+    return bool(step.run) and step.name in RUN_NAMES_BEFORE_MIRROR
+
+
+def pulls(step: Step) -> str:
+    """What in the step pulls Docker Hub images: a pulling action, a docker CLI call, or ""."""
+    if step.uses in PULLING_ACTIONS:
+        return step.uses
+    match = DOCKER_CLI.search(step.run)
+    if match:
+        return f"run step {step.name or 'without a name'} (`{match.group(0)}`)"
+    return ""
 
 
 def job_findings(where: str, steps: list[Step], reusable_only: bool) -> list[Finding]:
@@ -120,13 +133,12 @@ def job_findings(where: str, steps: list[Step], reusable_only: bool) -> list[Fin
     mirrors = [index for index, step in enumerate(steps) if step.uses == MIRROR]
     first = mirrors[0] if mirrors else len(steps)
     findings = []
+    where_mirror = "before the Docker Hub mirror" if mirrors else "in a job without it"
     for step in steps[:first]:
-        if step.uses in PULLING_ACTIONS and not reusable_only:
-            where_mirror = (
-                "before the Docker Hub mirror" if mirrors else "in a job without it"
-            )
+        pulled = pulls(step)
+        if pulled and not reusable_only:
             findings.append(
-                Finding("pull-before-mirror", where, f"{step.uses} runs {where_mirror}")
+                Finding("pull-before-mirror", where, f"{pulled} runs {where_mirror}")
             )
     if not mirrors:
         return findings
@@ -136,7 +148,7 @@ def job_findings(where: str, steps: list[Step], reusable_only: bool) -> list[Fin
             Finding("mirror-before-checkout", where, "no checkout before the mirror")
         )
     for step in before:
-        if not allowed_before_mirror(step) and step.uses not in PULLING_ACTIONS:
+        if not allowed_before_mirror(step) and not pulls(step):
             label = step.uses or step.name or "an unnamed run step"
             findings.append(
                 Finding("step-before-mirror", where, f"{label} runs before the mirror")
@@ -164,7 +176,7 @@ def check_workflow(path: Path, name: str) -> list[Finding]:
     except ValueError as exc:
         return [Finding("parse-error", name, str(exc))]
     events, jobs = workflow_shape(document.get("scalars") or [])
-    # A reusable-only workflow runs on its caller's runner, whose daemon the caller configures.
+    # A reusable-only workflow checks out its caller's repository, which lacks the mirror composite (docs/principles.md).
     reusable_only = events == {"workflow_call"}
     findings = []
     for job, steps in jobs.items():
@@ -175,7 +187,11 @@ def check_workflow(path: Path, name: str) -> list[Finding]:
 def check_root(root: Path) -> tuple[int, list[Finding]]:
     """Check every workflow under root; (workflow count, findings)."""
     directory = root / ".github" / "workflows"
+    if not directory.is_dir():
+        return 0, [Finding("no-workflows", str(directory), "no workflow directory")]
     files = sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+    if not files:
+        return 0, [Finding("no-workflows", str(directory), "no .yml or .yaml workflow")]
     if len(files) > MAX_WORKFLOWS:
         return len(files), [
             Finding("too-many", str(directory), f"over {MAX_WORKFLOWS} files")
