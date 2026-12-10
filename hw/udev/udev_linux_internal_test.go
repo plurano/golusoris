@@ -237,6 +237,41 @@ func TestForwardEventsDrainsDevicesAfterCancel(t *testing.T) {
 	}
 }
 
+func TestForwardEventsDrainsErrorAfterCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	devices := make(chan *udevlib.Device)
+	errs := make(chan error)
+	go func() { // go-udev's exit order: its one epoll error, then close errs, then close devices.
+		errs <- errEpoll
+		close(errs)
+		close(devices)
+	}()
+
+	events := make(chan Event, 1)
+	done := make(chan struct{})
+	go func() {
+		forwardEvents(ctx, devices, errs, events)
+		close(done)
+	}()
+
+	deadline, cancelDeadline := context.WithTimeout(t.Context(), closeWait)
+	defer cancelDeadline()
+
+	select {
+	case <-done:
+	case <-deadline.Done():
+		<-errs
+		t.Fatal("forwardEvents still draining while go-udev's error send is pending")
+	}
+
+	if _, ok := <-events; ok {
+		t.Fatal("expected closed events channel, got open")
+	}
+}
+
 func TestNewMonitorStopsOnCancel(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())

@@ -36,5 +36,7 @@ Idiomatic Go binding over libudev's netlink monitor with context-aware
  goroutine. Drain `Events()` promptly.
 - go-udev epoll failure ends monitor: go-udev sends one error, closes both
   channels; `Events()` closes, error not surfaced.
-- After stop, goroutine drains go-udev device channel (max 1024 receives):
-  go-udev sender ignores `ctx` while sending, exits at next epoll wake (1 s).
+- After stop, goroutine drains go-udev device and error channels (max 1024
+  receives): go-udev sender ignores `ctx` while sending, exits at next epoll
+  wake (1 s). Burst past 1024 devices after cancel still blocks go-udev
+  sender; full fix needs ctx-aware send inside go-udev.

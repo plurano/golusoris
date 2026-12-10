@@ -42,7 +42,7 @@ func forwardEvents(
 	errs <-chan error,
 	events chan<- Event,
 ) {
-	defer drainDevices(devices)
+	defer drainDevices(devices, errs)
 	defer close(events)
 	for ctx.Err() == nil {
 		select {
@@ -61,11 +61,19 @@ func forwardEvents(
 	}
 }
 
-// drainDevices frees go-udev's sender, which ignores ctx while it sends; go-udev closes devices at its next epoll wake.
-func drainDevices(devices <-chan *udevlib.Device) {
+// drainDevices frees go-udev's sender, which ignores ctx while it sends a device or its one error; go-udev closes
+// errs, then devices, at its next epoll wake.
+func drainDevices(devices <-chan *udevlib.Device, errs <-chan error) {
 	for range maxDrainAfterStop {
-		if _, ok := <-devices; !ok {
-			return
+		select {
+		case _, ok := <-devices:
+			if !ok {
+				return
+			}
+		case _, ok := <-errs:
+			if !ok {
+				errs = nil // a closed channel would win every select; devices still closes after it
+			}
 		}
 	}
 }
