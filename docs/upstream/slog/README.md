@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# log/slog — go1.27.4 stdlib snapshot
+# log/slog — go1.27.5 stdlib snapshot
 
-Pinned: **go1.27.4**
-Source: [Go 1.27.4 source](https://cs.opensource.google/go/go/+/refs/tags/go1.27.4:src/log/slog/)
+Pinned: **go1.27.5**
+Source: [Go 1.27.5 source](https://cs.opensource.google/go/go/+/refs/tags/go1.27.5:src/log/slog/)
 
 ## Core usage
 

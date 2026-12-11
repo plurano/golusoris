@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/testutil/promcheck
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/golusoris/golusoris v0.18.0

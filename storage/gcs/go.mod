@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/storage/gcs
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cloud.google.com/go/auth v0.24.4

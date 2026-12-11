@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/web3/evm
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/ethereum/go-ethereum v1.17.10
