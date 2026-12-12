@@ -62,20 +62,25 @@ class RegistryRefreshTest(unittest.TestCase):
 
     def run_refresh(self, *packs: str) -> subprocess.CompletedProcess[str]:
         """Run the CLI with local pack files and capture its result."""
-        args = [sys.executable, "-B", str(SCRIPT), "--rules", str(self.rules), "--out", str(self.out)]
+        args = ["--rules", str(self.rules), "--out", str(self.out)]
         for index, content in enumerate(packs):
             pack = self.root / f"pack-{index}.yaml"
             pack.write_text(content, encoding="utf-8")
             args.extend(("--pack", str(pack)))
+        return self.run_cli(*args)
+
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        """Invoke the refresh entry point with fixture Git isolation."""
         return subprocess.run(  # noqa: S603 - fixed interpreter and local script, without a shell.
-            args, capture_output=True, check=False, env=self.env, text=True, timeout=30
+            [sys.executable, "-B", str(SCRIPT), *args],
+            capture_output=True, check=False, env=self.env, text=True, timeout=30,
         )
 
     def assert_refusal(self, pack: str, *messages: str) -> None:
         """Require a specific refusal and preserve the previous path list."""
         self.out.write_text("previous paths\n", encoding="utf-8")
         result = self.run_refresh(pack)
-        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.returncode, 3, result.stderr)
         for message in messages:
             self.assertIn(message, result.stderr)
         self.assertEqual(self.out.read_text(encoding="utf-8"), "previous paths\n")
@@ -99,6 +104,32 @@ class RegistryRefreshTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.out.read_bytes().decode(), f"{HEADER}go/lang/multi.yaml\n{mixed}\n")
         self.assertIn(f"Set SEMGREP_RULES_COMMIT in tools/tool-versions.env to {commit}.", result.stdout)
+
+    def test_pack_accepts_id_on_continuation_line(self) -> None:
+        """Resolve rule IDs at the field column regardless of field order."""
+        self.write_rule("go/a.yaml", "rules:\n- id: one\n")
+        self.write_rule("go/b.yaml", "rules:\n- id: two\n")
+        self.commit()
+        result = self.run_refresh("rules:\n- id: go.a.one\n- message: test\n  id: go.b.two\n")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.out.read_bytes().decode(), f"{HEADER}go/a.yaml\ngo/b.yaml\n")
+
+    def test_pack_ignores_nested_metadata_id(self) -> None:
+        """Keep a resolvable metadata ID out of the selected path list."""
+        self.write_rule("go/a.yaml", "rules:\n- id: one\n")
+        self.write_rule("go/b.yaml", "rules:\n- id: two\n")
+        self.commit()
+        result = self.run_refresh("rules:\n- id: go.a.one\n  metadata:\n    id: go.b.two\n")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.out.read_bytes().decode(), f"{HEADER}go/a.yaml\n")
+
+    def test_missing_required_option_uses_error_exit(self) -> None:
+        """Use the same refusal status when argument parsing fails."""
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("--rules", result.stderr)
 
     def test_unmapped_id_names_the_missing_id(self) -> None:
         self.write_rule("go/missing.yaml", "rules:\n- id: different\n")

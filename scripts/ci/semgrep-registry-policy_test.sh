@@ -556,6 +556,42 @@ test_p12() {
 	assert_registry_refusal P12 "$root" "no rule paths in $list"
 }
 
+# P14: a stalled fetch hits the bound and fails before starting docker.
+test_p14() {
+	local root="$1" shim_dir="$suite_root/stalled-fetch" real_git
+	real_git="$(command -v git)" || fail_case P14 'cannot resolve real git'
+	mkdir -p "$shim_dir"
+	cat >"$shim_dir/git" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "${@:1:256}"; do
+	if [[ "$arg" == fetch ]]; then
+		: >"$FAKE_GIT_FETCH_CALLED"
+		exec sleep 30
+	fi
+done
+exec "$REAL_GIT" "$@"
+SH
+	chmod +x "$shim_dir/git"
+	local start="$SECONDS"
+	PATH="$shim_dir:$PATH" REAL_GIT="$real_git" FAKE_GIT_FETCH_CALLED="$shim_dir/called" \
+		SEMGREP_RULES_CACHE="$suite_root/p14-empty-cache" SEMGREP_RULES_FETCH_TIMEOUT=2 \
+		assert_registry_refusal P14 "$root" "could not fetch and check out rules commit $stub_commit"
+	[[ -f "$shim_dir/called" ]] || fail_case P14 'git shim did not intercept fetch'
+	local elapsed=$((SECONDS - start))
+	(( elapsed <= 15 )) || fail_case P14 "stalled fetch exceeded 15 seconds (took ${elapsed}s)"
+}
+
+# P13: invalid fetch limits are refused before cache or fetch setup.
+test_p13() {
+	local root="$1" cache="$suite_root/p13-cache" value
+	for value in 0 abc 3601; do
+		SEMGREP_RULES_CACHE="$cache" SEMGREP_RULES_FETCH_TIMEOUT="$value" \
+			assert_registry_refusal P13 "$root" "invalid SEMGREP_RULES_FETCH_TIMEOUT: $value"
+		[[ ! -e "$cache" ]] || fail_case P13 "invalid limit $value reached the cache or fetch step"
+	done
+}
+
 # S1: only the refresh script names the security-audit pack outside comments.
 test_s1() {
 	local matches='' rc=0
@@ -579,8 +615,27 @@ test_s1() {
 		fail_case S1 'lefthook.yml missing pre-push semgrep command'
 }
 
+# S2: report Bash 4+ constructs and GNU-only commands in the hook and runner.
+test_s2() {
+	local findings
+	findings="$(cd "$repo_root" && awk '
+		/^[[:space:]]*#/ { next }
+		match($0, /(^|[^[:alnum:]_.-])(timeout|mapfile|readarray|coproc|(declare|local)[[:blank:]]+-[An])([^[:alnum:]_.-]|$)/) {
+			construct = substr($0, RSTART, RLENGTH)
+			sub(/^[^[:alnum:]_]/, "", construct)
+			sub(/[^[:alnum:]_]$/, "", construct)
+			print FILENAME ":" FNR ": " construct
+		}
+		match($0, /\$\{[[:alpha:]_][[:alnum:]_]*(,,?|\^\^?)\}|\|&/) {
+			print FILENAME ":" FNR ": " substr($0, RSTART, RLENGTH)
+		}
+	' scripts/ci/semgrep-registry.sh scripts/hooks/semgrep.sh)" || fail_case S2 'could not inspect shell scripts'
+	[[ -z "$findings" ]] || fail_case S2 "$findings"
+}
+
 # Build the fake docker and stub rules repository, then run every case.
 main() {
+	test_s2
 	local fake_docker="$suite_root/fake-docker"
 	write_fake_docker "$fake_docker"
 	export DOCKER_BIN="$fake_docker"
@@ -628,6 +683,8 @@ main() {
 	test_p10
 	test_p11
 	test_p12
+	test_p14 "$root"
+	test_p13 "$root"
 	test_s1
 
 	printf 'Registry Semgrep runner and pre-push hook policy tests passed\n'

@@ -3,7 +3,10 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Generate the Semgrep rule path list from registry pack IDs and a Git commit."""
+"""Generate the Semgrep rule path list from registry pack IDs and a Git commit.
+
+Exit 0 on success and 3 on refusal.
+"""
 
 from __future__ import annotations
 
@@ -55,7 +58,7 @@ def pack_text(pack: Path | str) -> str:
         return checked_text(stream.read(MAX_INPUT_BYTES + 1), pack)
 
 
-def rule_ids(content: str, *, sequence_only: bool = False) -> set[str]:
+def rule_ids(content: str) -> set[str]:
     """Collect IDs at the rule sequence level, outside nested fields."""
     indent = min((len(item[1]) for item in LIST_ITEM.finditer(content)), default=-1)
     ids: set[str] = set()
@@ -64,7 +67,7 @@ def rule_ids(content: str, *, sequence_only: bool = False) -> set[str]:
         item = LIST_ITEM.match(line)
         if item and len(item[1]) == indent:
             field_column = item.end()
-        elif sequence_only or field_column < 0 or not line.startswith(" " * field_column):
+        elif field_column < 0 or not line.startswith(" " * field_column):
             continue
         match = ID_FIELD.fullmatch(line[field_column:])
         if match:
@@ -133,14 +136,17 @@ def main() -> int:
     parser.add_argument("--rules", type=Path, required=True, help="semgrep-rules Git checkout")
     parser.add_argument("--pack", type=Path, action="append", help="local registry pack YAML (repeatable)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="generated path list")
-    args = parser.parse_args()
+    try:
+        args = parser.parse_args()
+    except SystemExit as error:
+        return 0 if error.code == 0 else 3
     packs = args.pack if args.pack is not None else PACKS
     try:
         if len(packs) > MAX_PACKS:
             raise ValueError(f"more than {MAX_PACKS} packs")
         ids: set[str] = set()
         for pack in packs:
-            pack_ids = rule_ids(pack_text(pack), sequence_only=True)
+            pack_ids = rule_ids(pack_text(pack))
             if not pack_ids:
                 raise ValueError(f"{pack}: no rule IDs")
             ids.update(pack_ids)
@@ -149,7 +155,7 @@ def main() -> int:
         write_paths(args.out, paths)
     except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException) as error:
         print(f"semgrep-registry-refresh: {error}", file=sys.stderr)
-        return 1
+        return 3
     print(f"Wrote {len(paths)} rule paths. Set SEMGREP_RULES_COMMIT in tools/tool-versions.env to {commit}.")
     return 0
 

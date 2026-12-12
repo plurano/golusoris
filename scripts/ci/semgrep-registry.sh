@@ -72,7 +72,7 @@ write_repo_paths() {
 
 # Read the pinned rule list into rule_paths, refusing blank, absolute, dotted, non-YAML or too many entries.
 read_rule_paths() {
-	local list="$1" path='' line=0 LC_ALL=C
+	local list="$1" path='' line=0 count=0 LC_ALL=C
 	while IFS= read -r path || [[ -n "$path" ]]; do
 		((line += 1))
 		if (( line > max_repo_files )); then
@@ -84,13 +84,14 @@ read_rule_paths() {
 			printf 'semgrep-registry: invalid rule path on line %d: %s\n' "$line" "$path" >&2
 			return 1
 		fi
-		if (( ${#rule_paths[@]} >= max_files )); then
+		if (( count >= max_files )); then
 			printf 'semgrep-registry: more than %d rule paths (line %d: %s)\n' "$max_files" "$line" "$path" >&2
 			return 1
 		fi
 		rule_paths+=("$path")
+		((count += 1))
 	done <"$list"
-	if (( ${#rule_paths[@]} == 0 )); then
+	if (( count == 0 )); then
 		printf 'semgrep-registry: no rule paths in %s\n' "$list" >&2
 		return 1
 	fi
@@ -100,18 +101,44 @@ read_rule_paths() {
 cache_matches() {
 	local checkout="$1" commit="$2" head status
 	[[ -d "$checkout/.git" && ! -L "$checkout" && ! -L "$checkout/.git" ]] || return 1
-	head="$(timeout 30 git -C "$checkout" rev-parse HEAD 2>/dev/null)" && [[ "$head" == "$commit" ]] || return 1
-	status="$(timeout 30 git -C "$checkout" status --porcelain --untracked-files=all --ignored 2>/dev/null)" &&
+	head="$(git -C "$checkout" rev-parse HEAD 2>/dev/null)" && [[ "$head" == "$commit" ]] || return 1
+	status="$(git -C "$checkout" status --porcelain --untracked-files=all --ignored 2>/dev/null)" &&
 		[[ -z "$status" ]]
+}
+
+# Stop a stalled fetch with TERM and cancel the watcher's sleep when Git exits first.
+run_bounded() {
+	local limit="$1" command_pid watcher_pid rc=0
+	shift
+	"$@" &
+	command_pid=$!
+	(
+		# Before sleep starts, $! still names the fetch inherited from the parent.
+		trap 'if [[ "$!" != "$command_pid" ]] && kill -0 "$!" 2>/dev/null; then kill "$!"; fi; exit 0' TERM
+		sleep "$limit" &
+		wait "$!" || exit
+		kill -TERM "$command_pid"
+	) >/dev/null 2>&1 &
+	watcher_pid=$!
+	wait "$command_pid" || rc=$?
+	# The watcher has already exited when it stopped the command itself.
+	if kill -0 "$watcher_pid" 2>/dev/null; then
+		kill -TERM "$watcher_pid"
+	fi
+	if ! wait "$watcher_pid" && ((rc == 0)); then
+		printf 'semgrep-registry: fetch watchdog %d did not stop cleanly\n' "$watcher_pid" >&2
+	fi
+	return "$rc"
 }
 
 # Fetch exactly the pinned commit into an empty checkout, with a bounded network wait.
 fetch_rules() {
-	local checkout="$1" url="$2" commit="$3" head
+	local checkout="$1" url="$2" commit="$3" fetch_limit="$4" head
 	(
 		cd "$checkout" &&
 			git init -q --template= &&
-			timeout 120 git fetch -q --depth 1 -- "$url" "$commit" &&
+			run_bounded "$fetch_limit" git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 \
+				fetch -q --depth 1 -- "$url" "$commit" &&
 			git checkout -q --detach "$commit"
 	) && head="$(git -C "$checkout" rev-parse HEAD)" && [[ "$head" == "$commit" ]] || {
 		printf 'semgrep-registry: could not fetch and check out rules commit %s\n' "$commit" >&2
@@ -154,7 +181,8 @@ stage_rules() {
 		fi
 		# Semgrep uses the directory, without the filename, to prefix rule IDs.
 		stem="${path%.*}"
-		rule_dir="$dest/${stem,,}"
+		rule_dir="$(printf '%s' "$stem" | LC_ALL=C tr '[:upper:]' '[:lower:]')" || return 1
+		rule_dir="$dest/$rule_dir"
 		mkdir -p -- "$rule_dir" && cp -- "$checkout/$path" "$rule_dir/${path##*/}" || return 1
 	done
 }
@@ -164,6 +192,12 @@ prepare_rules() (
 	local commit="$1" dest="$2" checkout fetch_dir
 	local url="${SEMGREP_RULES_URL:-https://github.com/semgrep/semgrep-rules.git}"
 	local cache="${SEMGREP_RULES_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/golusoris/semgrep-rules}"
+	local fetch_limit="${SEMGREP_RULES_FETCH_TIMEOUT-120}"
+	if [[ ! "$fetch_limit" =~ ^0*([1-9][0-9]{0,3})$ ]] || (( BASH_REMATCH[1] > 3600 )); then
+		printf 'semgrep-registry: invalid SEMGREP_RULES_FETCH_TIMEOUT: %s\n' "$fetch_limit" >&2
+		return 1
+	fi
+	fetch_limit="${BASH_REMATCH[1]}"
 	# Hook Git state belongs to the source repository and must stay out of the cache.
 	unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_IMPLICIT_WORK_TREE
 	unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE
@@ -179,7 +213,7 @@ prepare_rules() (
 	fetch_dir="$(mktemp -d "$cache/.fetch.XXXXXX")" || return 1
 	trap 'rm -rf -- "$fetch_dir"' EXIT
 	mkdir -- "$fetch_dir/$commit" || return 1
-	fetch_rules "$fetch_dir/$commit" "$url" "$commit" || return 1
+	fetch_rules "$fetch_dir/$commit" "$url" "$commit" "$fetch_limit" || return 1
 	stage_rules "$fetch_dir/$commit" "$dest" || return 1
 	if ! publish_rules "$cache" "$checkout" "$commit" "$fetch_dir"; then
 		printf 'semgrep-registry: could not cache rules commit %s\n' "$commit" >&2
