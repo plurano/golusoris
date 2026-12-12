@@ -100,23 +100,24 @@ read_rule_paths() {
 	fi
 }
 
-# Succeed when the cached checkout sits clean at the pinned commit.
+# Succeed when the cached checkout sits clean at the pinned commit; each Git read stops after limit seconds.
 cache_matches() {
-	local checkout="$1" commit="$2" head status
+	local checkout="$1" commit="$2" limit="$3" head status
 	[[ -d "$checkout/.git" && ! -L "$checkout" && ! -L "$checkout/.git" ]] || return 1
-	head="$(git -C "$checkout" rev-parse HEAD 2>/dev/null)" && [[ "$head" == "$commit" ]] || return 1
-	status="$(git -C "$checkout" status --porcelain --untracked-files=all --ignored 2>/dev/null)" &&
+	head="$(run_bounded "$limit" git -C "$checkout" rev-parse HEAD 2>/dev/null)" &&
+		[[ "$head" == "$commit" ]] || return 1
+	status="$(run_bounded "$limit" git -C "$checkout" status --porcelain --untracked-files=all --ignored 2>/dev/null)" &&
 		[[ -z "$status" ]]
 }
 
-# Stop a stalled fetch with TERM and cancel the watcher's sleep when Git exits first.
+# Stop a stalled Git command with TERM and cancel the watcher's sleep when Git exits first.
 run_bounded() {
 	local limit="$1" command_pid watcher_pid rc=0
 	shift
 	"$@" &
 	command_pid=$!
 	(
-		# Before sleep starts, $! still names the fetch inherited from the parent.
+		# Before sleep starts, $! still names the command inherited from the parent.
 		trap 'if [[ "$!" != "$command_pid" ]] && kill -0 "$!" 2>/dev/null; then kill "$!"; fi; exit 0' TERM
 		sleep "$limit" &
 		wait "$!" || exit
@@ -129,7 +130,7 @@ run_bounded() {
 		kill -TERM "$watcher_pid"
 	fi
 	if ! wait "$watcher_pid" && ((rc == 0)); then
-		printf 'semgrep-registry: fetch watchdog %d did not stop cleanly\n' "$watcher_pid" >&2
+		printf 'semgrep-registry: Git watchdog %d did not stop cleanly\n' "$watcher_pid" >&2
 	fi
 	return "$rc"
 }
@@ -151,17 +152,17 @@ fetch_rules() {
 
 # Reuse a matching cached checkout, or fetch the pin and move it into the cache.
 publish_rules() {
-	local cache="$1" checkout="$2" commit="$3" fetch_dir="$4"
+	local cache="$1" checkout="$2" commit="$3" fetch_dir="$4" limit="$5"
 	if [[ -e "$checkout" || -L "$checkout" ]]; then
-		cache_matches "$checkout" "$commit" && return 0
+		cache_matches "$checkout" "$commit" "$limit" && return 0
 		if ! mv -- "$checkout" "$fetch_dir/stale" 2>/dev/null &&
 			[[ -e "$checkout" || -L "$checkout" ]]; then
-			cache_matches "$checkout" "$commit"
+			cache_matches "$checkout" "$commit" "$limit"
 			return $?
 		fi
 	fi
 	# Moving to the parent keeps the commit directory whole if another fetch wins.
-	mv -- "$fetch_dir/$commit" "$cache" 2>/dev/null || cache_matches "$checkout" "$commit"
+	mv -- "$fetch_dir/$commit" "$cache" 2>/dev/null || cache_matches "$checkout" "$commit" "$limit"
 }
 
 # Succeed when a listed path is a tracked regular file in the checkout, never a symlink.
@@ -208,7 +209,7 @@ prepare_rules() (
 	mkdir -p -- "$cache" || return 3
 	cache="$(cd "$cache" && pwd -P)" || return 3
 	checkout="$cache/$commit"
-	if cache_matches "$checkout" "$commit"; then
+	if cache_matches "$checkout" "$commit" "$fetch_limit"; then
 		stage_rules "$checkout" "$dest"
 		return $?
 	fi
@@ -218,7 +219,7 @@ prepare_rules() (
 	mkdir -- "$fetch_dir/$commit" || return 3
 	fetch_rules "$fetch_dir/$commit" "$url" "$commit" "$fetch_limit" || return 3
 	stage_rules "$fetch_dir/$commit" "$dest" || return 3
-	if ! publish_rules "$cache" "$checkout" "$commit" "$fetch_dir"; then
+	if ! publish_rules "$cache" "$checkout" "$commit" "$fetch_dir" "$fetch_limit"; then
 		printf 'semgrep-registry: could not cache rules commit %s\n' "$commit" >&2
 		return 3
 	fi

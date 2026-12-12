@@ -607,6 +607,34 @@ test_p13() {
 	done
 }
 
+# P15: a stalled Git read of a warm cache hits the bound, then the pin is fetched again and scanned.
+test_p15() {
+	local root="$1" shim_dir="$suite_root/stalled-cache-status" real_git rc=0
+	real_git="$(command -v git)" || fail_case P15 'cannot resolve real git'
+	mkdir -p "$shim_dir"
+	cat >"$shim_dir/git" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "${@:1:256}"; do
+	if [[ "$arg" == status ]]; then
+		: >"$FAKE_GIT_STATUS_CALLED"
+		exec sleep 30
+	fi
+done
+exec "$REAL_GIT" "$@"
+SH
+	chmod +x "$shim_dir/git"
+	reset_fake_docker
+	local start="$SECONDS"
+	PATH="$shim_dir:$PATH" REAL_GIT="$real_git" FAKE_GIT_STATUS_CALLED="$shim_dir/called" \
+		SEMGREP_RULES_FETCH_TIMEOUT=2 bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || rc=$?
+	local elapsed=$((SECONDS - start))
+	(( rc == 0 )) || fail_case P15 "expected exit 0 after the stalled cache check, got $rc"
+	[[ -f "$shim_dir/called" ]] || fail_case P15 'git shim did not intercept the cache status read'
+	(( elapsed <= 20 )) || fail_case P15 "stalled cache check exceeded 20 seconds (took ${elapsed}s)"
+	assert_registry_stream P15 a.py
+}
+
 # S1: only the refresh script names the security-audit pack outside comments.
 test_s1() {
 	local matches='' rc=0
@@ -701,6 +729,7 @@ main() {
 	test_p12
 	test_p14 "$root"
 	test_p13 "$root"
+	test_p15 "$root"
 	test_s1
 
 	printf 'Registry Semgrep runner and pre-push hook policy tests passed\n'
