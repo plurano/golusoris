@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 #
-# pre-push: primary modules build + go fix check + short tests. CI owns all-module race suite.
+# pre-push: primary modules build + go fix check + short tests, then tidy and go fix on changed split modules. CI owns all-module race suite.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -21,3 +21,6 @@ GO_MODULE_GROUP=primary scripts/ci/go-modules.sh fix || fail "primary go fix che
 
 note "primary modules: go test -short"
 GO_MODULE_GROUP=primary scripts/ci/go-modules.sh test-short || fail "primary short tests failed"
+
+note "changed split modules: go mod tidy -diff + go fix -diff"
+bash scripts/hooks/split-modules.sh || fail "split module checks failed"
