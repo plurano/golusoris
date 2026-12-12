@@ -184,6 +184,20 @@
     },
     {
       "customType": "regex",
+      "description": "Refresh the pinned semgrep-rules commit from develop.",
+      "managerFilePatterns": [
+        "/^tools/tool-versions\\.env$/"
+      ],
+      "matchStrings": [
+        "SEMGREP_RULES_REF=(?<currentValue>[^\\s]+)\\nSEMGREP_RULES_COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "https://github.com/semgrep/semgrep-rules.git",
+      "versioningTemplate": "git",
+      "autoReplaceStringTemplate": "SEMGREP_RULES_REF={{{newValue}}}\\nSEMGREP_RULES_COMMIT={{{newDigest}}}"
+    },
+    {
+      "customType": "regex",
       "description": "Update Material for MkDocs and its immutable build image digest as one authority pair.",
       "managerFilePatterns": [
         "/^tools/tool-versions\\.env$/"
@@ -535,6 +549,13 @@
       "automerge": true,
       "automergeStrategy": "squash",
       "platformAutomerge": true
+    },
+    {
+      "description": "Require review of Semgrep rule changes.",
+      "matchPackageNames": [
+        "https://github.com/semgrep/semgrep-rules.git"
+      ],
+      "automerge": false
     },
     {
       "description": "Review llvm-mingw updates because the digest comes from downloaded release assets and only the Windows arm64 leg proves the pair.",

@@ -116,7 +116,7 @@ if [[ ! "$REUSE_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
 	printf 'invalid REUSE image digest: %s\n' "$REUSE_IMAGE_DIGEST" >&2
 	exit 1
 fi
-for schema_commit in "$KUBERNETES_SCHEMA_COMMIT" "$CRD_SCHEMA_COMMIT"; do
+for schema_commit in "$KUBERNETES_SCHEMA_COMMIT" "$CRD_SCHEMA_COMMIT" "$SEMGREP_RULES_COMMIT"; do
 	if [[ ! "$schema_commit" =~ ^[0-9a-f]{40}$ ]]; then
 		printf 'invalid schema commit: %s\n' "$schema_commit" >&2
 		exit 1
