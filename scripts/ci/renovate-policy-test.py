@@ -155,6 +155,7 @@ EXPECTED = {
         "https://github.com/datreeio/CRDs-catalog.git",
         "git-refs",
     ),
+    ("tools/tool-versions.env", "https://github.com/semgrep/semgrep-rules.git", "git-refs"),
     ("tools/tool-versions.env", "kubernetes/kubernetes", "github-releases"),
     ("tools/tool-versions.env", "kubernetes-sigs/kind", "github-releases"),
     ("tools/tool-versions.env", "cloudnative-pg/cloudnative-pg", "github-releases"),
@@ -199,6 +200,7 @@ EXPECTED_DIGESTS = {
     "ghcr.io/yannh/kubeconform",
     "https://github.com/yannh/kubernetes-json-schema.git",
     "https://github.com/datreeio/CRDs-catalog.git",
+    "https://github.com/semgrep/semgrep-rules.git",
     "squidfunk/mkdocs-material",
     "hashicorp/terraform",
     "semgrep/semgrep",
@@ -886,6 +888,31 @@ def test_digest_inventory(found: list[dict[str, str]]) -> bool:
     return True
 
 
+def has_final_automerge_veto(config: dict[str, object], package: str) -> bool:
+    """Require a package-specific veto after the automerge enabling rules."""
+    rules = config["packageRules"]
+    last_enabled = max((index for index, rule in enumerate(rules) if rule.get("automerge") is True), default=-1)
+    return any(
+        index > last_enabled
+        and rule.get("matchPackageNames") == [package]
+        and rule.get("automerge") is False
+        for index, rule in enumerate(rules)
+    )
+
+
+def test_semgrep_rule_review(config: dict[str, object]) -> bool:
+    """Require review for a new Semgrep rules commit and reject an overriding rule."""
+    package = "https://github.com/semgrep/semgrep-rules.git"
+    if not has_final_automerge_veto(config, package):
+        print("semgrep-rules requires a final automerge veto", file=sys.stderr)
+        return False
+    override = {"packageRules": [*config["packageRules"], {"automerge": True}]}
+    if has_final_automerge_veto(override, package):
+        print("semgrep-rules negative control accepted a later automerge rule", file=sys.stderr)
+        return False
+    return True
+
+
 def llvm_mingw_pair_valid(
     config: dict[str, object], found: list[dict[str, str]], contents: dict[str, str],
 ) -> bool:
@@ -901,14 +928,7 @@ def llvm_mingw_pair_valid(
         "datasource": "github-release-attachments", "versioning": "loose",
         "current_value": versions[0], "current_digest": digests[0],
     }
-    rules = config["packageRules"]
-    vetoes = [
-        index for index, rule in enumerate(rules)
-        if rule.get("matchPackageNames") == ["mstorsjo/llvm-mingw"]
-        and rule.get("automerge") is False
-    ]
-    enabled = [index for index, rule in enumerate(rules) if rule.get("automerge") is True]
-    return pins == [expected] and any(index > max(enabled, default=-1) for index in vetoes)
+    return pins == [expected] and has_final_automerge_veto(config, "mstorsjo/llvm-mingw")
 
 
 def test_llvm_mingw_pair(
@@ -1472,6 +1492,7 @@ def main() -> int:
     checks = (
         test_pin_inventory(found),
         test_digest_inventory(found),
+        test_semgrep_rule_review(config),
         test_llvm_mingw_pair(config, found, contents),
         test_image_authorities_match(found),
         test_split_image_authorities(found, contents[SPLIT_IMAGES_PATH]),

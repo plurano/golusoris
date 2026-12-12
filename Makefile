@@ -283,7 +283,7 @@ semgrep-scan: ## scan every repository-owned Go source with pinned custom Semgre
 	@bash scripts/ci/semgrep-scan.sh
 
 .PHONY: semgrep-registry
-semgrep-registry: ## scan the repository with the registry Semgrep rulesets that CI security-scan runs
+semgrep-registry: ## scan the repository with the pinned registry-pack Semgrep rules that CI security-scan runs
 	@bash scripts/ci/semgrep-registry.sh
 
 .PHONY: shellcheck

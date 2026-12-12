@@ -21,6 +21,11 @@ readonly fake_digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 readonly fake_image="semgrep/semgrep:${fake_version}@${fake_digest}"
 # Split literal prevents git grep in S1 from matching this test file itself.
 readonly sec_audit_ruleset='p/security-''audit'
+readonly rules_archive='.semgrep-registry-rules'
+readonly first_rule='go/lang/security/audit/first.yaml'
+readonly mixed_rule='javascript/lang/security/detect-pseudoRandomBytes.yaml'
+readonly first_staged='go/lang/security/audit/first/first.yaml'
+readonly mixed_staged='javascript/lang/security/detect-pseudorandombytes/detect-pseudoRandomBytes.yaml'
 
 fail_case() {
 	local case_id="$1"
@@ -49,7 +54,14 @@ case "${1:-}" in
 		;;
 	run)
 		printf '%s\n' "$@" >"$FAKE_DOCKER_ARGS"
-		tar -tf - >"$FAKE_DOCKER_TAR"
+		archive="$(mktemp "${TMPDIR:-/tmp}/fake-docker.XXXXXX")"
+		trap 'rm -f -- "$archive"' EXIT
+		cat >"$archive"
+		tar -tf "$archive" >"$FAKE_DOCKER_TAR"
+		if [[ -n "${FAKE_DOCKER_EXTRACT:-}" ]]; then
+			mkdir -p "$FAKE_DOCKER_EXTRACT"
+			tar -xf "$archive" -C "$FAKE_DOCKER_EXTRACT"
+		fi
 		exit "${FAKE_DOCKER_STATUS:-0}"
 		;;
 	*)
@@ -65,25 +77,50 @@ reset_fake_docker() {
 	rm -f -- "$FAKE_DOCKER_CALLED" "$FAKE_DOCKER_ARGS" "$FAKE_DOCKER_TAR"
 }
 
-new_fixture() {
+commit_fixture() {
+	local root="$1" message="$2"
+	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
+		commit -q -m "$message"
+}
+
+init_stub_rules() {
+	local root="$1"
+	mkdir -p "$root/${first_rule%/*}" "$root/${mixed_rule%/*}"
+	git -C "$root" init -q --template= -b develop
+	git -C "$root" config uploadpack.allowAnySHA1InWant true
+	printf 'rules:\n- id: first\n  message: version A\n' >"$root/$first_rule"
+	printf 'rules:\n- id: detect-pseudoRandomBytes\n' >"$root/$mixed_rule"
+	printf 'rules:\n- id: unlisted\n' >"$root/${first_rule%/*}/unlisted.yaml"
+	git -C "$root" add .
+	commit_fixture "$root" 'rules A'
+}
+
+set_rule_pin() {
+	local root="$1" commit="$2"
+	printf 'SEMGREP_VERSION=%s\nSEMGREP_IMAGE_DIGEST=%s\nSEMGREP_RULES_COMMIT=%s\n' \
+		"$fake_version" "$fake_digest" "$commit" >"$root/tools/tool-versions.env"
+}
+
+new_fixture() (
+	set -e
 	local name="$1"
 	local root="$suite_root/$name"
 	mkdir -p "$root/scripts/ci" "$root/scripts/hooks" "$root/tools" "$root/sub" \
-		"$root/.config/hiss/testdata"
+		"$root/.config/hiss/testdata" "$root/.config/semgrep"
 	cp "$repo_root/scripts/ci/semgrep-registry.sh" "$root/scripts/ci/semgrep-registry.sh"
 	cp "$repo_root/scripts/hooks/semgrep.sh" "$root/scripts/hooks/semgrep.sh"
 	chmod +x "$root/scripts/ci/semgrep-registry.sh" "$root/scripts/hooks/semgrep.sh"
-	printf 'SEMGREP_VERSION=9.9.9\nSEMGREP_IMAGE_DIGEST=%s\n' "$fake_digest" \
-		>"$root/tools/tool-versions.env"
+	set_rule_pin "$root" "$stub_commit"
+	printf '# fixture rule paths\n\n%s\n%s\n' "$first_rule" "$mixed_rule" \
+		>"$root/.config/semgrep/registry-packs.txt"
 	printf 'x = 1\n' >"$root/a.py"
 	printf 'package sub\n' >"$root/sub/b.go"
 	printf 'package testdata\n' >"$root/.config/hiss/testdata/x.go"
-	git -C "$root" init -q
+	git -C "$root" init -q --template=
 	git -C "$root" add .
-	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
-		commit -q -m fixture
+	commit_fixture "$root" fixture
 	printf '%s\n' "$root"
-}
+)
 
 has_arg() {
 	local want="$1"
@@ -118,9 +155,16 @@ has_arg_pair() {
 	return 1
 }
 
+# R1: docker got the local rule config, no floating pack, and the /rules to /src container program.
 assert_r1_flags() {
 	(( $# > 0 )) || fail_case R1 'no docker arguments recorded'
-	[[ "${!#}" == '.' ]] || fail_case R1 "last argument is not . (got ${!#})"
+	has_arg_pair --config . "$@" || fail_case R1 'missing --config .'
+	if grep -Eq '(^|=)p/' "$FAKE_DOCKER_ARGS"; then
+		fail_case R1 'docker received a floating pack argument'
+	fi
+	# shellcheck disable=SC2016 # Verify the positional parameters in the container program.
+	grep -Fq 'mv /src/.semgrep-registry-rules /rules && cd /rules && semgrep scan "$@" /src' "$FAKE_DOCKER_ARGS" || \
+		fail_case R1 'container must run from /rules and target /src'
 	local item idx=0
 	for item in "$fake_image" --error --metrics=off --quiet; do
 		((idx += 1))
@@ -131,16 +175,9 @@ assert_r1_flags() {
 	done
 }
 
+# R1: docker got one --exclude for each HISS fixture tree.
 assert_r1_pairs() {
 	local item idx=0
-	for item in p/golang p/javascript "$sec_audit_ruleset"; do
-		((idx += 1))
-		if (( idx > 8 )); then
-			break
-		fi
-		has_arg_pair --config "$item" "$@" || fail_case R1 "missing --config $item"
-	done
-	idx=0
 	for item in .config/hiss/testdata .config/hiss/semgrep/testdata; do
 		((idx += 1))
 		if (( idx > 8 )); then
@@ -150,6 +187,25 @@ assert_r1_pairs() {
 	done
 }
 
+expected_rule_stream() {
+	printf '%s\n' "$rules_archive/" \
+		"$rules_archive/go/" "$rules_archive/go/lang/" "$rules_archive/go/lang/security/" \
+		"$rules_archive/go/lang/security/audit/" "$rules_archive/${first_staged%/*}/" "$rules_archive/$first_staged" \
+		"$rules_archive/javascript/" "$rules_archive/javascript/lang/" "$rules_archive/javascript/lang/security/" \
+		"$rules_archive/${mixed_staged%/*}/" "$rules_archive/$mixed_staged"
+}
+
+# Assert the tar stream holds exactly the given sources plus the staged rules.
+assert_registry_stream() {
+	local case_id="$1" expected actual
+	shift
+	[[ -f "$FAKE_DOCKER_TAR" ]] || fail_case "$case_id" 'tar stream not recorded'
+	expected="$({ printf '%s\n' "$@"; expected_rule_stream; } | LC_ALL=C sort)"
+	actual="$(LC_ALL=C sort "$FAKE_DOCKER_TAR")"
+	[[ "$actual" == "$expected" ]] || fail_case "$case_id" "unexpected tar stream: $(stream_listing)"
+}
+
+# R1: a --files scan exits 0 and passes the expected docker arguments.
 test_r1() {
 	local root="$1"
 	reset_fake_docker
@@ -168,8 +224,7 @@ test_r1() {
 	done <"$FAKE_DOCKER_ARGS"
 	assert_r1_flags "${args[@]}"
 	assert_r1_pairs "${args[@]}"
-	[[ -f "$FAKE_DOCKER_TAR" && "$(cat "$FAKE_DOCKER_TAR")" == $'a.py\nsub/b.go' ]] || \
-		fail_case R1 "unexpected tar stream: $(stream_listing)"
+	assert_registry_stream R1 a.py sub/b.go
 }
 
 assert_scan_exit() {
@@ -182,14 +237,14 @@ assert_scan_exit() {
 		fail_case "$case_id" "missing expected stderr message in: $err"
 }
 
+# R4: a repository scan streams tracked and untracked files, never ignored files or .git.
 test_r4() {
 	local root
 	root="$(new_fixture r4)"
 	printf 'ignored.py\n' >"$root/.gitignore"
 	printf 'tracked = 1\n' >"$root/tracked.py"
 	git -C "$root" add .gitignore tracked.py
-	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
-		commit -q -m 'add tracked and gitignore'
+	commit_fixture "$root" 'add tracked and gitignore'
 	printf 'untracked = 1\n' >"$root/untracked.py"
 	printf 'ignored = 1\n' >"$root/ignored.py"
 	reset_fake_docker
@@ -225,6 +280,7 @@ test_r5() {
 	assert_r5_usage '4097 paths' "$root" --files "$@"
 }
 
+# R6: a source path that starts with a dash is streamed as a file, not read as an option.
 test_r6() {
 	local root
 	root="$(new_fixture r6)"
@@ -233,18 +289,17 @@ test_r6() {
 	local rc=0
 	bash "$root/scripts/ci/semgrep-registry.sh" --files -dash.py || rc=$?
 	(( rc == 0 )) || fail_case R6 "expected exit 0, got $rc"
-	[[ -f "$FAKE_DOCKER_TAR" && "$(cat "$FAKE_DOCKER_TAR")" == '-dash.py' ]] || \
-		fail_case R6 "expected -dash.py in stream, got: $(stream_listing)"
+	assert_registry_stream R6 -dash.py
 }
 
+# R7: a tracked file deleted from the work tree is left out of the stream.
 test_r7() {
 	local root
 	root="$(new_fixture r7)"
 	printf 'kept = 1\n' >"$root/kept.py"
 	printf 'removed = 1\n' >"$root/removed.py"
 	git -C "$root" add kept.py removed.py
-	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
-		commit -q -m 'add kept and removed'
+	commit_fixture "$root" 'add kept and removed'
 	rm -- "$root/removed.py"
 	reset_fake_docker
 	local rc=0
@@ -258,14 +313,23 @@ test_r7() {
 	fi
 }
 
+# R8: a missing source file fails the scan with the tar exit status.
+test_r8() {
+	local root="$1" error='' rc=0
+	reset_fake_docker
+	error="$(bash "$root/scripts/ci/semgrep-registry.sh" --files absent.py 2>&1)" || rc=$?
+	(( rc == 1 )) || fail_case R8 "expected exit 1, got $rc: $error"
+	[[ "$error" == *'source stream failed (tar exit '* ]] || fail_case R8 "missing tar failure: $error"
+}
+
+# H1: the pre-push hook scans pushed files and fails when the scan fails.
 test_h1() {
 	local root="$1"
 	reset_fake_docker
 	local rc=0
 	bash "$root/scripts/hooks/semgrep.sh" --pushed a.py || rc=$?
 	(( rc == 0 )) || fail_case H1 "expected exit 0, got $rc"
-	[[ -f "$FAKE_DOCKER_TAR" && "$(cat "$FAKE_DOCKER_TAR")" == 'a.py' ]] || \
-		fail_case H1 'expected a.py in stream'
+	assert_registry_stream H1 a.py
 	reset_fake_docker
 	rc=0
 	FAKE_DOCKER_STATUS=1 bash "$root/scripts/hooks/semgrep.sh" --pushed a.py >/dev/null 2>&1 || rc=$?
@@ -316,6 +380,7 @@ test_h4() {
 	assert_h4_skip 'docker info status 1' "$fake_docker" 1 "$root"
 }
 
+# H5: the hook turns a backslash path into its forward-slash file.
 test_h5() {
 	local root="$1"
 	shift
@@ -323,8 +388,7 @@ test_h5() {
 	local rc=0
 	bash "$root/scripts/hooks/semgrep.sh" --pushed 'sub\b.go' || rc=$?
 	(( rc == 0 )) || fail_case H5 "expected exit 0 on backslash path, got $rc"
-	[[ -f "$FAKE_DOCKER_TAR" && "$(cat "$FAKE_DOCKER_TAR")" == 'sub/b.go' ]] || \
-		fail_case H5 'expected sub/b.go in stream'
+	assert_registry_stream H5 sub/b.go
 	reset_fake_docker
 	rc=0
 	bash "$root/scripts/hooks/semgrep.sh" --pushed "$@" >/dev/null 2>&1 || rc=$?
@@ -332,11 +396,175 @@ test_h5() {
 	[[ ! -e "$FAKE_DOCKER_ARGS" ]] || fail_case H5 'docker run must not be called on 4097 paths'
 }
 
+# Assert the runner exits 1 naming the message and never starts docker.
+assert_registry_refusal() {
+	local case_id="$1" root="$2" message="$3" error='' rc=0
+	reset_fake_docker
+	error="$(bash "$root/scripts/ci/semgrep-registry.sh" --files a.py 2>&1)" || rc=$?
+	(( rc == 1 )) || fail_case "$case_id" "expected exit 1, got $rc: $error"
+	[[ "$error" == *"$message"* ]] || fail_case "$case_id" "refusal did not name $message: $error"
+	[[ ! -e "$FAKE_DOCKER_CALLED" ]] || fail_case "$case_id" 'docker must not run'
+}
+
+# Run a scan whose fake docker extracts the staged rules into target.
+extract_rules() {
+	local case_id="$1" root="$2" target="$3"
+	reset_fake_docker
+	FAKE_DOCKER_EXTRACT="$target" bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || \
+		fail_case "$case_id" 'scan failed'
+	[[ -f "$target/$rules_archive/$first_staged" && -f "$target/$rules_archive/$mixed_staged" ]] || \
+		fail_case "$case_id" 'extracted rule files missing'
+}
+
+# P1: a registry move leaves the scanned rules unchanged under the old pin and changes them under the new pin.
+test_p1() {
+	local root before after updated new_commit cmp_rc=0
+	root="$(new_fixture p1)"
+	before="$suite_root/rules-before"
+	after="$suite_root/rules-after"
+	updated="$suite_root/rules-updated"
+	extract_rules P1 "$root" "$before"
+
+	printf 'rules:\n- id: first\n  message: version B\n' >"$SEMGREP_RULES_URL/$first_rule"
+	git -C "$SEMGREP_RULES_URL" add "$first_rule"
+	commit_fixture "$SEMGREP_RULES_URL" 'rules B'
+	new_commit="$(git -C "$SEMGREP_RULES_URL" rev-parse develop)"
+	SEMGREP_RULES_CACHE="$suite_root/p1-cold-cache" extract_rules P1 "$root" "$after"
+	diff -r "$before/$rules_archive" "$after/$rules_archive" || \
+		fail_case P1 'advancing develop changed the bytes fetched at the original pin'
+
+	set_rule_pin "$root" "$new_commit"
+	extract_rules P1 "$root" "$updated"
+	cmp -s "$before/$rules_archive/$first_staged" "$updated/$rules_archive/$first_staged" || cmp_rc=$?
+	(( cmp_rc == 1 )) || fail_case P1 "new pin did not change the listed file (cmp exit $cmp_rc)"
+}
+
+# P2: a rule file missing from the pinned list is never staged.
+test_p2() {
+	local root="$1"
+	reset_fake_docker
+	bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || fail_case P2 'scan failed'
+	[[ -f "$FAKE_DOCKER_TAR" ]] || fail_case P2 'tar stream not recorded'
+	if grep -Eq '(^|/)unlisted\.yaml$' "$FAKE_DOCKER_TAR"; then
+		fail_case P2 'stream included unlisted.yaml'
+	fi
+}
+
+test_p3() {
+	local root
+	root="$(new_fixture p3)"
+	printf '%s\n' 'go/missing.yaml' >>"$root/.config/semgrep/registry-packs.txt"
+	assert_registry_refusal P3 "$root" 'go/missing.yaml'
+}
+
+test_p4() {
+	local root symlink="${first_rule%/*}/linked.yaml" commit target
+	root="$(new_fixture p4)"
+	# Plant a Git symlink even on filesystems that cannot create one.
+	target="$(printf 'first.yaml' | git -C "$SEMGREP_RULES_URL" hash-object -w --stdin)"
+	git -C "$SEMGREP_RULES_URL" update-index --add --cacheinfo "120000,$target,$symlink"
+	commit_fixture "$SEMGREP_RULES_URL" 'rules with a symlink'
+	commit="$(git -C "$SEMGREP_RULES_URL" rev-parse HEAD)"
+	set_rule_pin "$root" "$commit"
+	printf '%s\n' "$symlink" >>"$root/.config/semgrep/registry-packs.txt"
+	assert_registry_refusal P4 "$root" "$symlink"
+}
+
+test_p5() {
+	local root missing_commit=ffffffffffffffffffffffffffffffffffffffff
+	root="$(new_fixture p5)"
+	set_rule_pin "$root" "$missing_commit"
+	assert_registry_refusal P5 "$root" "could not fetch and check out rules commit $missing_commit"
+}
+
+# P6: a malformed pin is refused before the cache or fetch step.
+test_p6() {
+	local root
+	root="$(new_fixture p6)"
+	set_rule_pin "$root" 'NOT-A-COMMIT'
+	SEMGREP_RULES_CACHE="$suite_root/p6-cache" assert_registry_refusal P6 "$root" \
+		'invalid SEMGREP_RULES_COMMIT: NOT-A-COMMIT'
+	[[ ! -e "$suite_root/p6-cache" ]] || fail_case P6 'invalid pin reached the cache or fetch step'
+}
+
+# P7: a rule path leaving the checkout is refused before the cache or fetch step.
+test_p7() {
+	local root
+	root="$(new_fixture p7)"
+	printf '%s\n' 'go/../escape.yaml' >>"$root/.config/semgrep/registry-packs.txt"
+	SEMGREP_RULES_CACHE="$suite_root/p7-cache" assert_registry_refusal P7 "$root" \
+		'invalid rule path on line 5: go/../escape.yaml'
+	[[ ! -e "$suite_root/p7-cache" ]] || fail_case P7 'invalid list reached the cache or fetch step'
+}
+
+# P8: a clean cached pin scans without the remote; a wrong-HEAD or dirty cache is refused offline and rebuilt online.
+test_p8() {
+	local root="$1" cache="$SEMGREP_RULES_CACHE" unavailable="$suite_root/unavailable-rules"
+	local checkout="$cache/$stub_commit"
+	reset_fake_docker
+	SEMGREP_RULES_URL="$unavailable" bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || \
+		fail_case P8 'clean cached pin should survive an unavailable remote'
+	assert_registry_stream P8 a.py
+
+	mv "$checkout" "$suite_root/original-checkout"
+	git clone -q -- "$SEMGREP_RULES_URL" "$checkout"
+	[[ "$(git -C "$checkout" rev-parse HEAD)" != "$stub_commit" ]] || \
+		fail_case P8 'wrong-HEAD fixture still matches the pin'
+	SEMGREP_RULES_URL="$unavailable" assert_registry_refusal P8 "$root" "$stub_commit"
+	bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || fail_case P8 'could not rebuild a wrong-HEAD cache'
+	[[ "$(git -C "$checkout" rev-parse HEAD)" == "$stub_commit" ]] || fail_case P8 'wrong cache HEAD after rebuild'
+
+	printf '# dirty checkout\n' >>"$checkout/$first_rule"
+	SEMGREP_RULES_URL="$unavailable" assert_registry_refusal P8 "$root" "$stub_commit"
+	bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || fail_case P8 'could not rebuild a dirty cache'
+	cmp -s "$checkout/$first_rule" "$suite_root/original-checkout/$first_rule" || \
+		fail_case P8 'dirty cache contents survived the rebuild'
+}
+
+# P9: a mixed-case rule file name is staged under its lower-case stem.
+test_p9() {
+	local root="$1"
+	reset_fake_docker
+	bash "$root/scripts/ci/semgrep-registry.sh" --files a.py || fail_case P9 'scan failed'
+	grep -Fxq "$rules_archive/$mixed_staged" "$FAKE_DOCKER_TAR" || \
+		fail_case P9 "missing mixed-case basename under lower-case stem: $(stream_listing)"
+}
+
+test_p10() {
+	local root
+	root="$(new_fixture p10)"
+	mkdir "$root/$rules_archive"
+	assert_registry_refusal P10 "$root" "reserved repository path exists: $rules_archive"
+}
+
+# P11: a rule list longer than 4096 paths is refused.
+test_p11() {
+	local root list i
+	root="$(new_fixture p11)"
+	list="$root/.config/semgrep/registry-packs.txt"
+	for ((i = 1; i <= 4097; i += 1)); do
+		printf '%s\n' "$first_rule"
+	done >"$list"
+	assert_registry_refusal P11 "$root" 'more than 4096 rule paths (line 4097:'
+}
+
+test_p12() {
+	local root list
+	root="$(new_fixture p12)"
+	list="$root/.config/semgrep/registry-packs.txt"
+	printf '# no rule paths\n' >"$list"
+	assert_registry_refusal P12 "$root" "no rule paths in $list"
+}
+
+# S1: only the refresh script names the security-audit pack outside comments.
 test_s1() {
 	local matches='' rc=0
-	matches="$(git -C "$repo_root" grep --untracked -l -F "$sec_audit_ruleset" -- ':!*.md')" || rc=$?
-	if (( rc != 0 )) || [[ "$matches" != 'scripts/ci/semgrep-registry.sh' ]]; then
-		fail_case S1 "expected only scripts/ci/semgrep-registry.sh for $sec_audit_ruleset, got (rc=$rc): $matches"
+	matches="$(git -C "$repo_root" grep --untracked -n -F "$sec_audit_ruleset" -- ':!*.md' | awk -F: '
+		($1 == ".github/workflows/security-scan.yml" || $1 == ".config/semgrep/registry-packs.txt") && $3 ~ /^#/ { next }
+		!seen[$1]++ { print $1 }
+	')" || rc=$?
+	if (( rc != 0 )) || [[ "$matches" != 'scripts/ci/semgrep-registry-refresh.py' ]]; then
+		fail_case S1 "expected only the refresh script to use $sec_audit_ruleset, got (rc=$rc): $matches"
 	fi
 	local step_block
 	step_block="$(awk '
@@ -351,6 +579,7 @@ test_s1() {
 		fail_case S1 'lefthook.yml missing pre-push semgrep command'
 }
 
+# Build the fake docker and stub rules repository, then run every case.
 main() {
 	local fake_docker="$suite_root/fake-docker"
 	write_fake_docker "$fake_docker"
@@ -358,6 +587,12 @@ main() {
 	export FAKE_DOCKER_CALLED="$suite_root/docker.called"
 	export FAKE_DOCKER_ARGS="$suite_root/docker.args"
 	export FAKE_DOCKER_TAR="$suite_root/docker.tar"
+	export FAKE_DOCKER_EXTRACT=''
+	export SEMGREP_RULES_URL="$suite_root/semgrep-rules"
+	export SEMGREP_RULES_CACHE="$suite_root/cache"
+	init_stub_rules "$SEMGREP_RULES_URL"
+	local stub_commit
+	stub_commit="$(git -C "$SEMGREP_RULES_URL" rev-parse HEAD)"
 
 	local root
 	root="$(new_fixture base)"
@@ -375,11 +610,24 @@ main() {
 	test_r5 "$root" "${over_paths[@]}"
 	test_r6
 	test_r7
+	test_r8 "$root"
 	test_h1 "$root"
 	test_h2 "$root"
 	test_h3
 	test_h4 "$root" "$fake_docker"
 	test_h5 "$root" "${over_paths[@]}"
+	test_p1
+	test_p2 "$root"
+	test_p3
+	test_p4
+	test_p5
+	test_p6
+	test_p7
+	test_p8 "$root"
+	test_p9 "$root"
+	test_p10
+	test_p11
+	test_p12
 	test_s1
 
 	printf 'Registry Semgrep runner and pre-push hook policy tests passed\n'

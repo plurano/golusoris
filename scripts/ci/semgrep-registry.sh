@@ -7,19 +7,24 @@ set -euo pipefail
 
 readonly max_files=4096
 readonly max_repo_files=200000
-readonly -a registry_rulesets=(p/golang p/javascript p/security-audit)
+readonly rules_archive_name='.semgrep-registry-rules'
 # Excluded HISS-20 fixtures are deliberate violations replayed by make hiss-fixtures.
 readonly -a registry_excludes=(.config/hiss/testdata .config/hiss/semgrep/testdata)
 
 raw_list=''
 path_list=''
+staging=''
 
+# Remove the temporary path lists and staged rules on exit.
 cleanup() {
 	if [[ -n "$raw_list" ]]; then
 		rm -f -- "$raw_list"
 	fi
 	if [[ -n "$path_list" ]]; then
 		rm -f -- "$path_list"
+	fi
+	if [[ -n "$staging" ]]; then
+		rm -rf -- "$staging"
 	fi
 }
 
@@ -33,17 +38,10 @@ resolve_root() {
 	(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 }
 
+# Build the semgrep scan arguments: local rule config, error exit, and the excluded fixture trees.
 build_scan_args() {
+	scan_args=(--config . --error --metrics=off --quiet)
 	local item idx=0
-	for item in "${registry_rulesets[@]}"; do
-		((idx += 1))
-		if (( idx > 16 )); then
-			break
-		fi
-		scan_args+=(--config "$item")
-	done
-	scan_args+=(--error --metrics=off --quiet)
-	idx=0
 	for item in "${registry_excludes[@]}"; do
 		((idx += 1))
 		if (( idx > 16 )); then
@@ -51,7 +49,6 @@ build_scan_args() {
 		fi
 		scan_args+=(--exclude "$item")
 	done
-	scan_args+=(.)
 }
 
 write_repo_paths() {
@@ -73,6 +70,146 @@ write_repo_paths() {
 	raw_list=''
 }
 
+# Read the pinned rule list into rule_paths, refusing blank, absolute, dotted, non-YAML or too many entries.
+read_rule_paths() {
+	local list="$1" path='' line=0 LC_ALL=C
+	while IFS= read -r path || [[ -n "$path" ]]; do
+		((line += 1))
+		if (( line > max_repo_files )); then
+			printf 'semgrep-registry: too many lines in %s (line %d)\n' "$list" "$line" >&2
+			return 1
+		fi
+		[[ "$path" =~ ^[[:blank:]]*(#|$) ]] && continue
+		if [[ ! "$path" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml$ || "/$path/" == */../* ]]; then
+			printf 'semgrep-registry: invalid rule path on line %d: %s\n' "$line" "$path" >&2
+			return 1
+		fi
+		if (( ${#rule_paths[@]} >= max_files )); then
+			printf 'semgrep-registry: more than %d rule paths (line %d: %s)\n' "$max_files" "$line" "$path" >&2
+			return 1
+		fi
+		rule_paths+=("$path")
+	done <"$list"
+	if (( ${#rule_paths[@]} == 0 )); then
+		printf 'semgrep-registry: no rule paths in %s\n' "$list" >&2
+		return 1
+	fi
+}
+
+# Succeed when the cached checkout sits clean at the pinned commit.
+cache_matches() {
+	local checkout="$1" commit="$2" head status
+	[[ -d "$checkout/.git" && ! -L "$checkout" && ! -L "$checkout/.git" ]] || return 1
+	head="$(timeout 30 git -C "$checkout" rev-parse HEAD 2>/dev/null)" && [[ "$head" == "$commit" ]] || return 1
+	status="$(timeout 30 git -C "$checkout" status --porcelain --untracked-files=all --ignored 2>/dev/null)" &&
+		[[ -z "$status" ]]
+}
+
+# Fetch exactly the pinned commit into an empty checkout, with a bounded network wait.
+fetch_rules() {
+	local checkout="$1" url="$2" commit="$3" head
+	(
+		cd "$checkout" &&
+			git init -q --template= &&
+			timeout 120 git fetch -q --depth 1 -- "$url" "$commit" &&
+			git checkout -q --detach "$commit"
+	) && head="$(git -C "$checkout" rev-parse HEAD)" && [[ "$head" == "$commit" ]] || {
+		printf 'semgrep-registry: could not fetch and check out rules commit %s\n' "$commit" >&2
+		return 1
+	}
+}
+
+# Reuse a matching cached checkout, or fetch the pin and move it into the cache.
+publish_rules() {
+	local cache="$1" checkout="$2" commit="$3" fetch_dir="$4"
+	if [[ -e "$checkout" || -L "$checkout" ]]; then
+		cache_matches "$checkout" "$commit" && return 0
+		if ! mv -- "$checkout" "$fetch_dir/stale" 2>/dev/null &&
+			[[ -e "$checkout" || -L "$checkout" ]]; then
+			cache_matches "$checkout" "$commit"
+			return $?
+		fi
+	fi
+	# Moving to the parent keeps the commit directory whole if another fetch wins.
+	mv -- "$fetch_dir/$commit" "$cache" 2>/dev/null || cache_matches "$checkout" "$commit"
+}
+
+# Succeed when a listed path is a tracked regular file in the checkout, never a symlink.
+is_regular_rule() {
+	local checkout="$1" path="$2" entry
+	[[ -f "$checkout/$path" && ! -L "$checkout/$path" ]] || return 1
+	# Git can materialize symlinks as plain files on some filesystems.
+	entry="$(git -C "$checkout" ls-files --stage --error-unmatch -- "$path" 2>/dev/null)" &&
+		[[ "$entry" == '100644 '* || "$entry" == '100755 '* ]]
+}
+
+# Copy each listed rule under a directory named after its lower-case stem, so rule ids match the registry.
+stage_rules() {
+	local checkout="$1" dest="$2" path stem rule_dir LC_ALL=C
+	mkdir -p -- "$dest" || return 1
+	for path in "${rule_paths[@]}"; do
+		if ! is_regular_rule "$checkout" "$path"; then
+			printf 'semgrep-registry: rule path is missing or not a regular file: %s\n' "$path" >&2
+			return 1
+		fi
+		# Semgrep uses the directory, without the filename, to prefix rule IDs.
+		stem="${path%.*}"
+		rule_dir="$dest/${stem,,}"
+		mkdir -p -- "$rule_dir" && cp -- "$checkout/$path" "$rule_dir/${path##*/}" || return 1
+	done
+}
+
+# Stage the rules of the pinned commit into dest, outside the hook's Git environment.
+prepare_rules() (
+	local commit="$1" dest="$2" checkout fetch_dir
+	local url="${SEMGREP_RULES_URL:-https://github.com/semgrep/semgrep-rules.git}"
+	local cache="${SEMGREP_RULES_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/golusoris/semgrep-rules}"
+	# Hook Git state belongs to the source repository and must stay out of the cache.
+	unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_IMPLICIT_WORK_TREE
+	unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE
+	unset GIT_REPLACE_REF_BASE
+	mkdir -p -- "$cache" || return 1
+	cache="$(cd "$cache" && pwd -P)" || return 1
+	checkout="$cache/$commit"
+	if cache_matches "$checkout" "$commit"; then
+		stage_rules "$checkout" "$dest"
+		return $?
+	fi
+
+	fetch_dir="$(mktemp -d "$cache/.fetch.XXXXXX")" || return 1
+	trap 'rm -rf -- "$fetch_dir"' EXIT
+	mkdir -- "$fetch_dir/$commit" || return 1
+	fetch_rules "$fetch_dir/$commit" "$url" "$commit" || return 1
+	stage_rules "$fetch_dir/$commit" "$dest" || return 1
+	if ! publish_rules "$cache" "$checkout" "$commit" "$fetch_dir"; then
+		printf 'semgrep-registry: could not cache rules commit %s\n' "$commit" >&2
+		return 1
+	fi
+)
+
+# Stream the sources and staged rules as one tar into the pinned image and report the first failing status.
+stream_scan() {
+	local root="$1" image="$2" docker_cmd="$3"
+	local -a statuses
+	set +e
+	# shellcheck disable=SC2016 # Container sh expands positional parameters, not host bash.
+	tar -C "$root" --null -T "$path_list" -C "$staging" -cf - "$rules_archive_name" \
+		| "$docker_cmd" run --rm -i "$image" \
+			sh -ec 'mkdir -p /src && tar -xf - -C /src && mv /src/.semgrep-registry-rules /rules && cd /rules && semgrep scan "$@" /src' \
+			sh "${scan_args[@]}"
+	statuses=("${PIPESTATUS[@]}")
+	set -e
+	if (( statuses[0] != 0 )); then
+		printf 'semgrep-registry: source stream failed (tar exit %d)\n' "${statuses[0]}" >&2
+		return 1
+	fi
+	if (( statuses[1] != 0 )); then
+		printf 'semgrep-registry: registry scan failed with exit status %d\n' "${statuses[1]}" >&2
+		return "${statuses[1]}"
+	fi
+}
+
+# Scan the repository or the given files with the pinned registry rules.
 main() {
 	local mode='repo'
 	if (( $# > 0 )); then
@@ -88,7 +225,7 @@ main() {
 		mode='files'
 	fi
 
-	local root
+	local root SEMGREP_RULES_COMMIT=''
 	root="$(resolve_root)"
 	readonly root
 
@@ -96,6 +233,17 @@ main() {
 	. "$root/tools/tool-versions.env"
 	local image="semgrep/semgrep:${SEMGREP_VERSION}@${SEMGREP_IMAGE_DIGEST}"
 	local docker_cmd="${DOCKER_BIN:-docker}"
+	local commit="${SEMGREP_RULES_COMMIT:-}"
+	if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+		printf 'semgrep-registry: invalid SEMGREP_RULES_COMMIT: %s\n' "$commit" >&2
+		return 1
+	fi
+	if [[ -e "$root/$rules_archive_name" || -L "$root/$rules_archive_name" ]]; then
+		printf 'semgrep-registry: reserved repository path exists: %s\n' "$rules_archive_name" >&2
+		return 1
+	fi
+	local -a rule_paths=()
+	read_rule_paths "$root/.config/semgrep/registry-packs.txt" || return 1
 
 	path_list="$(mktemp "${TMPDIR:-/tmp}/golusoris-semgrep-registry.XXXXXX")"
 	if [[ "$mode" == files ]]; then
@@ -104,26 +252,14 @@ main() {
 		write_repo_paths "$root" || return $?
 	fi
 
+	# The absolute staging path makes the second tar -C independent of the source root.
+	staging="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-semgrep-stage.XXXXXX")"
+	staging="$(cd "$staging" && pwd -P)"
+	prepare_rules "$commit" "$staging/$rules_archive_name" || return 1
+
 	local -a scan_args=()
 	build_scan_args
-
-	local -a statuses
-	set +e
-	# shellcheck disable=SC2016 # Container sh expands positional parameters, not host bash.
-	tar -C "$root" --null -T "$path_list" -cf - \
-		| "$docker_cmd" run --rm -i "$image" \
-			sh -ec 'mkdir -p /src && tar -xf - -C /src && cd /src && semgrep scan "$@"' \
-			sh "${scan_args[@]}"
-	statuses=("${PIPESTATUS[@]}")
-	set -e
-	if (( statuses[0] != 0 )); then
-		printf 'semgrep-registry: source stream failed (tar exit %d)\n' "${statuses[0]}" >&2
-		return 1
-	fi
-	if (( statuses[1] != 0 )); then
-		printf 'semgrep-registry: registry scan failed with exit status %d\n' "${statuses[1]}" >&2
-		return "${statuses[1]}"
-	fi
+	stream_scan "$root" "$image" "$docker_cmd"
 }
 
 main "$@"
