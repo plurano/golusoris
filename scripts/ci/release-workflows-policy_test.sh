@@ -307,6 +307,9 @@ def read_caller(lines):
             properties[key] = value.lstrip()
             mappings[key] = {}
             child_indent = None
+            block = re.fullmatch(r"[|>](?:[-+][1-9]?|[1-9][-+]?)?", properties[key])
+        elif block:
+            properties[property_name] += "\n" + line
         elif not properties[property_name]:
             if child_indent is None:
                 child_indent = indent
@@ -854,5 +857,11 @@ rewrite_release_please_workflow '^(    uses: plurano/horistes/.*)$' '\1 # main'
 check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^(          GH_TOKEN: .*\n)(          RELEASE_PR_EXPECTED: .*\n)' '\2\1'
 check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^        run: (bash scripts/ci/release-pr-ci\.sh .*)$' '        run: |\n          \1'
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^        run: (bash scripts/ci/release-pr-ci\.sh .*)$' '        run: >-\n          \1' \
+	'^          RELEASE_PR_EXPECTED:' '          UNUSED:'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
+	check_release_please_tagging "$release_please_config" "$negative"
 
 printf 'release workflow policy tests passed\n'
