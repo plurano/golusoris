@@ -13,4 +13,4 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - Bounds: 1 MiB input, 65,536 YAML/expression nodes, depth 128, 4,096 expression tokens; 20 s I/O deadline.
 - Walks: iterative; duplicate, merge, non-string keys refused; alias expansion bounded.
 - Exit: 0 JSON response; 3 transport/context error; document/scalar errors in JSON.
-- Pins: Go 1.27.4; actionlint v1.7.12; YAML v4.0.0-rc.3 required upstream.
+- Pins: Go 1.27.5; actionlint v1.7.12; YAML v4.0.0-rc.3 required upstream.
