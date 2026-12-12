@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Fail closed when branch-touched Python or shell functions lack docstrings at complexity >= 2."""
+"""Fail closed when branch-touched Python, shell or Go functions lack docstrings at complexity >= 2."""
 
 from __future__ import annotations
 
@@ -11,13 +11,15 @@ import itertools
 import json
 import os
 import re
-import subprocess  # Runs only fixed git and shfmt invocations below. # nosec B404
+import subprocess  # Runs only fixed git, shfmt and Go helper invocations below. # nosec B404
 import sys
 import tokenize
 from collections.abc import Iterable
+from functools import cache
 from pathlib import Path
 from typing import NamedTuple
 
+import go_helper
 import shell_flake_policy
 
 MAX_FILES = 2000
@@ -29,6 +31,11 @@ MAX_SHELL_NESTING = 64
 MAX_SHELL_AST_NODES = 5_000_000
 GIT_TIMEOUT_SECONDS = 60
 SHFMT_TIMEOUT_SECONDS = 60
+GO_HELPER_TIMEOUT_SECONDS = 60
+GO_BUILD_TIMEOUT_SECONDS = 180
+MAX_GO_FUNCS = 65536
+GO_HELPER_DIR = Path(__file__).resolve().parent / "cmd" / "docstring_go"
+SOURCE_SUFFIXES = (".py", ".sh", ".go")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 SHFMT_ERROR_RE = re.compile(r"^(?:<standard input>:)?(\d+):(\d+): (.*)$")
 _SH_NEST_TYPES = frozenset(
@@ -77,12 +84,12 @@ def usage() -> None:
 def normalize_paths(
     raw: list[str], windows_input: bool = True
 ) -> tuple[list[str], int]:
-    """Keep deduped .py and .sh paths, returning overflow count beyond MAX_FILES."""
+    """Keep deduped .py, .sh and .go paths, returning overflow count beyond MAX_FILES."""
     kept: list[str] = []
     seen: set[str] = set()
     for item in raw[:MAX_RAW_PATHS]:
         norm = item.replace("\\", "/") if windows_input else item
-        if not (norm.endswith(".py") or norm.endswith(".sh")):
+        if not norm.endswith(SOURCE_SUFFIXES):
             continue
         if norm in seen:
             continue
@@ -143,7 +150,7 @@ def blob_text(repo_root: Path, rev: str, path: str) -> str | None:
 
 
 def _decode_blob(path: str, raw: bytes) -> str:
-    """Decode committed blob bytes using PEP 263 rules for Python and UTF-8 for shell."""
+    """Decode committed blob bytes using PEP 263 rules for Python and UTF-8 for shell and Go."""
     if not path.endswith(".py"):
         return raw.decode("utf-8", "replace")
     encoding, _lines = tokenize.detect_encoding(io.BytesIO(raw).readline)
@@ -413,7 +420,27 @@ def deleted_owner_lines(
         if not ranges and not _insertion_old_starts(hunks):
             return set()
         return _shell_deleted_owner_lines(base, ranges, hunks)
+    if path.endswith(".go"):
+        if not ranges:
+            return set()
+        return _go_deleted_owner_lines(base, ranges, hunks)
     return set()
+
+
+def _span_owner_lines(
+    spans: Iterable[tuple[int, int]],
+    ranges: list[tuple[int, int]],
+    hunks: list[tuple[int, int, int, int]],
+) -> set[int]:
+    """Map base spans hit by deletion ranges to their surviving new-side owner lines."""
+    owners: set[int] = set()
+    for span in spans:
+        if not _ranges_hit_span(span, ranges):
+            continue
+        surv = _surviving_new_line(span, hunks)
+        if surv is not None:
+            owners.add(surv)
+    return owners
 
 
 def _python_deleted_owner_lines(
@@ -430,15 +457,25 @@ def _python_deleted_owner_lines(
         tree = ast.parse(base, filename=path)
     except (SyntaxError, ValueError):
         return None
-    owners: set[int] = set()
-    for _qual, fn in iter_named_functions(tree):
-        span = _python_git_span(function_span(fn), line_map)
-        if not _ranges_hit_span(span, ranges):
-            continue
-        surv = _surviving_new_line(span, hunks)
-        if surv is not None:
-            owners.add(surv)
-    return owners
+    spans = (
+        _python_git_span(function_span(fn), line_map)
+        for _qual, fn in iter_named_functions(tree)
+    )
+    return _span_owner_lines(spans, ranges, hunks)
+
+
+def _go_deleted_owner_lines(
+    base: str,
+    ranges: list[tuple[int, int]],
+    hunks: list[tuple[int, int, int, int]],
+) -> set[int] | None:
+    """Collect new-side owner lines for Go functions, doc comments included, hit by deletions."""
+    if len(lf_lines(base)) > MAX_SOURCE_LINES:
+        return None
+    parsed = parse_go(base)
+    if parsed.funcs is None:
+        return None
+    return _span_owner_lines(((fn.doc_line, fn.end) for fn in parsed.funcs), ranges, hunks)
 
 
 def _shell_fn_hit_by_diff(
@@ -539,6 +576,120 @@ def check_python_source(path: str, source: str, touched: set[int]) -> list[Findi
                 _python_git_line(fn.lineno, line_map),
                 "missing-docstring",
                 f"function {label} (complexity {complexity}) touched by this branch has no docstring",
+            )
+        )
+    return findings
+
+
+class GoParserUnavailable(RuntimeError):
+    """The Go helper could not be built or run, so Go files cannot be checked."""
+
+
+class GoFunction(NamedTuple):
+    """One Go function with its doc-inclusive span, doc state and complexity."""
+
+    name: str
+    doc_line: int
+    line: int
+    end: int
+    doc: bool
+    complexity: int
+
+
+class GoAst(NamedTuple):
+    """Go functions reported by the helper, or the finding that replaces them."""
+
+    funcs: list[GoFunction] | None
+    line: int
+    rule: str
+    message: str
+
+
+@cache
+def _go_helper_command() -> list[str]:
+    """Build the docstring_go helper from this checkout once per process."""
+    try:
+        return go_helper.build_command(
+            GO_HELPER_DIR, "docstring-coverage", GO_BUILD_TIMEOUT_SECONDS
+        )
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as err:
+        raise GoParserUnavailable(
+            f"docstring-coverage: cannot build scripts/ci/cmd/docstring_go ({err}); install Go to check .go files"
+        ) from err
+
+
+def _go_function(item: object) -> GoFunction | None:
+    """Validate one helper function record; None when a key is missing or mistyped."""
+    if not isinstance(item, dict):
+        return None
+    name, doc = item.get("name"), item.get("doc")
+    numbers = [item.get(key) for key in ("doc_line", "line", "end", "complexity")]
+    if not isinstance(name, str) or not isinstance(doc, bool):
+        return None
+    if not all(type(value) is int for value in numbers):
+        return None
+    return GoFunction(name, numbers[0], numbers[1], numbers[2], doc, numbers[3])
+
+
+def _go_ast_from(data: object) -> GoAst:
+    """Decode the helper response into functions or a parse-error finding."""
+    if not isinstance(data, dict) or not isinstance(data.get("funcs"), list):
+        return GoAst(None, 1, "parse-error", "Go helper output has no function list")
+    error = data.get("error")
+    if isinstance(error, str) and error:
+        line = data.get("line")
+        return GoAst(None, line if type(line) is int and line > 0 else 1, "parse-error", error)
+    funcs = [_go_function(item) for item in data["funcs"][:MAX_GO_FUNCS]]
+    valid = [fn for fn in funcs if fn is not None]
+    if len(valid) != len(funcs):
+        return GoAst(None, 1, "parse-error", "Go helper output has a malformed function record")
+    return GoAst(valid, 0, "", "")
+
+
+def parse_go(source: str) -> GoAst:
+    """Run the Go helper on source; generated files come back with no functions."""
+    command = _go_helper_command()
+    try:
+        proc = subprocess.run(  # noqa: S603 - argv is the helper built above. # nosec B603
+            command,
+            input=source.encode("utf-8"),
+            capture_output=True,
+            timeout=GO_HELPER_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except OSError as err:
+        raise GoParserUnavailable(f"docstring-coverage: cannot run the Go helper: {err}") from err
+    except subprocess.TimeoutExpired as err:
+        raise GoParserUnavailable(
+            f"docstring-coverage: Go helper timed out after {GO_HELPER_TIMEOUT_SECONDS}s"
+        ) from err
+    if proc.returncode != 0:
+        first = proc.stderr.decode("utf-8", "replace").strip().partition("\n")[0]
+        return GoAst(None, 1, "parse-error", first or "Go helper failed")
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        return GoAst(None, 1, "parse-error", "Go helper output is not JSON")
+    return _go_ast_from(data)
+
+
+def check_go_source(path: str, source: str, touched: set[int]) -> list[Finding]:
+    """Analyze Go source for touched complex functions without a doc comment."""
+    parsed = parse_go(source)
+    if parsed.funcs is None:
+        return [Finding(path, parsed.line, parsed.rule, parsed.message)]
+    findings: list[Finding] = []
+    for fn in parsed.funcs:
+        if not span_touched((fn.doc_line, fn.end), touched):
+            continue
+        if fn.doc or fn.complexity < 2:
+            continue
+        findings.append(
+            Finding(
+                path,
+                fn.line,
+                "missing-docstring",
+                f"function {fn.name} (complexity {fn.complexity}) touched by this branch has no doc comment",
             )
         )
     return findings
@@ -803,6 +954,8 @@ def check_source(path: str, text: str, touched: set[int] | None = None) -> list[
         return check_python_source(path, text, touched)
     if norm.endswith(".sh"):
         return check_shell_source(path, text, touched)
+    if norm.endswith(".go"):
+        return check_go_source(path, text, touched)
     return []
 
 
@@ -991,7 +1144,7 @@ def _run_mode(
     except subprocess.TimeoutExpired as exc:
         print(_git_timeout_stderr(exc), file=sys.stderr)
         return 3, []
-    except ShellParserUnavailable as exc:
+    except (ShellParserUnavailable, GoParserUnavailable) as exc:
         print(str(exc), file=sys.stderr)
         return 3, []
 

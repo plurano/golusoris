@@ -11,18 +11,16 @@ or image shape, and local action targets must be scanned files.
 
 from __future__ import annotations
 
-import atexit
 import json
-import os
 import re
-import shutil
 import subprocess  # Builds and runs only the pinned parser. # nosec B404
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+
+import go_helper
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW_DIRS: tuple[str, ...] = (".github/workflows", ".gitea/workflows")
@@ -752,23 +750,9 @@ _SAFE_CONTEXT_PATHS = frozenset(
 @cache
 def _parser_command() -> list[str]:
     """Build the pinned parser once per process to exclude stale binaries."""
-    directory = REPO_ROOT / "scripts/ci/cmd/workflow_actor_parser"
-    build_dir = tempfile.mkdtemp(prefix="workflow-actor-parser-")
-    atexit.register(shutil.rmtree, build_dir, ignore_errors=True)
-    output = Path(build_dir) / "workflow_actor_parser"
-    if os.name == "nt":
-        output = output.with_suffix(".exe")
-    go = shutil.which("go")
-    if go is None:
-        raise OSError("workflow parser: Go compiler unavailable")
-    subprocess.run(  # noqa: S603 - fixed argv and build paths. # nosec B603
-        [go, "build", "-p=2", "-o", str(output), "./..."],
-        cwd=directory,
-        check=True,
-        capture_output=True,
-        timeout=180,
+    return go_helper.build_command(
+        REPO_ROOT / "scripts/ci/cmd/workflow_actor_parser", "workflow parser", 180
     )
-    return [str(output)]
 
 
 def _read_parser_output(process: subprocess.Popen) -> bytearray:
