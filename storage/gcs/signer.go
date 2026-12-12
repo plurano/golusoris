@@ -26,7 +26,8 @@ import (
 
 const (
 	emulatorAccessID = "golusoris-emulator@localhost"
-	ephemeralKeyBits = 2048
+	// Emulators ignore signatures; 3072 is the floor of Semgrep rule use-of-weak-rsa-key.
+	ephemeralKeyBits = 3072
 )
 
 // blobSigner signs a V4 string-to-sign as a service account.

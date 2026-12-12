@@ -307,6 +307,37 @@ func TestPresignPut_TTLBoundariesMapToWholeSeconds(t *testing.T) {
 	}
 }
 
+func TestNewEphemeralSigner_KeyMeetsRSAFloor(t *testing.T) {
+	t.Parallel()
+	signer, err := newEphemeralSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if signer.email != emulatorAccessID {
+		t.Errorf("signer email = %q, want %q", signer.email, emulatorAccessID)
+	}
+
+	block, rest := pem.Decode(signer.key)
+	if block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 {
+		t.Fatal("signer key must contain exactly one PRIVATE KEY PEM block")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, ok := parsed.(*rsa.PrivateKey)
+	if !ok {
+		t.Fatalf("signer key type = %T, want *rsa.PrivateKey", parsed)
+	}
+	bits := key.N.BitLen()
+	if bits < 3072 {
+		t.Errorf("RSA modulus = %d bits, want at least 3072", bits)
+	}
+	if bits != ephemeralKeyBits {
+		t.Errorf("RSA modulus = %d bits, want %d", bits, ephemeralKeyBits)
+	}
+}
+
 func TestPresignPut_SignBlobFailure(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
