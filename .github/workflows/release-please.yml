@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: EUPL-1.2
 
-# Maintain the release PR; merging it tags the release with the App token and starts release.yml.
+# Maintain the release PR through the shared horistes workflow; merging it tags the release with the
+# App token and starts release.yml.
 name: release-please
 
 # Serialize release-PR maintenance; cancel a stale run when a newer push
@@ -20,27 +21,16 @@ permissions:
 
 jobs:
   release-please:
-    runs-on: ubuntu-26.04
-    outputs:
-      prs-created: ${{ steps.release.outputs.prs_created }}
-    timeout-minutes: 10
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      # A release pull request opened with the workflow token starts no checks; the App token does.
-      - name: Mint the release token
-        id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-      - id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        with:
-          token: ${{ steps.app-token.outputs.token }}
-          config-file: release-please-config.json
-          manifest-file: .release-please-manifest.json
+    name: Release please
+    permissions: {}
+    # The shared job mints the release app token, so the release pull request starts CI.
+    uses: plurano/horistes/.github/workflows/release-please.yml@e73a158b064caefa2cdee03190e624f72bb19d53
+    with:
+      app_client_id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+      # The release app is installed without the issues permission.
+      issues_permission: ""
+    secrets:
+      app_private_key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 
   # The CI runs of a pull request opened with the repository token wait for an
   # approval, and main requires the CI success check. A dispatched run does not
@@ -62,5 +52,5 @@ jobs:
       - name: Approve the waiting runs on the release branch head
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_PR_EXPECTED: ${{ needs.release-please.outputs.prs-created == 'true' }}
+          RELEASE_PR_EXPECTED: ${{ needs.release-please.outputs.prs_created == 'true' }}
         run: bash scripts/ci/release-pr-ci.sh "$GITHUB_REPOSITORY"

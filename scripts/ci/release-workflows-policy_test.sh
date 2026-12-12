@@ -259,107 +259,133 @@ check_release_please_tagging() {
 	check_release_please_config "$1"
 }
 
-# Scalar bodies are data, not workflow step keys.
-# shellcheck disable=SC2016 # Preserve literal AWK field references.
-readonly skip_yaml_block_scalar='
-    {
-        match($0, /^[ ]*/)
-        indentation = RLENGTH
-        if (in_block) {
-            if ($0 ~ /^[[:space:]]*$/ || indentation > block_indent) next
-            in_block = 0
-        }
-        if ($0 ~ /^[ ]*(-[ ]+)?[^:#]+:[ ]*[|>][-+1-9]*[ ]*(#.*)?$/) {
-            match($0, /^[ ]*(-[ ]+)?/)
-            block_indent = RLENGTH
-            in_block = 1
-        }
-    }
-'
+# The caller check runs as one Python program; it lives outside the function to keep the function short.
+release_please_caller_check="$(
+	cat <<'PY'
+import re
+import sys
 
-release_please_token_step_has_id() {
-	local workflow="$1"
-	awk "$skip_yaml_block_scalar"'
-		/^[[:space:]]*$/ || /^[ ]*#/ { next }
-		{
-			is_prop = 0
-			if ($0 ~ /^[ ]*-[ ]+/) {
-				match($0, /^[ ]*-[ ]+/)
-				prop_indent = RLENGTH
-				mint = 0
-				token_id = 0
-				is_prop = 1
-			} else if (prop_indent && indentation == prop_indent) {
-				is_prop = 1
-			}
-		}
-		is_prop && /^[ ]*(-[ ]+)?uses:[[:space:]]*actions\/create-github-app-token@/ { mint = 1 }
-		is_prop && /^[ ]*(-[ ]+)?id:[[:space:]]*app-token[[:space:]]*(#.*)?$/ { token_id = 1 }
-		mint && token_id { found = 1; exit }
-		END { exit !found }
-	' "$workflow"
-}
+MAX_LINES = 20000
 
-release_please_passes_app_token() {
-	local workflow="$1"
-	# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-	awk "$skip_yaml_block_scalar"'
-		/^[[:space:]]*$/ || /^[ ]*#/ { next }
-		{
-			is_prop = 0
-			if ($0 ~ /^[ ]*-[ ]+/) {
-				if (in_action && has_token) {
-					found = 1
-					exit
-				}
-				match($0, /^[ ]*-[ ]+/)
-				prop_indent = RLENGTH
-				in_action = 0
-				in_with = 0
-				has_token = 0
-				is_prop = 1
-			} else if (prop_indent && indentation < prop_indent) {
-				if (in_action && has_token) {
-					found = 1
-					exit
-				}
-				prop_indent = 0
-				in_action = 0
-				in_with = 0
-				has_token = 0
-			} else if (prop_indent && indentation == prop_indent) {
-				in_with = 0
-				is_prop = 1
-			}
-		}
-		is_prop && /^[ ]*(-[ ]+)?uses:[[:space:]]*googleapis\/release-please-action/ { in_action = 1 }
-		is_prop && /^[ ]*(-[ ]+)?with:[[:space:]]*(#.*)?$/ { in_with = 1 }
-		in_with && indentation > prop_indent && /^[[:space:]]*token:[[:space:]]*\${{[[:space:]]*steps\.app-token\.outputs\.token[[:space:]]*}}/ { has_token = 1 }
-		END {
-			if (in_action && has_token) found = 1
-			exit !found
-		}
-	' "$workflow"
-}
 
+def fail(message):
+    sys.exit(f"{message}: {sys.argv[1]}")
+
+
+def read_jobs(handle):
+    jobs = {"release-please:": [], "release-pr-ci:": []}
+    in_jobs = False
+    job = None
+    for index, raw in enumerate(handle):
+        if index >= MAX_LINES:
+            fail("release-please workflow exceeds 20000 lines")
+        line = raw.lstrip()
+        if not line or line.startswith("#"):
+            continue
+        indent = len(raw) - len(line)
+        line = line.partition(" #")[0].rstrip()
+        if indent == 0:
+            in_jobs = line == "jobs:"
+            job = None
+        elif in_jobs and indent == 2:
+            job = jobs.get(line)
+        elif indent > 2 and job is not None:
+            job.append((indent, line))
+    return jobs
+
+
+def read_caller(lines):
+    properties = {}
+    mappings = {}
+    if not lines:
+        return properties, mappings
+    job_indent = lines[0][0]
+    for indent, line in lines:
+        key, _, value = line.partition(":")
+        if indent == job_indent:
+            property_name = key
+            properties[key] = value.lstrip()
+            mappings[key] = {}
+            child_indent = None
+            block = re.fullmatch(r"[|>](?:[-+][1-9]?|[1-9][-+]?)?", properties[key])
+        elif block:
+            properties[property_name] += "\n" + line
+        elif not properties[property_name]:
+            if child_indent is None:
+                child_indent = indent
+            if indent == child_indent:
+                mappings[property_name][key] = value.lstrip()
+    return properties, mappings
+
+
+def read_steps(lines):
+    steps = []
+    if not lines:
+        return steps
+    job_indent = lines[0][0]
+    in_steps = False
+    item_indent = None
+    for indent, line in lines:
+        if indent == job_indent:
+            in_steps = line == "steps:"
+        elif in_steps and item_indent is None:
+            item_indent = indent
+        if indent == job_indent or not in_steps:
+            continue
+        if indent == item_indent and line.startswith("- "):
+            steps.append([(indent + 2, line[2:].lstrip())])
+        elif indent > item_indent and steps:
+            steps[-1].append((indent, line))
+    return steps
+
+
+def approval_steps_read_prs_created(lines):
+    expected = "${{ needs.release-please.outputs.prs_created == 'true' }}"
+    approvals = [
+        mappings.get("env", {})
+        for properties, mappings in map(read_caller, read_steps(lines))
+        if "scripts/ci/release-pr-ci.sh" in properties.get("run", "")
+    ]
+    return bool(approvals) and all(
+        env.get("RELEASE_PR_EXPECTED") == expected for env in approvals
+    )
+
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    jobs = read_jobs(handle)
+properties, mappings = read_caller(jobs["release-please:"])
+if not re.fullmatch(
+    r"plurano/horistes/\.github/workflows/release-please\.yml@[0-9a-f]{40}",
+    properties.get("uses", ""),
+):
+    fail("release-please does not call the shared horistes workflow by commit")
+inputs = mappings.get("with", {})
+secrets = mappings.get("secrets", {})
+if (
+    inputs.get("app_client_id") != "${{ vars.RELEASE_APP_CLIENT_ID }}"
+    or secrets.get("app_private_key") != "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"
+):
+    fail("release-please does not pass the release app id and key")
+if inputs.get("issues_permission") not in ('""', "''"):
+    fail("release-please asks for the issues permission the release app lacks")
+if not approval_steps_read_prs_created(jobs["release-pr-ci:"]):
+    fail("release-pr-ci does not read prs_created from the shared workflow")
+PY
+)"
+readonly release_please_caller_check
+if [[ -z "$release_please_caller_check" ]]; then
+	printf 'release-please caller check program is empty\n' >&2
+	exit 1
+fi
+
+# Refuse a release-please workflow that skips the release step or does not call the shared horistes workflow as required.
 check_release_please_workflow() {
 	local workflow="$1"
 	if grep -Eiq '^[[:space:]]*skip-github-release:[[:space:]]*['\''"]?true['\''"]?' "$workflow"; then
 		printf 'release-please skips the tag and release step: %s\n' "$workflow" >&2
 		return 1
 	fi
-	if ! grep -Eq '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*actions/create-github-app-token@' "$workflow"; then
-		printf 'release-please lacks GitHub App token minting: %s\n' "$workflow" >&2
-		return 1
-	fi
-	release_please_token_step_has_id "$workflow" || {
-		printf 'release-please App token step id is not app-token: %s\n' "$workflow" >&2
-		return 1
-	}
-	release_please_passes_app_token "$workflow" || {
-		printf 'release-please does not pass App token to release-please-action: %s\n' "$workflow" >&2
-		return 1
-	}
+	python3 -B -c "$release_please_caller_check" "$workflow" || return 1
 }
 
 check_release_please_config() {
@@ -742,247 +768,100 @@ with open(sys.argv[2], "w", encoding="utf-8") as dst:
 	"$release_please_config" "$negative_config"
 expect_failure '. package include-v-in-tag must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
-python3 -B -c 'import sys
+rewrite_release_please_workflow() {
+	python3 -B -c 'import re
+import sys
+from itertools import islice
+
 MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line)
-        if "manifest-file: .release-please-manifest.json" in line:
-            dst.write("          skip-github-release: true\n")' \
-	"$release_please" "$negative"
+with open(sys.argv[1], encoding="utf-8") as src:
+    lines = list(islice(src, MAX_LINES + 1))
+if len(lines) > MAX_LINES:
+    sys.exit(f"fixture source exceeds {MAX_LINES} lines: {sys.argv[1]}")
+workflow = "".join(lines)
+for pattern, replacement in zip(sys.argv[3::2], sys.argv[4::2], strict=True):
+    workflow, count = re.subn(pattern, replacement, workflow, flags=re.MULTILINE)
+    if count != 1:
+        sys.exit(f"fixture expected one match for {pattern!r}, found {count}")
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write(workflow)' "$release_please" "$negative" "$@"
+}
+
+rewrite_release_please_workflow '^    with:\n' '    with:\n      skip-github-release: true\n'
 expect_failure 'release-please skips the tag and release step' \
 	check_release_please_tagging "$release_please_config" "$negative"
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line)
-        if "manifest-file: .release-please-manifest.json" in line:
-            dst.write("          skip-github-release: \"true\"\n")' \
-	"$release_please" "$negative"
+rewrite_release_please_workflow '^    with:\n' '    with:\n      skip-github-release: "true"\n'
 expect_failure 'release-please skips the tag and release step' \
 	check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+
+rewrite_release_please_workflow '^(    uses: plurano/horistes/.*)@[0-9a-f]{40}$' '\1@main'
+expect_failure 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" in line:
-            dst.write(line.replace("token:", "# token:"))
-        else:
-            dst.write(line)' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+rewrite_release_please_workflow '^    uses: plurano/horistes/' '    uses: example/horistes/'
+expect_failure 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "actions/create-github-app-token" not in line:
-            dst.write(line)' \
-	"$release_please" "$negative"
-expect_failure 'release-please lacks GitHub App token minting' \
+rewrite_release_please_workflow '^(    uses: plurano/horistes/.*@[0-9a-f]{39})[0-9a-f]$' '\1'
+expect_failure 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "actions/create-github-app-token" in line:
-            dst.write(line.replace("uses:", "# uses:"))
-        else:
-            dst.write(line)' \
-	"$release_please" "$negative"
-expect_failure 'release-please lacks GitHub App token minting' \
-	check_release_please_tagging "$release_please_config" "$negative"
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line.replace("id: app-token", "id: app-token-renamed"))' \
-	"$release_please" "$negative"
-expect_failure 'release-please App token step id is not app-token' \
+rewrite_release_please_workflow '^    (uses: plurano/horistes/.*)$' \
+	'    # \1\n    uses: ./.github/workflows/release-please-local.yml'
+expect_failure 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line.replace("id: app-token", "id: app-token-renamed"))
-    dst.write("      - run: |\n          id: app-token\n          uses: actions/create-github-app-token@fake\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please App token step id is not app-token' \
+rewrite_release_please_workflow '^      app_client_id: .*\n' ''
+expect_failure 'release-please does not pass the release app id and key' \
 	check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)
-    dst.write("      - run: |\n          uses: googleapis/release-please-action@fake\n          token: ${{ steps.app-token.outputs.token }}\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+rewrite_release_please_workflow '^      app_private_key: .*\n' ''
+expect_failure 'release-please does not pass the release app id and key' \
+	check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^    secrets:\n      app_private_key: .*\n' '    secrets: inherit\n'
+expect_failure 'release-please does not pass the release app id and key' \
+	check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow \
+	'^(      app_client_id: .*\n)((?:      .*\n)*    secrets:\n)' '\2\1'
+expect_failure 'release-please does not pass the release app id and key' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line.replace("id: app-token", "id: app-token-renamed"))
-    dst.write("      - uses: actions/create-github-app-token@fake\n      - run: |\n          echo planted\n        id: app-token\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please App token step id is not app-token' \
+rewrite_release_please_workflow '^      issues_permission: .*\n' ''
+expect_failure 'release-please asks for the issues permission the release app lacks' \
 	check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)
-    dst.write("      - uses: googleapis/release-please-action@fake\n      - run: |\n          echo planted\n        env:\n          token: ${{ steps.app-token.outputs.token }}\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+rewrite_release_please_workflow '^      issues_permission: .*$' '      issues_permission: write'
+expect_failure 'release-please asks for the issues permission the release app lacks' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line.replace("id: app-token", "id: app-token-renamed"))
-    dst.write("      - uses: actions/create-github-app-token@fake\n        env:\n          id: app-token\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please App token step id is not app-token' \
+rewrite_release_please_workflow '^(          RELEASE_PR_EXPECTED: .*)prs_created' '\1prs-created'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
 	check_release_please_tagging "$release_please_config" "$negative"
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line.replace("id: app-token", "id: app-token-renamed"))
-    dst.write("      - id: app-token\n        env:\n          uses: actions/create-github-app-token@fake\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please App token step id is not app-token' \
+rewrite_release_please_workflow '^          RELEASE_PR_EXPECTED: .*\n' '' '^  release-please:$' \
+	"  release-please:\n    # needs.release-please.outputs.prs_created == 'true'"
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
 	check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)
-    dst.write("      - uses: googleapis/release-please-action@fake\n        env:\n          token: ${{ steps.app-token.outputs.token }}\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+rewrite_release_please_workflow '^          RELEASE_PR_EXPECTED:' '          UNUSED:'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
 	check_release_please_tagging "$release_please_config" "$negative"
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        dst.write(line.replace("id: app-token", "id: app-token-renamed"))
-    dst.write("      - id: app-token\n        uses: actions/create-github-app-token@fake\n")' \
-	"$release_please" "$negative"
-check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" in line:
-            dst.write("        # property-indent comment inside with\n")
-        dst.write(line)' \
-	"$release_please" "$negative"
-check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" in line:
-            dst.write("\n")
-        dst.write(line)' \
-	"$release_please" "$negative"
-check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)
-    dst.write("      - id: release\n        with:\n          token: ${{ steps.app-token.outputs.token }}\n        uses: googleapis/release-please-action@fake\n")' \
-	"$release_please" "$negative"
-check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)
-    dst.write("      - uses: actions/checkout@fake\n        with:\n          token: ${{ steps.app-token.outputs.token }}\n      - uses: googleapis/release-please-action@fake\n        with:\n          config-file: release-please-config.json\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+rewrite_release_please_workflow "^(          RELEASE_PR_EXPECTED: .*)'true'" "\\1'false'"
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
 	check_release_please_tagging "$release_please_config" "$negative"
-# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-python3 -B -c 'import sys
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src, open(sys.argv[2], "w", encoding="utf-8") as dst:
-    for idx, line in enumerate(src):
-        if idx >= MAX_LINES:
-            sys.exit("file exceeds MAX_LINES")
-        if "token: ${{ steps.app-token.outputs.token }}" not in line:
-            dst.write(line)
-    dst.write("      - id: release\n        with:\n          config-file: release-please-config.json\n        env:\n          token: ${{ steps.app-token.outputs.token }}\n        uses: googleapis/release-please-action@fake\n")' \
-	"$release_please" "$negative"
-expect_failure 'release-please does not pass App token to release-please-action' \
+rewrite_release_please_workflow \
+	'^(          persist-credentials: false\n)((?:.*\n){3})(          RELEASE_PR_EXPECTED: .*\n)' \
+	'\1        env:\n\3\2'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
+	check_release_please_tagging "$release_please_config" "$negative"
+
+rewrite_release_please_workflow
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow \
+	'^(    with:\n(?:      .*\n)+)(    secrets:\n      app_private_key: .*\n)' '\2\1'
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^(    uses: plurano/horistes/.*)$' '\1 # main'
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^(          GH_TOKEN: .*\n)(          RELEASE_PR_EXPECTED: .*\n)' '\2\1'
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^        run: (bash scripts/ci/release-pr-ci\.sh .*)$' '        run: |\n          \1'
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^        run: (bash scripts/ci/release-pr-ci\.sh .*)$' '        run: >-\n          \1' \
+	'^          RELEASE_PR_EXPECTED:' '          UNUSED:'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
 printf 'release workflow policy tests passed\n'
