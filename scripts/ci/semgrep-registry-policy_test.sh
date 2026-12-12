@@ -313,12 +313,12 @@ test_r7() {
 	fi
 }
 
-# R8: a missing source file fails the scan with the tar exit status.
+# R8: a missing source file fails the scan with exit 3, apart from Semgrep's finding status 1.
 test_r8() {
 	local root="$1" error='' rc=0
 	reset_fake_docker
 	error="$(bash "$root/scripts/ci/semgrep-registry.sh" --files absent.py 2>&1)" || rc=$?
-	(( rc == 1 )) || fail_case R8 "expected exit 1, got $rc: $error"
+	(( rc == 3 )) || fail_case R8 "expected exit 3, got $rc: $error"
 	[[ "$error" == *'source stream failed (tar exit '* ]] || fail_case R8 "missing tar failure: $error"
 }
 
@@ -396,12 +396,27 @@ test_h5() {
 	[[ ! -e "$FAKE_DOCKER_ARGS" ]] || fail_case H5 'docker run must not be called on 4097 paths'
 }
 
-# Assert the runner exits 1 naming the message and never starts docker.
+# H6: the pre-push hook keeps the runner's setup-error status 3 for an invalid pin and never starts docker.
+test_h6() {
+	local root out='' rc=0
+	root="$(new_fixture h6)"
+	set_rule_pin "$root" 'NOT-A-COMMIT'
+	reset_fake_docker
+	out="$(bash "$root/scripts/hooks/semgrep.sh" --pushed a.py 2>&1)" || rc=$?
+	(( rc == 3 )) || fail_case H6 "expected exit 3, got $rc ($out)"
+	[[ "$out" == *'invalid SEMGREP_RULES_COMMIT: NOT-A-COMMIT'* ]] || \
+		fail_case H6 "refusal did not name the invalid pin: $out"
+	# The hook's docker info probe runs first; only a docker run records arguments or a stream.
+	[[ ! -e "$FAKE_DOCKER_ARGS" && ! -e "$FAKE_DOCKER_TAR" ]] || \
+		fail_case H6 'docker run must not be called'
+}
+
+# Assert the runner exits 3 (setup error, apart from Semgrep's status) naming the message and never starts docker.
 assert_registry_refusal() {
 	local case_id="$1" root="$2" message="$3" error='' rc=0
 	reset_fake_docker
 	error="$(bash "$root/scripts/ci/semgrep-registry.sh" --files a.py 2>&1)" || rc=$?
-	(( rc == 1 )) || fail_case "$case_id" "expected exit 1, got $rc: $error"
+	(( rc == 3 )) || fail_case "$case_id" "expected exit 3, got $rc: $error"
 	[[ "$error" == *"$message"* ]] || fail_case "$case_id" "refusal did not name $message: $error"
 	[[ ! -e "$FAKE_DOCKER_CALLED" ]] || fail_case "$case_id" 'docker must not run'
 }
@@ -671,6 +686,7 @@ main() {
 	test_h3
 	test_h4 "$root" "$fake_docker"
 	test_h5 "$root" "${over_paths[@]}"
+	test_h6
 	test_p1
 	test_p2 "$root"
 	test_p3

@@ -3,6 +3,8 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
+# Exit status: 0 clean scan, 2 usage error, 3 registry or source setup error,
+# otherwise the status of the Semgrep scan itself (1 when it reports findings).
 set -euo pipefail
 
 readonly max_files=4096
@@ -51,16 +53,17 @@ build_scan_args() {
 	done
 }
 
+# Write the NUL-separated tracked and untracked repository paths that still exist; exit 3 on listing errors.
 write_repo_paths() {
 	local root="$1"
-	raw_list="$(mktemp "${TMPDIR:-/tmp}/golusoris-semgrep-ls.XXXXXX")"
-	git -C "$root" ls-files -z --deduplicate --cached --others --exclude-standard >"$raw_list"
+	raw_list="$(mktemp "${TMPDIR:-/tmp}/golusoris-semgrep-ls.XXXXXX")" || return 3
+	git -C "$root" ls-files -z --deduplicate --cached --others --exclude-standard >"$raw_list" || return 3
 	local path='' count=0
 	while IFS= read -r -d '' path; do
 		((count += 1))
 		if (( count > max_repo_files )); then
 			printf 'semgrep-registry: more than %d repository files\n' "$max_repo_files" >&2
-			return 1
+			return 3
 		fi
 		if [[ -e "$root/$path" || -L "$root/$path" ]]; then
 			printf '%s\0' "$path"
@@ -70,30 +73,30 @@ write_repo_paths() {
 	raw_list=''
 }
 
-# Read the pinned rule list into rule_paths, refusing blank, absolute, dotted, non-YAML or too many entries.
+# Read the pinned rule list into rule_paths; exit 3 on blank, absolute, dotted, non-YAML or too many entries.
 read_rule_paths() {
 	local list="$1" path='' line=0 count=0 LC_ALL=C
 	while IFS= read -r path || [[ -n "$path" ]]; do
 		((line += 1))
 		if (( line > max_repo_files )); then
 			printf 'semgrep-registry: too many lines in %s (line %d)\n' "$list" "$line" >&2
-			return 1
+			return 3
 		fi
 		[[ "$path" =~ ^[[:blank:]]*(#|$) ]] && continue
 		if [[ ! "$path" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml$ || "/$path/" == */../* ]]; then
 			printf 'semgrep-registry: invalid rule path on line %d: %s\n' "$line" "$path" >&2
-			return 1
+			return 3
 		fi
 		if (( count >= max_files )); then
 			printf 'semgrep-registry: more than %d rule paths (line %d: %s)\n' "$max_files" "$line" "$path" >&2
-			return 1
+			return 3
 		fi
 		rule_paths+=("$path")
 		((count += 1))
 	done <"$list"
 	if (( count == 0 )); then
 		printf 'semgrep-registry: no rule paths in %s\n' "$list" >&2
-		return 1
+		return 3
 	fi
 }
 
@@ -142,7 +145,7 @@ fetch_rules() {
 			git checkout -q --detach "$commit"
 	) && head="$(git -C "$checkout" rev-parse HEAD)" && [[ "$head" == "$commit" ]] || {
 		printf 'semgrep-registry: could not fetch and check out rules commit %s\n' "$commit" >&2
-		return 1
+		return 3
 	}
 }
 
@@ -173,17 +176,17 @@ is_regular_rule() {
 # Copy each listed rule under a directory named after its lower-case stem, so rule ids match the registry.
 stage_rules() {
 	local checkout="$1" dest="$2" path stem rule_dir LC_ALL=C
-	mkdir -p -- "$dest" || return 1
+	mkdir -p -- "$dest" || return 3
 	for path in "${rule_paths[@]}"; do
 		if ! is_regular_rule "$checkout" "$path"; then
 			printf 'semgrep-registry: rule path is missing or not a regular file: %s\n' "$path" >&2
-			return 1
+			return 3
 		fi
 		# Semgrep uses the directory, without the filename, to prefix rule IDs.
 		stem="${path%.*}"
-		rule_dir="$(printf '%s' "$stem" | LC_ALL=C tr '[:upper:]' '[:lower:]')" || return 1
+		rule_dir="$(printf '%s' "$stem" | LC_ALL=C tr '[:upper:]' '[:lower:]')" || return 3
 		rule_dir="$dest/$rule_dir"
-		mkdir -p -- "$rule_dir" && cp -- "$checkout/$path" "$rule_dir/${path##*/}" || return 1
+		mkdir -p -- "$rule_dir" && cp -- "$checkout/$path" "$rule_dir/${path##*/}" || return 3
 	done
 }
 
@@ -195,29 +198,29 @@ prepare_rules() (
 	local fetch_limit="${SEMGREP_RULES_FETCH_TIMEOUT-120}"
 	if [[ ! "$fetch_limit" =~ ^0*([1-9][0-9]{0,3})$ ]] || (( BASH_REMATCH[1] > 3600 )); then
 		printf 'semgrep-registry: invalid SEMGREP_RULES_FETCH_TIMEOUT: %s\n' "$fetch_limit" >&2
-		return 1
+		return 3
 	fi
 	fetch_limit="${BASH_REMATCH[1]}"
 	# Hook Git state belongs to the source repository and must stay out of the cache.
 	unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_PREFIX GIT_IMPLICIT_WORK_TREE
 	unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_SHALLOW_FILE
 	unset GIT_REPLACE_REF_BASE
-	mkdir -p -- "$cache" || return 1
-	cache="$(cd "$cache" && pwd -P)" || return 1
+	mkdir -p -- "$cache" || return 3
+	cache="$(cd "$cache" && pwd -P)" || return 3
 	checkout="$cache/$commit"
 	if cache_matches "$checkout" "$commit"; then
 		stage_rules "$checkout" "$dest"
 		return $?
 	fi
 
-	fetch_dir="$(mktemp -d "$cache/.fetch.XXXXXX")" || return 1
+	fetch_dir="$(mktemp -d "$cache/.fetch.XXXXXX")" || return 3
 	trap 'rm -rf -- "$fetch_dir"' EXIT
-	mkdir -- "$fetch_dir/$commit" || return 1
-	fetch_rules "$fetch_dir/$commit" "$url" "$commit" "$fetch_limit" || return 1
-	stage_rules "$fetch_dir/$commit" "$dest" || return 1
+	mkdir -- "$fetch_dir/$commit" || return 3
+	fetch_rules "$fetch_dir/$commit" "$url" "$commit" "$fetch_limit" || return 3
+	stage_rules "$fetch_dir/$commit" "$dest" || return 3
 	if ! publish_rules "$cache" "$checkout" "$commit" "$fetch_dir"; then
 		printf 'semgrep-registry: could not cache rules commit %s\n' "$commit" >&2
-		return 1
+		return 3
 	fi
 )
 
@@ -235,7 +238,7 @@ stream_scan() {
 	set -e
 	if (( statuses[0] != 0 )); then
 		printf 'semgrep-registry: source stream failed (tar exit %d)\n' "${statuses[0]}" >&2
-		return 1
+		return 3
 	fi
 	if (( statuses[1] != 0 )); then
 		printf 'semgrep-registry: registry scan failed with exit status %d\n' "${statuses[1]}" >&2
@@ -270,16 +273,16 @@ main() {
 	local commit="${SEMGREP_RULES_COMMIT:-}"
 	if [[ ! "$commit" =~ ^[0-9a-f]{40}$ ]]; then
 		printf 'semgrep-registry: invalid SEMGREP_RULES_COMMIT: %s\n' "$commit" >&2
-		return 1
+		return 3
 	fi
 	if [[ -e "$root/$rules_archive_name" || -L "$root/$rules_archive_name" ]]; then
 		printf 'semgrep-registry: reserved repository path exists: %s\n' "$rules_archive_name" >&2
-		return 1
+		return 3
 	fi
 	local -a rule_paths=()
-	read_rule_paths "$root/.config/semgrep/registry-packs.txt" || return 1
+	read_rule_paths "$root/.config/semgrep/registry-packs.txt" || return 3
 
-	path_list="$(mktemp "${TMPDIR:-/tmp}/golusoris-semgrep-registry.XXXXXX")"
+	path_list="$(mktemp "${TMPDIR:-/tmp}/golusoris-semgrep-registry.XXXXXX")" || return 3
 	if [[ "$mode" == files ]]; then
 		printf '%s\0' "$@" >"$path_list"
 	else
@@ -287,9 +290,9 @@ main() {
 	fi
 
 	# The absolute staging path makes the second tar -C independent of the source root.
-	staging="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-semgrep-stage.XXXXXX")"
-	staging="$(cd "$staging" && pwd -P)"
-	prepare_rules "$commit" "$staging/$rules_archive_name" || return 1
+	staging="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-semgrep-stage.XXXXXX")" || return 3
+	staging="$(cd "$staging" && pwd -P)" || return 3
+	prepare_rules "$commit" "$staging/$rules_archive_name" || return 3
 
 	local -a scan_args=()
 	build_scan_args
