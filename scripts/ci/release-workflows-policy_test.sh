@@ -315,6 +315,39 @@ def read_caller(lines):
     return properties, mappings
 
 
+def read_steps(lines):
+    steps = []
+    if not lines:
+        return steps
+    job_indent = lines[0][0]
+    in_steps = False
+    item_indent = None
+    for indent, line in lines:
+        if indent == job_indent:
+            in_steps = line == "steps:"
+        elif in_steps and item_indent is None:
+            item_indent = indent
+        if indent == job_indent or not in_steps:
+            continue
+        if indent == item_indent and line.startswith("- "):
+            steps.append([(indent + 2, line[2:].lstrip())])
+        elif indent > item_indent and steps:
+            steps[-1].append((indent, line))
+    return steps
+
+
+def approval_steps_read_prs_created(lines):
+    expected = "${{ needs.release-please.outputs.prs_created == 'true' }}"
+    approvals = [
+        mappings.get("env", {})
+        for properties, mappings in map(read_caller, read_steps(lines))
+        if "scripts/ci/release-pr-ci.sh" in properties.get("run", "")
+    ]
+    return bool(approvals) and all(
+        env.get("RELEASE_PR_EXPECTED") == expected for env in approvals
+    )
+
+
 with open(sys.argv[1], encoding="utf-8") as handle:
     jobs = read_jobs(handle)
 properties, mappings = read_caller(jobs["release-please:"])
@@ -332,10 +365,7 @@ if (
     fail("release-please does not pass the release app id and key")
 if inputs.get("issues_permission") not in ('""', "''"):
     fail("release-please asks for the issues permission the release app lacks")
-if not any(
-    "needs.release-please.outputs.prs_created == 'true'" in line
-    for _, line in jobs["release-pr-ci:"]
-):
+if not approval_steps_read_prs_created(jobs["release-pr-ci:"]):
     fail("release-pr-ci does not read prs_created from the shared workflow")
 PY
 )"
@@ -803,6 +833,17 @@ rewrite_release_please_workflow '^          RELEASE_PR_EXPECTED: .*\n' '' '^  re
 	"  release-please:\n    # needs.release-please.outputs.prs_created == 'true'"
 expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
 	check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^          RELEASE_PR_EXPECTED:' '          UNUSED:'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
+	check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow "^(          RELEASE_PR_EXPECTED: .*)'true'" "\\1'false'"
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
+	check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow \
+	'^(          persist-credentials: false\n)((?:.*\n){3})(          RELEASE_PR_EXPECTED: .*\n)' \
+	'\1        env:\n\3\2'
+expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
+	check_release_please_tagging "$release_please_config" "$negative"
 
 rewrite_release_please_workflow
 check_release_please_tagging "$release_please_config" "$negative"
@@ -810,6 +851,8 @@ rewrite_release_please_workflow \
 	'^(    with:\n(?:      .*\n)+)(    secrets:\n      app_private_key: .*\n)' '\2\1'
 check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^(    uses: plurano/horistes/.*)$' '\1 # main'
+check_release_please_tagging "$release_please_config" "$negative"
+rewrite_release_please_workflow '^(          GH_TOKEN: .*\n)(          RELEASE_PR_EXPECTED: .*\n)' '\2\1'
 check_release_please_tagging "$release_please_config" "$negative"
 
 printf 'release workflow policy tests passed\n'
