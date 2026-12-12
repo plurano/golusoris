@@ -15,6 +15,16 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.22.7](https://github.com/plurano/golusoris/compare/v0.22.6...v0.22.7) (2026-12-12)
+
+
+### Bug Fixes
+
+* **ci:** renew the pact exception and audit tiny trainer locks ([#1624](https://github.com/plurano/golusoris/issues/1624)) ([d214a9f](https://github.com/plurano/golusoris/commit/d214a9f4bdd9a1f2c823b3774f67531f95be415c))
+* **deps:** move to Go 1.27.5 and x/net v0.64.0, renew the pact apicompat exception ([#1637](https://github.com/plurano/golusoris/issues/1637)) ([69d844f](https://github.com/plurano/golusoris/commit/69d844f9e1677ef00b7ebcb96527af20bf941942))
+* **storage:** sign emulator URLs with a 3072-bit key ([#1638](https://github.com/plurano/golusoris/issues/1638)) ([53f79ec](https://github.com/plurano/golusoris/commit/53f79ec3ea9771d6258ebdb0e985c9ba5cfbec4c))
+* **udev:** free go-udev's sender after cancel and cover the monitor ([#1635](https://github.com/plurano/golusoris/issues/1635)) ([d71ca85](https://github.com/plurano/golusoris/commit/d71ca855b203357abc06728a7a71f861535b5bf2))
+
 ## [0.22.6](https://github.com/plurano/golusoris/compare/v0.22.5...v0.22.6) (2026-11-30)
 
 

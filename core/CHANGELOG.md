@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.5](https://github.com/plurano/golusoris/compare/core/v0.12.4...core/v0.12.5) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.27.5 and x/net v0.64.0, renew the pact apicompat exception ([#1637](https://github.com/plurano/golusoris/issues/1637)) ([69d844f](https://github.com/plurano/golusoris/commit/69d844f9e1677ef00b7ebcb96527af20bf941942))
+
 ## [0.12.4](https://github.com/plurano/golusoris/compare/core/v0.12.3...core/v0.12.4) (2026-11-30)
 
 
