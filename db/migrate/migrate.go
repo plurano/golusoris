@@ -12,6 +12,9 @@
 // the db/migrate/sqlite subpackage so that PostgreSQL-only programs do not link
 // a SQLite driver.
 //
+// Atomic step: set Options.AtomicStep in code to run marked PostgreSQL
+// migration files and their version write in one transaction.
+//
 // Sources:
 //   - File path (default): set Options.Path to a directory of .sql files.
 //   - Embedded fs.FS: pass an [fs.FS] via [WithFS] when constructing Options
@@ -68,6 +71,12 @@ type Options struct {
 
 	// FS is an embedded source. Set via [WithFS]; never populated from config.
 	FS fs.FS `koanf:"-"`
+
+	// AtomicStep runs each migration file whose leading comments carry the
+	// "-- migrate:atomic-step" line together with its clean version write in
+	// one transaction, so a failed step leaves the previous version clean.
+	// Set in code; PostgreSQL (pgx5://) only, Open refuses other URLs.
+	AtomicStep bool `koanf:"-"`
 }
 
 // WithFS returns Options with FS set, leaving Path/Auto/DSN intact. Use this
@@ -262,9 +271,9 @@ func Open(opts Options, databaseURL string, logger *slog.Logger) (*Migrator, err
 	if opts.FS != nil {
 		name = "iofs"
 	}
-	m, err := migrate.NewWithSourceInstance(name, src, databaseURL)
+	m, err := newMigrate(name, src, databaseURL, opts.AtomicStep)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("db/migrate: open: %w", err), src.Close())
+		return nil, errors.Join(err, src.Close())
 	}
 	return &Migrator{m: m, logger: logger, latest: latest, hasLatest: hasLatest}, nil
 }
