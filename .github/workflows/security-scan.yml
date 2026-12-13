@@ -3,8 +3,11 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 # Semgrep runs fully inside its pinned container on the hosted runner's native
-# Docker daemon. Rulesets come from the public registry without an account;
-# `--config auto` is deliberately NOT used because it reports the project URL.
+# Docker daemon. The rules are the files of the registry packs p/golang,
+# p/javascript and p/security-audit listed in .config/semgrep/registry-packs.txt.
+# The scan fetches them from semgrep-rules at SEMGREP_RULES_COMMIT
+# (tools/tool-versions.env). This repository stores only their paths.
+# `--config auto` stays unused because it reports the project URL.
 name: Security scan
 
 on:

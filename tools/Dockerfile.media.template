@@ -5,7 +5,7 @@
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:be019c1c74fe69204a42c4e10bc4d886a49bf5403ffa74374ef7baa408fc9a26 AS builder
 
 RUN apk add --no-cache \
-    go-1.27=1.27.4-r0 \
+    go-1.27=1.27.5-r0 \
     build-base=1-r10 \
     pkgconf=3.0.11-r1 \
     ffmpeg-9.0-dev=9.0.2-r10 \
