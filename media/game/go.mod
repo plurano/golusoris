@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/media/game
 
-go 1.27.4
+go 1.27.5
 
 require github.com/hajimehoshi/ebiten/v2 v2.10.6
 

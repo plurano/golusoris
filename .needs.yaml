@@ -5,7 +5,7 @@ languages:
     - go
     - typescript
     - svelte
-go_version: 1.27.4
+go_version: 1.27.5
 framework: github.com/golusoris/golusoris
 builder_kits:
     - golusoris/golusoris

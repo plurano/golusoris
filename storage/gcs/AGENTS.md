@@ -39,8 +39,8 @@ storage.gcs.chunk_size   = 16777216  # 256 KiB..1 GiB resumable chunk
   impersonation URL > metadata server default SA (cached after first
   success, failures retried).
 - Own signBlob call (not library default): bounded by caller ctx + 30s.
-- `endpoint` set -> unauthenticated client + ephemeral RSA key; emulators
-  never verify signatures.
+- `endpoint` set -> unauthenticated client + ephemeral 3072-bit RSA key;
+  emulators never verify signatures.
 - Expiry: lib truncates `X-Goog-Expires` to whole seconds; 500ms pad keeps
   it = ttl. `PresignedRequest.Expires` = `X-Goog-Date` + `X-Goog-Expires`.
 
