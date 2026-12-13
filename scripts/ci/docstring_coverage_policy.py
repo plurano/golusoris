@@ -376,7 +376,7 @@ def _insertion_old_starts(hunks: list[tuple[int, int, int, int]]) -> list[int]:
     ]
 
 
-def _shell_doc_detached(doc_start: int, def_line: int, insertions: list[int]) -> bool:
+def _doc_detached(doc_start: int, def_line: int, insertions: list[int]) -> bool:
     """Return whether any insertion hunk splits a base doc block from def_line."""
     return any(doc_start <= old_start < def_line for old_start in insertions[:MAX_HUNKS])
 
@@ -416,13 +416,11 @@ def deleted_owner_lines(
         if not ranges:
             return set()
         return _python_deleted_owner_lines(path, base, ranges, hunks)
+    if path.endswith((".sh", ".go")) and not ranges and not _insertion_old_starts(hunks):
+        return set()
     if path.endswith(".sh"):
-        if not ranges and not _insertion_old_starts(hunks):
-            return set()
         return _shell_deleted_owner_lines(base, ranges, hunks)
     if path.endswith(".go"):
-        if not ranges:
-            return set()
         return _go_deleted_owner_lines(base, ranges, hunks)
     return set()
 
@@ -464,32 +462,49 @@ def _python_deleted_owner_lines(
     return _span_owner_lines(spans, ranges, hunks)
 
 
+def _doc_fn_hit_by_diff(
+    doc_start: int,
+    def_line: int,
+    end_line: int,
+    ranges: list[tuple[int, int]],
+    insertions: list[int],
+) -> bool:
+    """Return whether deletion ranges or doc-detaching insertions hit a function."""
+    if _ranges_hit_span((doc_start, end_line), ranges):
+        return True
+    return _doc_detached(doc_start, def_line, insertions)
+
+
+def _doc_span_owner_lines(
+    spans: Iterable[tuple[int, int, int]],
+    ranges: list[tuple[int, int]],
+    hunks: list[tuple[int, int, int, int]],
+) -> set[int]:
+    """Map base (doc_start, def_line, end_line) spans hit by diff to surviving lines."""
+    insertions = _insertion_old_starts(hunks)
+    owners: set[int] = set()
+    for doc_start, def_line, end_line in itertools.islice(spans, MAX_SOURCE_LINES):
+        if not _doc_fn_hit_by_diff(doc_start, def_line, end_line, ranges, insertions):
+            continue
+        surv = _surviving_new_line((def_line, end_line), hunks)
+        if surv is not None:
+            owners.add(surv)
+    return owners
+
+
 def _go_deleted_owner_lines(
     base: str,
     ranges: list[tuple[int, int]],
     hunks: list[tuple[int, int, int, int]],
 ) -> set[int] | None:
-    """Collect new-side owner lines for Go functions, doc comments included, hit by deletions."""
+    """Collect new-side owner lines for Go functions hit by deletions or doc splits."""
     if len(lf_lines(base)) > MAX_SOURCE_LINES:
         return None
     parsed = parse_go(base)
     if parsed.funcs is None:
         return None
-    return _span_owner_lines(((fn.doc_line, fn.end) for fn in parsed.funcs), ranges, hunks)
-
-
-def _shell_fn_hit_by_diff(
-    lines: list[str],
-    comments: set[int],
-    fn: ShellFunction,
-    ranges: list[tuple[int, int]],
-    insertions: list[int],
-) -> bool:
-    """Return whether deletion ranges or doc-detaching insertions hit fn."""
-    doc_start = _shell_doc_block_start(lines, comments, fn.start)
-    if _ranges_hit_span((doc_start, fn.end), ranges):
-        return True
-    return _shell_doc_detached(doc_start, fn.start, insertions)
+    spans = ((fn.doc_line, fn.line, fn.end) for fn in parsed.funcs[:MAX_GO_FUNCS])
+    return _doc_span_owner_lines(spans, ranges, hunks)
 
 
 def _shell_deleted_owner_lines(
@@ -508,22 +523,18 @@ def _shell_deleted_owner_lines(
     if found is None:
         return None
     funcs, comments = found
-    insertions = _insertion_old_starts(hunks)
-    owners: set[int] = set()
-    for fn in funcs:
-        if not _shell_fn_hit_by_diff(lines, comments, fn, ranges, insertions):
-            continue
-        surv = _surviving_new_line((fn.start, fn.end), hunks)
-        if surv is not None:
-            owners.add(surv)
-    return owners
+    spans = (
+        (_shell_doc_block_start(lines, comments, fn.start), fn.start, fn.end)
+        for fn in funcs[:MAX_SOURCE_LINES]
+    )
+    return _doc_span_owner_lines(spans, ranges, hunks)
 
 
 def _needs_base_owner_scan(path: str, diff: DiffTouch) -> bool:
     """Return whether diff requires base-side function or doc-block attribution."""
     if diff.deleted:
         return True
-    return path.endswith(".sh") and bool(_insertion_old_starts(diff.hunks))
+    return path.endswith((".sh", ".go")) and bool(_insertion_old_starts(diff.hunks))
 
 
 def _decoded_base_owners(path: str, raw: bytes, diff: DiffTouch) -> set[int] | None:

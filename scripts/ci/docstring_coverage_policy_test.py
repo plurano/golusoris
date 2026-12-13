@@ -1697,6 +1697,41 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
             (["a.go", "c/d.go"], 0),
         )
 
+    def test_g13_go_detached_doc_comment(self) -> None:
+        """G13: inserting a blank line between a Go doc comment and function reports it."""
+        detached = self.GO_DOC.replace("// f picks a value.\nfunc f", "// f picks a value.\n\nfunc f")
+        found = self.branch_fixture("scripts/ci/x.go", self.GO_DOC, detached)
+        self.assertEqual([(item.line, item.rule) for item in found], [(5, "missing-docstring")])
+        self.assertIn("function f (complexity 2)", found[0].message)
+        pragma_base = self.GO_DOC.replace("func f", "//go:noinline\nfunc f")
+        pragma_detached = pragma_base.replace("// f picks a value.\n", "// f picks a value.\n\n")
+        pragma_found = self.branch_fixture("scripts/ci/x.go", pragma_base, pragma_detached)
+        self.assertEqual([(item.line, item.rule) for item in pragma_found], [(6, "missing-docstring")])
+
+    def test_g14_go_unrelated_blank_line_insertion(self) -> None:
+        """G14: inserting a blank line above an unrelated Go declaration is not reported."""
+        base = (
+            "package p\n\n"
+            "var count = 1\n\n"
+            "// g picks a value.\n"
+            "func g(a bool) int {\n\tif a {\n\t\treturn 1\n\t}\n\treturn 2\n}\n\n"
+            "func f(a bool) int {\n\tif a {\n\t\treturn 1\n\t}\n\treturn 2\n}\n"
+        )
+        topics = (
+            base.replace("var count = 1", "\nvar count = 1"),
+            base.replace("// g picks a value.", "\n// g picks a value."),
+            base.replace("func f(", "\nfunc f("),
+        )
+        for topic in topics[:3]:
+            with self.subTest(topic=topic[:36]):
+                self.assertEqual(self.branch_fixture("scripts/ci/x.go", base, topic), [])
+
+    def test_g15_go_line_directive_physical_span(self) -> None:
+        """G15: a //line directive cannot hide a touched undocumented complex Go function."""
+        text = "package p\n//line virtual.go:100\n\nfunc f(a bool) {\n\tif a {\n\t}\n}\n"
+        found = self.go_topic(text)
+        self.assertEqual([(item.line, item.rule) for item in found], [(4, "missing-docstring")])
+
 
 if __name__ == "__main__":
     unittest.main()

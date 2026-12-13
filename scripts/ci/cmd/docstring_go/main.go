@@ -83,18 +83,18 @@ func parseFailure(err error) response {
 	return response{Funcs: []function{}, Error: err.Error(), Line: 1}
 }
 
-// describe records one function; Doc.Text drops directive lines such as //go:noinline.
+// describe records one function's physical span; Doc.Text drops directives such as //go:noinline.
 func describe(fset *token.FileSet, fn *ast.FuncDecl) function {
-	line := fset.Position(fn.Pos()).Line
+	line := fset.PositionFor(fn.Pos(), false).Line
 	docLine := line
 	if fn.Doc != nil {
-		docLine = fset.Position(fn.Doc.Pos()).Line
+		docLine = fset.PositionFor(fn.Doc.Pos(), false).Line
 	}
 	return function{
 		Name:       funcName(fn),
 		DocLine:    docLine,
 		Line:       line,
-		End:        fset.Position(fn.End()).Line,
+		End:        fset.PositionFor(fn.End(), false).Line,
 		Doc:        fn.Doc != nil && strings.TrimSpace(fn.Doc.Text()) != "",
 		Complexity: complexity(fn),
 	}

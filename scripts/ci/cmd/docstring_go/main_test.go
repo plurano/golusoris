@@ -32,6 +32,8 @@ func TestAnalyzeFunctions(t *testing.T) {
 		{"doc comment", "package p\n\n// f does nothing.\nfunc f() {}\n", function{Name: "f", DocLine: 3, Line: 4, End: 4, Doc: true, Complexity: 1}},
 		{"directive only is no doc", "package p\n\n//go:noinline\nfunc f() {}\n", function{Name: "f", DocLine: 3, Line: 4, End: 4, Complexity: 1}},
 		{"no body", "package p\n\nfunc f()\n", function{Name: "f", DocLine: 3, Line: 3, End: 3, Complexity: 1}},
+		{"line directive keeps physical span", "package p\n//line virtual.go:100\n\nfunc f(a bool) {\n\tif a {\n\t}\n}\n", function{Name: "f", DocLine: 4, Line: 4, End: 7, Complexity: 2}},
+		{"line directive with pragma keeps physical span", "package p\n//line virtual.go:100\n\n//go:noinline\nfunc f(a bool) {\n\tif a {\n\t}\n}\n", function{Name: "f", DocLine: 4, Line: 5, End: 8, Complexity: 2}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
