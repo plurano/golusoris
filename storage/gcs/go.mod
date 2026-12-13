@@ -3,14 +3,14 @@ module github.com/golusoris/golusoris/storage/gcs
 go 1.27.5
 
 require (
-	cloud.google.com/go/auth v0.24.4
+	cloud.google.com/go/auth v0.24.5
 	cloud.google.com/go/compute/metadata v0.10.0
 	cloud.google.com/go/storage v1.71.0
 	github.com/golusoris/golusoris v0.18.0
 	github.com/golusoris/golusoris/core v0.12.1
 	github.com/jonboulle/clockwork v0.5.0
 	go.uber.org/fx v1.24.0
-	google.golang.org/api v0.312.0
+	google.golang.org/api v0.317.0
 )
 
 require (
@@ -124,7 +124,7 @@ require (
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/genproto v0.0.0-20261012220534-4341edf3f941 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261110000943-09e21b237f2c // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261110000943-09e21b237f2c // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261118221215-c8830f628b3f // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 )
