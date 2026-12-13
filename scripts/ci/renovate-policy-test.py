@@ -952,22 +952,53 @@ def _move_go_modules_rule_after(
     return mutated
 
 
-def test_go_modules_group(config: dict[str, object]) -> bool:
-    """Require the leading non-major Go modules group rule and refuse weakening mutations."""
-    if not go_modules_group_valid(config):
-        print(
-            'renovate.json must group non-major gomod updates in "go modules (non-major)" '
-            "before every other groupName rule",
-            file=sys.stderr,
-        )
-        return False
+def _duplicate_go_modules_rule(config: dict[str, object]) -> dict[str, object] | None:
+    """Return a copy of config with a second copy of the Go modules group rule appended."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    source = next(
+        (
+            rule
+            for rule in rules[:MAX_PACKAGE_RULES]
+            if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP
+        ),
+        None,
+    )
+    if source is None:
+        return None
+    rules.append(dict(source))
+    return mutated
+
+
+def _non_group_rule_first(config: dict[str, object]) -> dict[str, object] | None:
+    """Return a copy of config with its first rule without groupName moved to the front."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    index = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and "groupName" not in rule
+        ),
+        None,
+    )
+    if index is None:
+        return None
+    rules.insert(0, rules.pop(index))
+    return mutated
+
+
+def _go_modules_mutants(
+    config: dict[str, object],
+) -> tuple[tuple[str, dict[str, object] | None], ...]:
+    """Return named weakening mutations of config that the Go modules check must refuse."""
     removed = json.loads(json.dumps(config))
     removed["packageRules"] = [
         rule
         for rule in removed["packageRules"][:MAX_PACKAGE_RULES]
         if not isinstance(rule, dict) or rule.get("groupName") != GO_MODULES_GROUP
     ]
-    mutants: tuple[tuple[str, dict[str, object] | None], ...] = (
+    return (
         ("removed", removed),
         (
             "major added",
@@ -983,22 +1014,44 @@ def test_go_modules_group(config: dict[str, object]) -> bool:
         ("moved after chromedp", _move_go_modules_rule_after(config, "chromedp")),
         ("renamed", _patch_go_modules_rule(config, {"groupName": "go modules"})),
         ("disabled", _patch_go_modules_rule(config, {"enabled": False})),
-        (
-            "duplicated",
-            {**config, "packageRules": [*config["packageRules"], dict(config["packageRules"][0])]},
-        ),
+        ("duplicated", _duplicate_go_modules_rule(config)),
         (
             "narrowed to package",
             _patch_go_modules_rule(config, {"matchPackageNames": ["github.com/google/uuid"]}),
         ),
     )
-    for name, mutated in mutants:
-        if mutated is None:
-            print(f"go modules group negative control ({name}) could not be built", file=sys.stderr)
-            return False
-        if go_modules_group_valid(mutated):
-            print(f"go modules group negative control ({name}) was accepted", file=sys.stderr)
-            return False
+
+
+def test_go_modules_group(config: dict[str, object]) -> bool:
+    """Require the leading non-major Go modules group rule and refuse weakening mutations."""
+    if not go_modules_group_valid(config):
+        print(
+            'renovate.json must group non-major gomod updates in "go modules (non-major)" '
+            "before every other groupName rule",
+            file=sys.stderr,
+        )
+        return False
+    variant = _non_group_rule_first(config)
+    if variant is None or not go_modules_group_valid(variant):
+        print(
+            "go modules group positive control (non-group rule first) was refused",
+            file=sys.stderr,
+        )
+        return False
+    for base, label in ((config, ""), (variant, ", non-group rule first")):
+        for name, mutated in _go_modules_mutants(base):
+            if mutated is None:
+                print(
+                    f"go modules group negative control ({name}{label}) could not be built",
+                    file=sys.stderr,
+                )
+                return False
+            if go_modules_group_valid(mutated):
+                print(
+                    f"go modules group negative control ({name}{label}) was accepted",
+                    file=sys.stderr,
+                )
+                return False
     return True
 
 
