@@ -472,18 +472,32 @@ rules:
     pattern-sanitizers:
       - pattern: strings.NewReader(...)
       - pattern: bytes.NewReader(...)
+      - pattern: bytes.NewBuffer(...)
       - pattern: bytes.NewBufferString(...)
       - pattern: requesterr.Redact(...)
+      # Why: an error assigned again by another call no longer comes from the request call.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $OTHER, $ERR = $F(...)
+              - pattern: $ERR = $F(...)
+          - pattern-not: $ERR = $F(..., $ERR, ...)
+          - pattern-not: $OTHER, $ERR = $CLIENT.Do(...)
+          - pattern-not: $OTHER, $ERR = http.NewRequestWithContext(...)
+          - metavariable-regex:
+              metavariable: $ERR
+              regex: ^(err|\w+Err)$
+          - focus-metavariable: $ERR
     pattern-sinks:
       - patterns:
           # Why: in a Semgrep Go pattern "=" also matches ":=".
           - pattern-either:
               - pattern-inside: |
                   $RESP, $ERR = $CLIENT.Do(...)
-                  if $ERR != nil { ... }
+                  ...
               - pattern-inside: |
                   $REQ, $ERR = http.NewRequestWithContext(...)
-                  if $ERR != nil { ... }
+                  ...
           - pattern-either:
               - pattern: fmt.Errorf(..., $ERR, ...)
               - pattern: errors.Join(..., $ERR, ...)

@@ -30,18 +30,20 @@ func Redact(err error, known ...error) error {
 		return err
 	}
 	return &redacted{
-		text:    classify(err, ue, known),
-		timeout: ue.Timeout(),
-		is:      func(target error) bool { return errors.Is(err, target) },
+		text:      classify(err, ue, known),
+		timeout:   ue.Timeout(),
+		temporary: ue.Temporary(),
+		is:        func(target error) bool { return errors.Is(err, target) },
 	}
 }
 
 // redacted carries fixed text only. The original error lives inside the
 // closure so no formatting verb, reflective logger or errors.As can reach it.
 type redacted struct {
-	text    string
-	timeout bool
-	is      func(target error) bool
+	text      string
+	timeout   bool
+	temporary bool
+	is        func(target error) bool
 }
 
 // Error returns the allow-listed text.
@@ -53,8 +55,8 @@ func (e *redacted) Is(target error) bool { return e.is(target) }
 // Timeout reports whether the original url.Error was a timeout.
 func (e *redacted) Timeout() bool { return e.timeout }
 
-// Temporary mirrors Timeout, as net/url does.
-func (e *redacted) Temporary() bool { return e.timeout }
+// Temporary reports whether the original url.Error was temporary.
+func (e *redacted) Temporary() bool { return e.temporary }
 
 // rule maps one class of failure to its fixed text.
 type rule struct {

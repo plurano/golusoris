@@ -120,18 +120,20 @@ func TestRedact_joinedChain(t *testing.T) {
 	requireNoToken(t, got)
 }
 
-// The redacted error is a net.Error with the original timeout answer.
+// The redacted error is a net.Error with the original timeout and temporary answers.
 func TestRedact_netError(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name    string
-		err     error
-		timeout bool
+		name      string
+		err       error
+		timeout   bool
+		temporary bool
 	}{
-		{"timeout", doErr(timeoutErr{}), true},
-		{"deadline", doErr(context.DeadlineExceeded), true},
-		{"refused", doErr(syscall.ECONNREFUSED), false},
-		{"canceled", doErr(context.Canceled), false},
+		{"timeout", doErr(timeoutErr{}), true, false},
+		{"temporary lookup failure", doErr(&net.DNSError{Err: "server misbehaving", IsTemporary: true}), false, true},
+		{"deadline", doErr(context.DeadlineExceeded), true, true},
+		{"refused", doErr(syscall.ECONNREFUSED), false, false},
+		{"canceled", doErr(context.Canceled), false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,8 +141,7 @@ func TestRedact_netError(t *testing.T) {
 			var ne net.Error
 			require.ErrorAs(t, requesterr.Redact(tt.err), &ne)
 			require.Equal(t, tt.timeout, ne.Timeout())
-			// net/url answers Temporary the same way as Timeout; the wrapper follows it.
-			require.Equal(t, tt.timeout, ne.(interface{ Temporary() bool }).Temporary())
+			require.Equal(t, tt.temporary, ne.(interface{ Temporary() bool }).Temporary())
 		})
 	}
 }

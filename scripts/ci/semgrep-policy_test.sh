@@ -215,7 +215,7 @@ credential_case() {
 	local root
 	root="$(new_repo "credential-url-$1")"
 	{
-		printf '%s\n' 'package planted' '' 'import (' '	"context"' '	"fmt"' '	"net/http"' '	"net/url"' '	"strings"' '' \
+		printf '%s\n' 'package planted' '' 'import (' '	"bytes"' '	"context"' '	"fmt"' '	"net/http"' '	"net/url"' '	"strings"' '' \
 			'	"github.com/golusoris/golusoris/internal/requesterr"' ')' '' \
 			'type Sender struct {' '	client *http.Client' '	Token, APIKey, WebhookURL, Endpoint string' '}' '' \
 			'func (s *Sender) Send(ctx context.Context) error {'
@@ -280,6 +280,75 @@ credential_case new-request fail <<'EOF'
 	}
 EOF
 
+# Positive: the Do error leaves without an if block.
+credential_case no-if-block fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	resp, err := s.client.Do(req)
+	if resp == nil {
+		return err
+	}
+EOF
+
+# Positive: the new-request error leaves without an if block.
+credential_case new-request-no-if-block fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if req == nil {
+		return err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+EOF
+
+# Positive: a helper that wraps the error keeps the URL in it.
+credential_case rewrapped fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	resp, err := s.client.Do(req)
+	err = annotate(err)
+	if err != nil {
+		return err
+	}
+EOF
+
+# Positive: a second request reuses the error variable.
+credential_case second-request fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	resp, err = s.client.Do(req)
+	if err != nil {
+		return err
+	}
+EOF
+
+# Negative: an error assigned again after the Do call is no request error.
+credential_case reassigned clean <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	_, err = resp.Body.Read(make([]byte, 1))
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
+	}
+EOF
+
 # Negative: both errors pass through requesterr.Redact.
 credential_case redacted clean <<'EOF'
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
@@ -308,6 +377,18 @@ EOF
 # Negative: a token in the body is not in the URL text.
 credential_case body-only clean <<'EOF'
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/send", strings.NewReader("token="+s.Token))
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+EOF
+
+# Negative: the same through bytes.NewBuffer.
+credential_case buffer-body clean <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/send", bytes.NewBuffer([]byte(s.Token)))
 	if err != nil {
 		return fmt.Errorf("new request: %w", err)
 	}
