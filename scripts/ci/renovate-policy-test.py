@@ -155,6 +155,7 @@ EXPECTED = {
         "https://github.com/datreeio/CRDs-catalog.git",
         "git-refs",
     ),
+    ("tools/tool-versions.env", "https://github.com/semgrep/semgrep-rules.git", "git-refs"),
     ("tools/tool-versions.env", "kubernetes/kubernetes", "github-releases"),
     ("tools/tool-versions.env", "kubernetes-sigs/kind", "github-releases"),
     ("tools/tool-versions.env", "cloudnative-pg/cloudnative-pg", "github-releases"),
@@ -199,6 +200,7 @@ EXPECTED_DIGESTS = {
     "ghcr.io/yannh/kubeconform",
     "https://github.com/yannh/kubernetes-json-schema.git",
     "https://github.com/datreeio/CRDs-catalog.git",
+    "https://github.com/semgrep/semgrep-rules.git",
     "squidfunk/mkdocs-material",
     "hashicorp/terraform",
     "semgrep/semgrep",
@@ -863,6 +865,196 @@ def test_goenvoy_group(config: dict[str, object]) -> bool:
     return True
 
 
+GO_MODULES_GROUP = "go modules (non-major)"
+MAX_PACKAGE_RULES = 256
+GO_MODULES_RULE_SPEC: dict[str, object] = {
+    "groupName": GO_MODULES_GROUP,
+    "matchManagers": ["gomod"],
+    "matchDepTypes": ["require", "indirect"],
+    "matchUpdateTypes": ["minor", "patch", "digest"],
+}
+GO_MODULES_ALLOWED_KEYS = frozenset({*GO_MODULES_RULE_SPEC, "description", "enabled"})
+
+
+def _package_rules_list(config: dict[str, object]) -> list[dict[str, object]] | None:
+    """Return validated packageRules entries when bounded and well-typed, else None."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list) or len(rules) > MAX_PACKAGE_RULES:
+        return None
+    for rule in rules[:MAX_PACKAGE_RULES]:
+        if not isinstance(rule, dict) or not isinstance(rule.get("enabled", True), bool):
+            return None
+    return rules
+
+
+def _is_go_modules_group_rule(rule: dict[str, object]) -> bool:
+    """Return True when rule is enabled and matches the Go modules group allow-list."""
+    if rule.get("enabled", True) is not True:
+        return False
+    if len(rule) > len(GO_MODULES_ALLOWED_KEYS) or not set(rule).issubset(GO_MODULES_ALLOWED_KEYS):
+        return False
+    return all(rule.get(key) == value for key, value in GO_MODULES_RULE_SPEC.items())
+
+
+def go_modules_group_valid(config: dict[str, object]) -> bool:
+    """Require one enabled non-major Go modules group rule before every other groupName rule."""
+    rules = _package_rules_list(config)
+    if rules is None:
+        return False
+    group_rules = [rule for rule in rules[:MAX_PACKAGE_RULES] if "groupName" in rule]
+    if not group_rules or not _is_go_modules_group_rule(group_rules[0]):
+        return False
+    return not any(
+        rule.get("enabled", True) is True and rule.get("groupName") == GO_MODULES_GROUP
+        for rule in group_rules[1:MAX_PACKAGE_RULES]
+    )
+
+
+def _patch_go_modules_rule(
+    config: dict[str, object], patch: dict[str, object]
+) -> dict[str, object]:
+    """Return a copy of config with patch applied to the Go modules group rule."""
+    mutated = json.loads(json.dumps(config))
+    for rule in mutated["packageRules"][:MAX_PACKAGE_RULES]:
+        if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP:
+            rule.update(patch)
+    return mutated
+
+
+def _move_go_modules_rule_after(
+    config: dict[str, object], after_group: str
+) -> dict[str, object] | None:
+    """Return a copy of config with the Go modules group rule moved after after_group."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    source_idx = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP
+        ),
+        None,
+    )
+    if source_idx is None:
+        return None
+    moved = rules.pop(source_idx)
+    after_idx = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and rule.get("groupName") == after_group
+        ),
+        None,
+    )
+    if after_idx is None:
+        return None
+    rules.insert(after_idx + 1, moved)
+    return mutated
+
+
+def _duplicate_go_modules_rule(config: dict[str, object]) -> dict[str, object] | None:
+    """Return a copy of config with a second copy of the Go modules group rule appended."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    source = next(
+        (
+            rule
+            for rule in rules[:MAX_PACKAGE_RULES]
+            if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP
+        ),
+        None,
+    )
+    if source is None:
+        return None
+    rules.append(dict(source))
+    return mutated
+
+
+def _non_group_rule_first(config: dict[str, object]) -> dict[str, object] | None:
+    """Return a copy of config with its first rule without groupName moved to the front."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    index = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and "groupName" not in rule
+        ),
+        None,
+    )
+    if index is None:
+        return None
+    rules.insert(0, rules.pop(index))
+    return mutated
+
+
+def _go_modules_mutants(
+    config: dict[str, object],
+) -> tuple[tuple[str, dict[str, object] | None], ...]:
+    """Return named weakening mutations of config that the Go modules check must refuse."""
+    removed = json.loads(json.dumps(config))
+    removed["packageRules"] = [
+        rule
+        for rule in removed["packageRules"][:MAX_PACKAGE_RULES]
+        if not isinstance(rule, dict) or rule.get("groupName") != GO_MODULES_GROUP
+    ]
+    return (
+        ("removed", removed),
+        (
+            "major added",
+            _patch_go_modules_rule(
+                config, {"matchUpdateTypes": ["minor", "patch", "digest", "major"]}
+            ),
+        ),
+        (
+            "golang added",
+            _patch_go_modules_rule(config, {"matchDepTypes": ["require", "indirect", "golang"]}),
+        ),
+        ("moved after goenvoy", _move_go_modules_rule_after(config, "goenvoy modules")),
+        ("moved after chromedp", _move_go_modules_rule_after(config, "chromedp")),
+        ("renamed", _patch_go_modules_rule(config, {"groupName": "go modules"})),
+        ("disabled", _patch_go_modules_rule(config, {"enabled": False})),
+        ("duplicated", _duplicate_go_modules_rule(config)),
+        (
+            "narrowed to package",
+            _patch_go_modules_rule(config, {"matchPackageNames": ["github.com/google/uuid"]}),
+        ),
+    )
+
+
+def test_go_modules_group(config: dict[str, object]) -> bool:
+    """Require the leading non-major Go modules group rule and refuse weakening mutations."""
+    if not go_modules_group_valid(config):
+        print(
+            'renovate.json must group non-major gomod updates in "go modules (non-major)" '
+            "before every other groupName rule",
+            file=sys.stderr,
+        )
+        return False
+    variant = _non_group_rule_first(config)
+    if variant is None or not go_modules_group_valid(variant):
+        print(
+            "go modules group positive control (non-group rule first) was refused",
+            file=sys.stderr,
+        )
+        return False
+    for base, label in ((config, ""), (variant, ", non-group rule first")):
+        for name, mutated in _go_modules_mutants(base):
+            if mutated is None:
+                print(
+                    f"go modules group negative control ({name}{label}) could not be built",
+                    file=sys.stderr,
+                )
+                return False
+            if go_modules_group_valid(mutated):
+                print(
+                    f"go modules group negative control ({name}{label}) was accepted",
+                    file=sys.stderr,
+                )
+                return False
+    return True
+
+
 def test_pin_inventory(found: list[dict[str, str]]) -> bool:
     """Require the exact declared nonstandard dependency inventory."""
     actual = identities(found)
@@ -886,6 +1078,31 @@ def test_digest_inventory(found: list[dict[str, str]]) -> bool:
     return True
 
 
+def has_final_automerge_veto(config: dict[str, object], package: str) -> bool:
+    """Require a package-specific veto after the automerge enabling rules."""
+    rules = config["packageRules"]
+    last_enabled = max((index for index, rule in enumerate(rules) if rule.get("automerge") is True), default=-1)
+    return any(
+        index > last_enabled
+        and rule.get("matchPackageNames") == [package]
+        and rule.get("automerge") is False
+        for index, rule in enumerate(rules)
+    )
+
+
+def test_semgrep_rule_review(config: dict[str, object]) -> bool:
+    """Require review for a new Semgrep rules commit and reject an overriding rule."""
+    package = "https://github.com/semgrep/semgrep-rules.git"
+    if not has_final_automerge_veto(config, package):
+        print("semgrep-rules requires a final automerge veto", file=sys.stderr)
+        return False
+    override = {"packageRules": [*config["packageRules"], {"automerge": True}]}
+    if has_final_automerge_veto(override, package):
+        print("semgrep-rules negative control accepted a later automerge rule", file=sys.stderr)
+        return False
+    return True
+
+
 def llvm_mingw_pair_valid(
     config: dict[str, object], found: list[dict[str, str]], contents: dict[str, str],
 ) -> bool:
@@ -901,14 +1118,7 @@ def llvm_mingw_pair_valid(
         "datasource": "github-release-attachments", "versioning": "loose",
         "current_value": versions[0], "current_digest": digests[0],
     }
-    rules = config["packageRules"]
-    vetoes = [
-        index for index, rule in enumerate(rules)
-        if rule.get("matchPackageNames") == ["mstorsjo/llvm-mingw"]
-        and rule.get("automerge") is False
-    ]
-    enabled = [index for index, rule in enumerate(rules) if rule.get("automerge") is True]
-    return pins == [expected] and any(index > max(enabled, default=-1) for index in vetoes)
+    return pins == [expected] and has_final_automerge_veto(config, "mstorsjo/llvm-mingw")
 
 
 def test_llvm_mingw_pair(
@@ -1472,6 +1682,7 @@ def main() -> int:
     checks = (
         test_pin_inventory(found),
         test_digest_inventory(found),
+        test_semgrep_rule_review(config),
         test_llvm_mingw_pair(config, found, contents),
         test_image_authorities_match(found),
         test_split_image_authorities(found, contents[SPLIT_IMAGES_PATH]),
@@ -1487,6 +1698,7 @@ def main() -> int:
         test_sidecar_python_cap(config),
         test_chromedp_group(config),
         test_goenvoy_group(config),
+        test_go_modules_group(config),
         test_minimum_age(config),
         test_runner_hold(config),
         test_rate_limits(config),

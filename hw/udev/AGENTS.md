@@ -19,8 +19,8 @@ for ev := range mon.Events() {       // ev: Action, Subsystem, DevNode, Properti
 }
 ```
 
-`NewMonitor` spawns goroutine that fans kernel events onto buffered channel
-(cap 64); it stops and closes channel when `ctx` is cancelled.
+`NewMonitor` spawns goroutine that forwards udev events onto buffered channel
+(cap 64); closes channel on `ctx` cancel or go-udev event loop failure.
 
 ## Why jochenvg/go-udev
 
@@ -31,7 +31,12 @@ Idiomatic Go binding over libudev's netlink monitor with context-aware
 
 - Linux-only CGO (libudev headers required to build) — hence separate go.mod.
 - Public API remains buildable elsewhere; `NewMonitor` returns
- `ErrUnsupported` on non-Linux targets or when CGO is disabled.
-- Channel is buffered at 64; slow consumer back-pressures kernel-event
+ `ErrUnsupported` on non-Linux targets or without CGO.
+- Channel buffer 64; slow consumer back-pressures forwarding
  goroutine. Drain `Events()` promptly.
-- libudev errors mid-stream are non-fatal — monitor keeps running.
+- go-udev epoll failure ends monitor: go-udev sends one error, closes both
+  channels; `Events()` closes, error not surfaced.
+- After stop, goroutine drains go-udev device and error channels (max 1024
+  receives): go-udev sender ignores `ctx` while sending, exits at next epoll
+  wake (1 s). Burst past 1024 devices after cancel still blocks go-udev
+  sender; full fix needs ctx-aware send inside go-udev.

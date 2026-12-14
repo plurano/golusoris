@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/scripts/ci/cmd/workflow_actor_parser
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/rhysd/actionlint v1.7.12
