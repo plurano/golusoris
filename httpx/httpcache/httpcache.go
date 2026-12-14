@@ -31,6 +31,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"log/slog"
 	"net/http"
@@ -42,6 +43,7 @@ import (
 	"time"
 
 	"github.com/bartventer/httpcache"
+	"github.com/bartventer/httpcache/pkg/urlkey"
 
 	"github.com/golusoris/golusoris/cache/singleflight"
 	"github.com/golusoris/golusoris/cache/twotier"
@@ -114,6 +116,9 @@ type Cache struct {
 	flights       *singleflight.Group[flightKey, *flightResult]
 	mu            sync.Mutex
 	closed        bool
+	published     publications
+	// beforeUpstream is a test seam that runs after a cache miss, before the shared flight; nil in production.
+	beforeUpstream func(*http.Request)
 }
 
 // New constructs a cache over store; invalid bounds or missing dependencies fail.
@@ -147,8 +152,11 @@ func New(opts Options, store *twotier.TwoTier, logger *slog.Logger) (*Cache, err
 	for _, host := range opts.Hosts {
 		c.hosts[strings.ToLower(host.Host)] = host
 	}
+	c.published.seed = maphash.MakeSeed()
 	registerDriver()
-	instances.Store(c.id, &connection{view: twotier.NewTyped[[]byte](store, opts.Prefix), timeout: opts.StoreTimeout})
+	instances.Store(c.id, &connection{
+		view: twotier.NewTyped[[]byte](store, opts.Prefix), published: &c.published, timeout: opts.StoreTimeout,
+	})
 	return c, nil
 }
 
@@ -261,6 +269,9 @@ type (
 		credentialed bool
 		done         <-chan struct{} // engine background revalidation derives a new Done channel
 		user         *url.Userinfo
+		lookupURL    *url.URL // stripped URL the engine keyed its lookup on
+		generation   uint64
+		rechecked    atomic.Bool
 	}
 )
 
@@ -269,10 +280,18 @@ func stateOf(req *http.Request) (*requestState, bool) {
 	return state, ok
 }
 
-var validatorHeaders = [...]string{"If-None-Match", "If-Modified-Since"}
+var (
+	validatorHeaders = [...]string{"If-None-Match", "If-Modified-Since"}
+	// preconditionHeaders are the preconditions the pinned engine's fresh hit returns 200 for unevaluated.
+	preconditionHeaders = [...]string{"If-Match", "If-Unmodified-Since"}
+)
 
-func hasValidators(header http.Header) bool {
-	for _, name := range validatorHeaders {
+func hasValidators(header http.Header) bool { return hasAnyHeader(header, validatorHeaders[:]) }
+
+func hasPreconditions(header http.Header) bool { return hasAnyHeader(header, preconditionHeaders[:]) }
+
+func hasAnyHeader(header http.Header, names []string) bool {
+	for _, name := range names {
 		if header.Get(name) != "" {
 			return true
 		}
@@ -302,11 +321,11 @@ func (c *Cache) roundTrip(req *http.Request, cached, next http.RoundTripper) (*h
 	stripped := req.Clone(context.WithValue(ctx, requestStateKey{}, state))
 	state.done = stripped.Context().Done()
 	c.stripSecrets(stripped, state)
-	resp, err := cached.RoundTrip(stripped)
+	resp, err := c.lookup(cached, stripped, state)
 	failure := state.failure.Swap(completedFailure)
 	if err != nil {
 		release()
-		return nil, errors.Join(fmt.Errorf("httpcache: round trip: %w", err), closeFailure(failure, nil))
+		return nil, errors.Join(err, closeFailure(failure, nil))
 	}
 	resp, err = resolveResponse(resp, failure)
 	if err != nil {
@@ -320,6 +339,40 @@ func (c *Cache) roundTrip(req *http.Request, cached, next http.RoundTripper) (*h
 	}
 	resp.Body = &linkedBody{ReadCloser: resp.Body, release: release}
 	return resp, nil
+}
+
+var errLatePublished = errors.New("httpcache: response published after cache miss")
+
+func (c *Cache) lookup(cached http.RoundTripper, stripped *http.Request, state *requestState) (*http.Response, error) {
+	// One atomic load keeps the hit path free of key normalization; the miss path hashes the key.
+	state.lookupURL, state.generation = stripped.URL, c.published.seq.Load()
+	resp, err := cached.RoundTrip(stripped)
+	if errors.Is(err, errLatePublished) {
+		// A competing caller stored the response after this request missed, so the second lookup serves it.
+		resp, err = cached.RoundTrip(stripped)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("httpcache: round trip: %w", err)
+	}
+	return resp, nil
+}
+
+// foregroundLookup reports a caller-driven, unconditional lookup the engine can serve; engine revalidation adds validators.
+func foregroundLookup(req *http.Request, state *requestState) bool {
+	return req.Context().Done() == state.done && req.Context().Err() == nil && engineServes(req) &&
+		!state.conditional && !hasValidators(req.Header) && !hasPreconditions(req.Header)
+}
+
+// engineServes mirrors the pinned engine's lookup gate: it answers only a GET without Range from the cache.
+func engineServes(req *http.Request) bool {
+	return req.Method == http.MethodGet && req.Header.Get("Range") == ""
+}
+
+// latePublished reports, once per request, that a store landed on the request's key stripe after its lookup.
+func (c *Cache) latePublished(req *http.Request, state *requestState) bool {
+	return foregroundLookup(req, state) && state.lookupURL != nil &&
+		c.published.publishedSince(urlkey.Normalize(state.lookupURL), state.generation) &&
+		state.rechecked.CompareAndSwap(false, true)
 }
 
 // detach returns a context the caller cannot cancel, because library revalidation goroutines inherit it.
@@ -507,6 +560,12 @@ func (c *Cache) upstream(req *http.Request, next http.RoundTripper) (*http.Respo
 		default:
 			return nil, errors.New("httpcache: revalidation budget exhausted")
 		}
+	}
+	if c.beforeUpstream != nil {
+		c.beforeUpstream(req)
+	}
+	if state, ok := stateOf(req); ok && c.latePublished(req, state) {
+		return nil, errLatePublished
 	}
 	result, err := c.flight(req, next)
 	if err != nil {

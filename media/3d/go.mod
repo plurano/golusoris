@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/media/3d
 
-go 1.27.4
+go 1.27.5
 
 require github.com/g3n/engine v0.2.0
 

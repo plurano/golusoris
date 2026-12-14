@@ -87,3 +87,44 @@ func TestGlobalDNSUsesExplicitPrimaryProvider(t *testing.T) {
 	assertGlobalDNSZonesAndHealth(t, mocks)
 	assertGlobalDNSRecordProperties(t, mocks)
 }
+
+// TestNewGlobalDNSPropagatesRecordErrors verifies error wrapping when primary or secondary Route53 records fail.
+func TestNewGlobalDNSPropagatesRecordErrors(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		targetName string
+		wantPrefix string
+	}{
+		{name: "primary record", targetName: "golusoris-record-primary", wantPrefix: "pulumi: create failover record primary:"},
+		{name: "secondary record", targetName: "golusoris-record-secondary", wantPrefix: "pulumi: create failover record secondary:"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+				provider, provErr := aws.NewProvider(ctx, "primary", &aws.ProviderArgs{Region: pulumi.String("us-east-1")})
+				if provErr != nil {
+					return provErr
+				}
+				if faultErr := injectStackResourceFault(ctx, func(args *pulumi.ResourceTransformationArgs) bool {
+					return args.Name == tt.targetName
+				}); faultErr != nil {
+					return faultErr
+				}
+				primary := &regionStack{
+					ALBDNS:  pulumi.String("primary.example.invalid").ToStringOutput(),
+					ALBZone: pulumi.String("zone-primary").ToStringOutput(),
+				}
+				secondary := &regionStack{
+					ALBDNS:  pulumi.String("secondary.example.invalid").ToStringOutput(),
+					ALBZone: pulumi.String("zone-secondary").ToStringOutput(),
+				}
+				return newGlobalDNS(ctx, provider, primary, secondary, "app.example.invalid", "ZCALLER")
+			}, pulumi.WithMocks("golusoris-multiregion-test", "test", &stackMocks{}))
+			if err == nil || !strings.Contains(err.Error(), tt.wantPrefix) {
+				t.Fatalf("newGlobalDNS() error = %v, want prefix %q", err, tt.wantPrefix)
+			}
+		})
+	}
+}

@@ -42,19 +42,25 @@ type boundedWaitTestSource struct {
 // readBoundedWaitTestSources includes test files behind build tags in the source checks.
 func readBoundedWaitTestSources(t *testing.T) []boundedWaitTestSource {
 	t.Helper()
+	return readTwoTierSources(t, "_test.go")
+}
+
+// readTwoTierSources reads every package file with the suffix, including files behind build tags.
+func readTwoTierSources(t *testing.T, suffix string) []boundedWaitTestSource {
+	t.Helper()
 	entries, err := os.ReadDir(".")
 	if err != nil {
-		t.Fatalf("cache/twotier: list test sources: %v", err)
+		t.Fatalf("cache/twotier: list sources: %v", err)
 	}
 	sources := make([]boundedWaitTestSource, 0, len(entries))
 	for _, entry := range entries {
 		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, "_test.go") {
+		if entry.IsDir() || !strings.HasSuffix(name, suffix) {
 			continue
 		}
 		data, readErr := os.ReadFile(name)
 		if readErr != nil {
-			t.Fatalf("cache/twotier: read test source %s: %v", name, readErr)
+			t.Fatalf("cache/twotier: read source %s: %v", name, readErr)
 		}
 		sources = append(sources, boundedWaitTestSource{name: name, data: data})
 	}
@@ -81,6 +87,64 @@ func TestL2StubHooksOnlyCallAllowedFunctions(t *testing.T) {
 			t.Errorf("cache/twotier: %s: L2 stub hook call to %s is outside the allow-list", call.position, call.callee)
 		}
 	}
+}
+
+// TestPackageSourcesCallNoPanicOrRecover keeps panic and recover out of the package and its tests; test workers stop with runtime.Goexit.
+func TestPackageSourcesCallNoPanicOrRecover(t *testing.T) {
+	t.Parallel()
+	for _, source := range readTwoTierSources(t, ".go") {
+		positions, err := panicRecoverCalls(source.name, source.data)
+		require.NoError(t, err)
+		for _, position := range positions {
+			t.Errorf("cache/twotier: %s: panic and recover are not allowed in this package; stop test workers with runtime.Goexit", position)
+		}
+	}
+}
+
+// panicRecoverCalls reports calls to the panic and recover builtins; the predeclared linter rules out shadowed names.
+func panicRecoverCalls(filename string, src []byte) ([]token.Position, error) {
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, filename, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("cache/twotier: parse source %s: %w", filename, err)
+	}
+	var positions []token.Position
+	ast.Inspect(file, func(node ast.Node) bool {
+		call, isCall := node.(*ast.CallExpr)
+		if !isCall {
+			return true
+		}
+		if name, isIdent := ast.Unparen(call.Fun).(*ast.Ident); isIdent && (name.Name == "panic" || name.Name == "recover") {
+			positions = append(positions, files.PositionFor(call.Pos(), false))
+		}
+		return true
+	})
+	return positions, nil
+}
+
+// TestPackageSourcesCallNoPanicOrRecoverFixtures plants calls in a deferred closure and a function body, and keeps lookalikes clean.
+func TestPackageSourcesCallNoPanicOrRecoverFixtures(t *testing.T) {
+	t.Parallel()
+	const source = `package twotier
+func planted() {
+	defer func() { _ = recover() }()
+	panic("planted")
+}
+func clean(s stub) {
+	runtime.Goexit()
+	s.panic()
+	_ = "recover()"
+}
+`
+	positions, err := panicRecoverCalls("fixture_test.go", []byte(source))
+	require.NoError(t, err)
+	require.Len(t, positions, 2)
+	for i, line := range [...]int{3, 4} {
+		require.Equal(t, "fixture_test.go", positions[i].Filename)
+		require.Equal(t, line, positions[i].Line)
+	}
+	_, err = panicRecoverCalls("broken_test.go", []byte("package"))
+	require.Error(t, err)
 }
 
 type l2HookCall struct {

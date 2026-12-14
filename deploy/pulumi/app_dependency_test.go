@@ -20,6 +20,7 @@ type dependencyMocks struct {
 	taskDeps []string
 	svcDeps  []string
 	calls    []dependencyCall
+	fail     map[string]error
 }
 
 type dependencyCall struct {
@@ -28,6 +29,7 @@ type dependencyCall struct {
 	inputs    resource.PropertyMap
 }
 
+// NewResource records mocked resource registrations, injects configured failures, and synthesizes outputs.
 func (m *dependencyMocks) NewResource(args pulumi.MockResourceArgs) (string, resource.PropertyMap, error) {
 	m.mu.Lock()
 	m.calls = append(m.calls, dependencyCall{
@@ -35,23 +37,40 @@ func (m *dependencyMocks) NewResource(args pulumi.MockResourceArgs) (string, res
 		name:      args.Name,
 		inputs:    args.Inputs,
 	})
+	failErr, shouldFail := m.fail[args.TypeToken]
+	if args.TypeToken == "aws:ecs/taskDefinition:TaskDefinition" {
+		m.taskDeps = append([]string(nil), args.RegisterRPC.GetDependencies()...)
+	}
+	if args.TypeToken == "aws:ecs/service:Service" {
+		m.svcDeps = append([]string(nil), args.RegisterRPC.GetDependencies()...)
+	}
 	m.mu.Unlock()
+
+	if shouldFail {
+		return "", resource.PropertyMap{}, failErr
+	}
+	return args.Name + "-id", mockResourceState(args), nil
+}
+
+// mockResourceState builds synthesized provider outputs for mocked AWS resources.
+func mockResourceState(args pulumi.MockResourceArgs) resource.PropertyMap {
 	state := args.Inputs.Copy()
 	state["arn"] = resource.NewStringProperty("arn:aws:mock:" + args.TypeToken + ":" + args.Name)
 	state["name"] = resource.NewStringProperty(args.Name)
-	if args.TypeToken == "aws:ecs/taskDefinition:TaskDefinition" {
-		m.mu.Lock()
-		m.taskDeps = append([]string(nil), args.RegisterRPC.GetDependencies()...)
-		m.mu.Unlock()
+	switch args.TypeToken {
+	case "aws:rds/instance:Instance":
+		state["address"] = resource.NewStringProperty(args.Name + ".db.example.invalid")
+		state["port"] = resource.NewNumberProperty(5432)
+	case "aws:elasticache/replicationGroup:ReplicationGroup":
+		state["primaryEndpointAddress"] = resource.NewStringProperty(args.Name + ".cache.example.invalid")
+	case "aws:lb/loadBalancer:LoadBalancer":
+		state["dnsName"] = resource.NewStringProperty(args.Name + ".lb.example.invalid")
+		state["zoneId"] = resource.NewStringProperty("ZALBMOCK")
 	}
-	if args.TypeToken == "aws:ecs/service:Service" {
-		m.mu.Lock()
-		m.svcDeps = append([]string(nil), args.RegisterRPC.GetDependencies()...)
-		m.mu.Unlock()
-	}
-	return args.Name + "-id", state, nil
+	return state
 }
 
+// find returns the first recorded resource registration matching typeToken.
 func (m *dependencyMocks) find(typeToken string) (dependencyCall, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -61,6 +80,39 @@ func (m *dependencyMocks) find(typeToken string) (dependencyCall, bool) {
 		}
 	}
 	return dependencyCall{}, false
+}
+
+// findAll returns every recorded resource registration matching typeToken.
+func (m *dependencyMocks) findAll(typeToken string) []dependencyCall {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	matched := make([]dependencyCall, 0, len(m.calls))
+	for _, call := range m.calls {
+		if call.typeToken == typeToken {
+			matched = append(matched, call)
+		}
+	}
+	return matched
+}
+
+// injectResourceFault forces synchronous RegisterResource failure when match returns true.
+func injectResourceFault(
+	ctx *pulumi.Context,
+	match func(*pulumi.ResourceTransformationArgs) bool,
+) error {
+	var faultParent pulumi.ResourceState
+	if err := ctx.RegisterComponentResource("test:fault:Parent", "fault-parent", &faultParent); err != nil {
+		return err
+	}
+	return ctx.RegisterStackTransformation(func(args *pulumi.ResourceTransformationArgs) *pulumi.ResourceTransformationResult {
+		if args.Type != "test:fault:Parent" && match(args) {
+			opts := make([]pulumi.ResourceOption, 0, len(args.Opts)+1)
+			opts = append(opts, args.Opts...)
+			opts = append(opts, pulumi.Parent(&faultParent))
+			return &pulumi.ResourceTransformationResult{Props: args.Props, Opts: opts}
+		}
+		return nil
+	})
 }
 
 func (m *dependencyMocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, error) {

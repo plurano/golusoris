@@ -1,6 +1,6 @@
 module github.com/golusoris/golusoris/hw/robotics
 
-go 1.27.4
+go 1.27.5
 
 require gobot.io/x/gobot/v2 v2.6.0
 
