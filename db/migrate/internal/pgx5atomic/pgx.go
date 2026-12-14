@@ -387,6 +387,7 @@ func (p *Postgres) execStatement(query []byte, statement []byte, offset int) err
 	return nil
 }
 
+// computeLineFromPos converts a PostgreSQL error position (1-based, in characters) in s to a line and column.
 func computeLineFromPos(s string, pos int) (line uint, col uint, ok bool) {
 	// replace crlf with lf
 	s = strings.ReplaceAll(s, "\r\n", "\n")
@@ -403,6 +404,7 @@ func computeLineFromPos(s string, pos int) (line uint, col uint, ok bool) {
 
 const newLine = '\n'
 
+// runesCount counts target in input.
 func runesCount(input []rune, target rune) int {
 	var count int
 	for _, r := range input {
@@ -413,6 +415,7 @@ func runesCount(input []rune, target rune) int {
 	return count
 }
 
+// runesLastIndex returns the index of the last target in input, or -1.
 func runesLastIndex(input []rune, target rune) int {
 	for i, r := range slices.Backward(input) {
 		if r == target {

@@ -31,6 +31,7 @@ import (
 // atomicOpt turns the atomic step on in a driver URL.
 const atomicOpt = "x-atomic-step=true"
 
+// TestHasAtomicStepMarker checks which migration bodies carry the atomic-step marker.
 func TestHasAtomicStepMarker(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -184,6 +185,7 @@ func checkTxControl(t *testing.T, cases []txControlCase) {
 	}
 }
 
+// TestCallContextsCarryDeadline checks that step and bookkeeping contexts always carry a deadline.
 func TestCallContextsCarryDeadline(t *testing.T) {
 	t.Parallel()
 	step := (*Postgres).atomicContext
@@ -217,6 +219,7 @@ func TestCallContextsCarryDeadline(t *testing.T) {
 	}
 }
 
+// TestComputeLineFromPosBounds checks that positions outside the text report not ok.
 func TestComputeLineFromPosBounds(t *testing.T) {
 	t.Parallel()
 	for _, pos := range []int{-3, 99} {
@@ -226,6 +229,7 @@ func TestComputeLineFromPosBounds(t *testing.T) {
 	}
 }
 
+// TestOpenParseErrorHidesURL checks that a URL parse error does not show the password.
 func TestOpenParseErrorHidesURL(t *testing.T) {
 	t.Parallel()
 	drv, err := (&Postgres{}).Open("pgx5://u:hunter2@%zz/db")
@@ -238,6 +242,7 @@ func TestOpenParseErrorHidesURL(t *testing.T) {
 	}
 }
 
+// TestComputeLineFromPos checks the line and column computed for PostgreSQL error positions.
 func TestComputeLineFromPos(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -273,6 +278,7 @@ BEGIN INSERT INTO version_log (version, dirty) VALUES (NEW.version, NEW.dirty); 
 CREATE TRIGGER log_version AFTER INSERT ON schema_migrations FOR EACH ROW EXECUTE FUNCTION log_version();
 `
 
+// resetDB opens dsn and recreates the migrations table with a trigger that logs every version row.
 func resetDB(t *testing.T, dsn string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("pgx/v5", dsn)
@@ -286,6 +292,7 @@ func resetDB(t *testing.T, dsn string) *sql.DB {
 	return db
 }
 
+// newMigrate builds a migrate instance over files on the atomic driver for dsn and query.
 func newMigrate(t *testing.T, dsn, query string, files fstest.MapFS) *migrate.Migrate {
 	t.Helper()
 	src, err := iofs.New(files, ".")
@@ -316,6 +323,7 @@ func driverURL(dsn, query string) string {
 	return u + "?" + query
 }
 
+// versionRow returns the single row of schema_migrations.
 func versionRow(t *testing.T, db *sql.DB) (int, bool) {
 	t.Helper()
 	var v int
@@ -326,6 +334,7 @@ func versionRow(t *testing.T, db *sql.DB) (int, bool) {
 	return v, dirty
 }
 
+// versionLog returns the logged version rows in insert order.
 func versionLog(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	rows, err := db.Query("SELECT version, dirty FROM version_log ORDER BY seq")
@@ -356,6 +365,7 @@ func versionLog(t *testing.T, db *sql.DB) string {
 	return strings.Join(out, " ")
 }
 
+// tableExists reports whether the named table exists.
 func tableExists(t *testing.T, db *sql.DB, name string) bool {
 	t.Helper()
 	var ok bool
@@ -374,6 +384,8 @@ func baseFiles() fstest.MapFS {
 	}
 }
 
+// TestAtomicStepIntegration runs marked and unmarked migrations through Up and checks each case's version rows and errors.
+//
 //nolint:paralleltest // cases share one container database in turn
 func TestAtomicStepIntegration(t *testing.T) {
 	dsn := atomicDSN(t)
@@ -418,6 +430,7 @@ func TestAtomicStepIntegration(t *testing.T) {
 	}
 }
 
+// must fails the test on a non-nil error.
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -425,6 +438,7 @@ func must(t *testing.T, err error) {
 	}
 }
 
+// checkErr checks that err matches want (no error when want is empty) and, when wantLine is set, the reported line.
 func checkErr(t *testing.T, err error, want string, wantLine uint) {
 	t.Helper()
 	if want == "" {
@@ -442,6 +456,7 @@ func checkErr(t *testing.T, err error, want string, wantLine uint) {
 	}
 }
 
+// TestAtomicStepDownAndForce checks Down to the nil version and Force under the atomic step, with the logged version rows.
 func TestAtomicStepDownAndForce(t *testing.T) {
 	t.Parallel()
 	dsn := atomicDSN(t)
@@ -469,6 +484,7 @@ func TestAtomicStepDownAndForce(t *testing.T) {
 	}
 }
 
+// TestAtomicSetVersionStashesNil checks which dirty versions SetVersion defers under the atomic step.
 func TestAtomicSetVersionStashesNil(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -519,6 +535,7 @@ func TestAtomicStepDownToNil(t *testing.T) {
 	}
 }
 
+// TestWithInstanceClosesConnOnTableError checks that a failed WithInstance releases its connection.
 func TestWithInstanceClosesConnOnTableError(t *testing.T) {
 	t.Parallel()
 	db, err := sql.Open("pgx/v5", atomicDSN(t))
@@ -544,6 +561,7 @@ type stallConn struct {
 	stalled *atomic.Bool
 }
 
+// Write passes b through until the connection stalls, then drops it and bounds the next read.
 func (c stallConn) Write(b []byte) (int, error) {
 	if !c.stalled.Load() {
 		return c.Conn.Write(b)
@@ -710,6 +728,7 @@ func TestAtomicStepRefusesMultiStatement(t *testing.T) {
 	}
 }
 
+// TestConfigFromURL checks the Config parsed from each supported query option.
 func TestConfigFromURL(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -740,6 +759,7 @@ func TestConfigFromURL(t *testing.T) {
 	}
 }
 
+// TestConfigFromURLRefuses checks the errors for invalid query options.
 func TestConfigFromURLRefuses(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -762,6 +782,7 @@ func TestConfigFromURLRefuses(t *testing.T) {
 	}
 }
 
+// parseConfig parses query as the options of a pgx5 URL.
 func parseConfig(t *testing.T, query string) (*Config, error) {
 	t.Helper()
 	purl, err := url.Parse("pgx5://u@h/db?" + query)

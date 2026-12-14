@@ -18,6 +18,7 @@ import (
 
 const atomicMarker = "-- migrate:atomic-step\n"
 
+// TestOpenAtomicStepRefusesOtherURLs checks that Open with AtomicStep refuses other drivers and an unparsable pgx5 URL.
 func TestOpenAtomicStepRefusesOtherURLs(t *testing.T) {
 	t.Parallel()
 	fsys := fstest.MapFS{"migrations/1_m.up.sql": {Data: []byte("SELECT 1;")}}
@@ -66,6 +67,7 @@ func TestAtomicStepThroughOpen(t *testing.T) {
 	}
 }
 
+// checkAtomicCase runs migration 2 of one atomicCase against table and checks the outcome the case expects.
 func checkAtomicCase(t *testing.T, dsn string, pool *pgxpool.Pool, table string, tc atomicCase) {
 	t.Helper()
 	fsys := fstest.MapFS{

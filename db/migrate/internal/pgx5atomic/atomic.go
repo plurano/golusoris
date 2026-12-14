@@ -265,6 +265,7 @@ func (l *lexer) escapeString() bool {
 	return l.pos < 2 || !isIdentCont(l.src[l.pos-2])
 }
 
+// skipQuoted moves past a literal quoted with q, honouring doubled quotes, backslash escapes when backslash is set, and continued literals.
 func (l *lexer) skipQuoted(q byte, backslash bool) error {
 	l.atStart = false
 	l.pos++
@@ -453,15 +454,18 @@ func (l *lexer) skipGap() error {
 	return nil
 }
 
+// isIdentStart reports a byte that can start an unquoted identifier.
 func isIdentStart(c byte) bool {
 	return c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 0x80
 }
 
+// isIdentPart reports a letter, underscore, digit or non-ASCII byte inside an unquoted identifier.
 func isIdentPart(c byte) bool { return isIdentStart(c) || isDigit(c) }
 
 // isIdentCont reports a byte that continues an unquoted identifier.
 func isIdentCont(c byte) bool { return isIdentPart(c) || c == '$' }
 
+// isDigit reports an ASCII digit.
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
 // atomicBatch builds the simple-protocol batch that runs body and writes
