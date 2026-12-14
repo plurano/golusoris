@@ -408,3 +408,85 @@ rules:
           - pattern-not-inside: |
               $G.SetLimit(...)
               ...
+
+  # ── credential in the request URL must not reach error text ─────────────────
+  # http.Client.Do, http.NewRequestWithContext and url.Parse return a *url.Error
+  # whose text repeats the whole request URL, and a retrying httpx/client repeats
+  # it a second time in an inner error. Where the URL holds a credential (a bot
+  # token in the path, a token in the query, a webhook URL that is itself the
+  # secret) wrapping that error with %w, returning it or calling .Error() on it
+  # puts the credential into logs and persisted records. Wrap it with
+  # internal/requesterr.Redact, which keeps errors.Is and drops the text.
+  #
+  # Adapted from the goenvoy rule of the same id (MIT, same author).
+  #
+  # What the rule decides, exactly: inside one function, a field whose name ends
+  # in api_key, password, passwd, secret, token or webhook_url (any case,
+  # underscore optional) reaches a request, and the error of that
+  # request's `http.NewRequestWithContext(...)` or `$CLIENT.Do(...)` call
+  # reaches fmt.Errorf, errors.Join, a return, or an .Error() call without
+  # passing through requesterr.Redact. A credential written only with a
+  # .Header.Set/.Add call, or only into a strings/bytes reader used as the body,
+  # never reaches the URL text and is not reported. Tests are not scanned.
+  #
+  # What it does not decide: Semgrep CE follows data inside one function only. A
+  # URL held in a plain parameter (`func do(ctx, target string)`), a field with
+  # another name, or one returned by a helper is not seen, nor is an error that
+  # leaves the function before the wrap and is wrapped by the caller. Only
+  # `http.NewRequestWithContext` is a request sink; `http.NewRequest`,
+  # `url.Parse` and `http.Get` are not. A redactor other than requesterr.Redact
+  # is not recognised and is reported. A field called `endpoint` mostly holds a
+  # public base URL, so one that holds a credential is not seen either.
+  - id: credential-url-in-do-error
+    languages: [go]
+    severity: ERROR
+    message: >-
+      This request URL carries a credential, and the error of http.Client.Do or
+      http.NewRequestWithContext repeats the URL; pass the error through
+      internal/requesterr.Redact before it is wrapped or returned.
+    paths:
+      exclude:
+        - "*_test.go"
+        - "/.config/hiss/testdata/"
+        - "/.config/hiss/semgrep/testdata/"
+    mode: taint
+    # Why: names the credential fields, not the query parameters, since services use parameter names no list guesses.
+    pattern-sources:
+      - patterns:
+          - pattern: $C.$FIELD
+          - metavariable-regex:
+              metavariable: $FIELD
+              regex: (?i)^\w*(api_?key|password|passwd|secret|token|webhook_?url)$
+    pattern-propagators:
+      - patterns:
+          - pattern: $P.Set($K, $V)
+          - pattern-not: $X.Header.Set(...)
+        from: $V
+        to: $P
+      - patterns:
+          - pattern: $P.Add($K, $V)
+          - pattern-not: $X.Header.Add(...)
+        from: $V
+        to: $P
+    # Why: a request body never reaches the url.Error text; Redact is the repository's one URL-free error.
+    pattern-sanitizers:
+      - pattern: strings.NewReader(...)
+      - pattern: bytes.NewReader(...)
+      - pattern: bytes.NewBufferString(...)
+      - pattern: requesterr.Redact(...)
+    pattern-sinks:
+      - patterns:
+          # Why: in a Semgrep Go pattern "=" also matches ":=".
+          - pattern-either:
+              - pattern-inside: |
+                  $RESP, $ERR = $CLIENT.Do(...)
+                  if $ERR != nil { ... }
+              - pattern-inside: |
+                  $REQ, $ERR = http.NewRequestWithContext(...)
+                  if $ERR != nil { ... }
+          - pattern-either:
+              - pattern: fmt.Errorf(..., $ERR, ...)
+              - pattern: errors.Join(..., $ERR, ...)
+              - pattern: return ..., $ERR
+              - pattern: return $ERR
+              - pattern: $ERR.Error()

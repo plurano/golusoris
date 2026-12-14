@@ -209,6 +209,126 @@ EOF
 git -C "$handler_assert_root" add .
 bash "$handler_assert_root/scripts/ci/semgrep-scan.sh" --root "$handler_assert_root" >/dev/null
 
+# credential-url-in-do-error: url.Error repeats the request URL, so a credential in it reaches the error text.
+# credential_case NAME fail|clean: plant one sender, its Send body read from stdin, and scan it.
+credential_case() {
+	local root
+	root="$(new_repo "credential-url-$1")"
+	{
+		printf '%s\n' 'package planted' '' 'import (' '	"context"' '	"fmt"' '	"net/http"' '	"net/url"' '	"strings"' '' \
+			'	"github.com/golusoris/golusoris/internal/requesterr"' ')' '' \
+			'type Sender struct {' '	client *http.Client' '	Token, APIKey, WebhookURL, Endpoint string' '}' '' \
+			'func (s *Sender) Send(ctx context.Context) error {'
+		cat
+		printf '%s\n' '	return resp.Body.Close()' '}'
+	} >"$root/sender.go"
+	git -C "$root" add .
+	if [[ "$2" == clean ]]; then
+		bash "$root/scripts/ci/semgrep-scan.sh" --root "$root" >/dev/null
+		return
+	fi
+	expect_semgrep_failure 'credential-url-in-do-error' bash "$root/scripts/ci/semgrep-scan.sh" --root "$root"
+}
+
+# Positive: a token in the URL path, the Do error wrapped.
+credential_case path fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", requesterr.Redact(err))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+EOF
+
+# Positive: a key in the query, the Do error returned bare.
+credential_case query fail <<'EOF'
+	query := url.Values{}
+	query.Set("key", s.APIKey)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/send?"+query.Encode(), strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", requesterr.Redact(err))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return err
+	}
+EOF
+
+# Positive: a webhook URL is itself the credential.
+credential_case webhook fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.WebhookURL, strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", requesterr.Redact(err))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+EOF
+
+# Positive: the new-request error repeats the URL too.
+credential_case new-request fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", requesterr.Redact(err))
+	}
+EOF
+
+# Negative: both errors pass through requesterr.Redact.
+credential_case redacted clean <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", requesterr.Redact(err))
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", requesterr.Redact(err))
+	}
+EOF
+
+# Negative: a token in a header is not in the URL text.
+credential_case header-only clean <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/send", strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Token)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+EOF
+
+# Negative: a token in the body is not in the URL text.
+credential_case body-only clean <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/send", strings.NewReader("token="+s.Token))
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+EOF
+
+# Boundary: a public base URL in a field called Endpoint is no credential.
+credential_case public-endpoint clean <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Endpoint+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("post: %w", err)
+	}
+EOF
+
 symlink_root="$(new_repo symlink)"
 mkdir -p "$suite_root/outside"
 write_clean_go "$suite_root/outside"
