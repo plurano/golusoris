@@ -32,6 +32,10 @@ const atomicStepSetting = "migrate.atomic_step"
 // longer holds the version.
 const atomicGuardText = "atomic step guard: migrate.atomic_step lost, body reset it or ended its transaction early"
 
+// atomicRowGuardText leads the error the batch raises when the clean version
+// write left no matching row, for example because a rule or trigger dropped it.
+const atomicRowGuardText = "atomic step guard: clean version row missing after the write"
+
 // defaultStepTimeout bounds one migration body or atomic batch when
 // x-statement-timeout is unset; a longer body sets x-statement-timeout.
 const defaultStepTimeout = time.Hour
@@ -466,20 +470,25 @@ func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 // leaves that dirty row committed; a plain failure rolls it back with the rest.
 // A guard statement before the clean write fails the batch unless the setting
 // still holds version, so a body that resets it rolls back whole and an early
-// end keeps the committed dirty row. It returns the batch and the rune length
-// of the prefix before body, for error positions.
+// end keeps the committed dirty row. A last check fails the batch unless the
+// clean row is there (no row for a nil version), so a rule or trigger that
+// drops the clean write rolls the body back instead of committing it without
+// a version row. Both guards cast text that reads the setting, so PostgreSQL
+// cannot fold the cast at plan time and raise it whatever WHERE says. It
+// returns the batch and the rune length of the prefix before body, for
+// error positions.
 func (p *Postgres) atomicBatch(body string, version int) (string, int) {
 	table := quoteIdentifier(p.config.migrationsSchemaName) + `.` + quoteIdentifier(p.config.migrationsTableName)
 	prefix := fmt.Sprintf("SELECT set_config('%s', '%d', true);\nDELETE FROM %s;\nINSERT INTO %s (version, dirty) VALUES (%d, true);\n",
 		atomicStepSetting, version, table, table, version)
 	// As in writeVersion, a clean nil version keeps no row.
-	suffix := fmt.Sprintf("\n;\nSELECT CAST('%[1]s: ' || coalesce(current_setting('%[2]s', true), 'unset') AS int) WHERE current_setting('%[2]s', true) IS DISTINCT FROM '%[3]d';\nTRUNCATE %[4]s;\nINSERT INTO %[4]s (version, dirty) SELECT %[3]d, false WHERE %[3]d >= 0;",
-		atomicGuardText, atomicStepSetting, version, table)
+	suffix := fmt.Sprintf("\n;\nSELECT CAST('%[1]s: ' || coalesce(current_setting('%[2]s', true), 'unset') AS int) WHERE current_setting('%[2]s', true) IS DISTINCT FROM '%[3]d';\nTRUNCATE %[4]s;\nINSERT INTO %[4]s (version, dirty) SELECT %[3]d, false WHERE %[3]d >= 0;\nSELECT CAST('%[5]s: ' || coalesce(current_setting('%[2]s', true), 'unset') AS int) WHERE NOT (CASE WHEN %[3]d >= 0 THEN EXISTS (SELECT 1 FROM %[4]s WHERE version = %[3]d AND NOT dirty) ELSE NOT EXISTS (SELECT 1 FROM %[4]s) END);",
+		atomicGuardText, atomicStepSetting, version, table, atomicRowGuardText)
 	return prefix + body + suffix, len([]rune(prefix))
 }
 
 // runAtomic runs body and the clean version write for version in one
-// implicit transaction, then reads the version row back.
+// implicit transaction, then reads the version row back as a second check.
 func (p *Postgres) runAtomic(body []byte, version int) error {
 	if kw, err := topLevelTxControl(string(body)); err != nil {
 		return database.Error{OrigErr: err, Err: "atomic step refused", Query: body}

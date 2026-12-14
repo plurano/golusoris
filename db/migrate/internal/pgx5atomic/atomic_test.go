@@ -657,15 +657,25 @@ func TestAtomicBatchRuntimeGuard(t *testing.T) {
 	}
 }
 
-// TestAtomicBatchReadBack drives a body the guard passes that drops the clean
-// write: runAtomic's read-back must refuse it.
-func TestAtomicBatchReadBack(t *testing.T) {
+// TestAtomicBatchRowGuard drives a body the setting guard passes that drops the
+// clean write: the row guard must fail the batch and roll the body back, so no
+// rule survives and the version row stays as it was.
+func TestAtomicBatchRowGuard(t *testing.T) {
 	t.Parallel()
-	p, _ := openGuardDriver(t)
+	p, db := openGuardDriver(t)
 	rule := "CREATE RULE keep_clean_out AS ON INSERT TO schema_migrations DO INSTEAD NOTHING;"
-	var dbErr database.Error
-	if err := p.runAtomic([]byte(rule), 2); !errors.As(err, &dbErr) || !errors.Is(dbErr.OrigErr, ErrAtomicStepTransactionControl) || !strings.Contains(dbErr.Err, "ended its transaction early") {
-		t.Fatalf("read-back err = %v, want %v", err, ErrAtomicStepTransactionControl)
+	if err := p.runAtomic([]byte(rule), 2); err == nil || !strings.Contains(err.Error(), atomicRowGuardText) {
+		t.Fatalf("runAtomic err = %v, want %q", err, atomicRowGuardText)
+	}
+	var rules int
+	if err := db.QueryRow("SELECT count(*) FROM pg_rules WHERE rulename = 'keep_clean_out'").Scan(&rules); err != nil {
+		t.Fatal(err)
+	}
+	if rules != 0 {
+		t.Fatal("rule keep_clean_out exists: the row guard did not roll the body back")
+	}
+	if v, dirty := versionRow(t, db); v != 1 || dirty {
+		t.Fatalf("version after the row guard = (%d, %v), want (1, false)", v, dirty)
 	}
 }
 
