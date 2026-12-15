@@ -13,10 +13,9 @@ directly: `github.com/golusoris/golusoris/hw/robotics`.
 ## API
 
 ```go
-master := robotics.NewMaster()                 // wraps gobot.Manager
+master := robotics.NewMaster()                 // owns a gobot.Robots collection
 master.AddRobot(robotics.NewRobot("name", workFn))
-master.Start()                                 // blocks until os.Interrupt, not Stop
-master.Stop()
+return master.Start()                         // stops robots on os.Interrupt
 
 // re-exports so callers need no direct gobot import:
 type Robot = gobot.Robot
@@ -26,7 +25,7 @@ type Device = gobot.Device
 
 ## Why gobot.io/x/gobot/v2
 
-Single API across many hardware adapters (Firmata, GPIO, drone SDKs); `Manager` lifecycle (add robots → Start/Stop) maps cleanly onto wrapper.
+Single API across many hardware adapters (Firmata, GPIO, drone SDKs). `Master` owns the interrupt subscription and rolls back attempted robots on startup failure.
 
 ## Notes
 

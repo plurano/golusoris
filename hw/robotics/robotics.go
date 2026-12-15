@@ -14,39 +14,80 @@
 //	master.AddRobot(robotics.NewRobot("my-robot", func() {
 //	    // robot work function
 //	}))
-//	master.Start()
+//	return master.Start()
 package robotics
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"slices"
 
 	"gobot.io/x/gobot/v2"
 )
 
-// Master wraps gobot.Manager for managing multiple robots.
+// Master manages a collection of robots. Its zero value has no robots.
 type Master struct {
-	m *gobot.Manager
+	registered *gobot.Robots
 }
 
-// NewMaster creates a new gobot Manager.
+// NewMaster creates an empty master.
 func NewMaster() *Master {
-	return &Master{m: gobot.NewManager()}
+	return &Master{registered: &gobot.Robots{}}
 }
 
-// AddRobot registers a robot with the master.
-func (m *Master) AddRobot(r *gobot.Robot) { m.m.AddRobot(r) }
+// AddRobot registers each non-nil robot pointer once, before Start.
+func (m *Master) AddRobot(r *gobot.Robot) {
+	if r == nil || slices.Contains(m.robots(), r) {
+		return
+	}
+	if m.registered == nil {
+		m.registered = &gobot.Robots{}
+	}
+	*m.registered = append(*m.registered, r)
+}
 
-// Start starts all registered robots, then blocks until the process receives os.Interrupt; Stop does not unblock it.
+// robots lets an empty master start and stop without mutating its registration list.
+func (m *Master) robots() gobot.Robots {
+	if m.registered == nil {
+		return nil
+	}
+	return *m.registered
+}
+
+// Start runs the robots until os.Interrupt. Stop alone does not unblock it.
+// On startup failure it stops every robot whose startup was attempted.
 func (m *Master) Start() error {
-	if err := m.m.Start(); err != nil {
+	// Gobot's Manager subscribes after startup and never releases its subscription.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+
+	robots := m.robots()
+	for i, robot := range robots {
+		if err := robot.Start(false); err != nil {
+			if stopErr := stopRobots(robots[:i+1]); stopErr != nil {
+				err = errors.Join(err, stopErr)
+			}
+			return fmt.Errorf("robotics: start: %w", err)
+		}
+	}
+	<-interrupt
+	if err := robots.Stop(); err != nil {
 		return fmt.Errorf("robotics: start: %w", err)
 	}
 	return nil
 }
 
-// Stop stops the master and all robots.
+// Stop stops all registered robots.
 func (m *Master) Stop() error {
-	if err := m.m.Stop(); err != nil {
+	return stopRobots(m.robots())
+}
+
+// stopRobots keeps shutdown errors identifiable during startup rollback.
+func stopRobots(robots gobot.Robots) error {
+	if err := robots.Stop(); err != nil {
 		return fmt.Errorf("robotics: stop: %w", err)
 	}
 	return nil
