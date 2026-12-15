@@ -292,6 +292,17 @@ credential_case no-if-block fail <<'EOF'
 	}
 EOF
 
+# Positive: the Do error is returned unconditionally, outside any if block.
+credential_case unconditional-return fail <<'EOF'
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
+	if err != nil {
+		return requesterr.Redact(err)
+	}
+	resp, err := s.client.Do(req)
+	_ = resp
+	return err
+EOF
+
 # Positive: the new-request error leaves without an if block.
 credential_case new-request-no-if-block fail <<'EOF'
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.example.invalid/bot"+s.Token+"/send", strings.NewReader("{}"))
