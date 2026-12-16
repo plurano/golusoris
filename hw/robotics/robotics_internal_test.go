@@ -68,9 +68,15 @@ func interruptDuringStartup(t *testing.T, finalizeErr error) error {
 	defer cancel()
 	m := NewMaster()
 	worked := make(chan struct{})
-	worker := NewRobot("worker-bot", func() { close(worked) })
+	fromWork := &recordingConn{}
+	worker := NewRobot("worker-bot", func() {
+		m.AddRobot(gobot.NewRobot("from-work", []Connection{fromWork}))
+		close(worked)
+	})
 	m.AddRobot(worker)
+	late := &recordingConn{}
 	last := &recordingConn{finalizeErr: finalizeErr, connect: func() error {
+		m.AddRobot(gobot.NewRobot("late", []Connection{late}))
 		select {
 		case <-guard:
 			return nil
@@ -94,6 +100,8 @@ func interruptDuringStartup(t *testing.T, finalizeErr error) error {
 			t.Fatal("worker still running after interrupt")
 		}
 		last.checkCalls(t, 1, 1)
+		late.checkCalls(t, 0, 1)
+		fromWork.checkCalls(t, 0, 1)
 		return err
 	case <-ctx.Done():
 		interruptSelf(t)
@@ -221,5 +229,20 @@ func TestMasterNilRobot(t *testing.T) {
 	m.AddRobot(nil)
 	if err := m.Stop(); err != nil {
 		t.Fatalf("Stop() after nil registration = %v", err)
+	}
+}
+
+// TestMasterComparableCopiesShare keeps Master comparable and its copies on one registration list, as with gobot.Manager.
+func TestMasterComparableCopiesShare(t *testing.T) {
+	t.Parallel()
+	m := NewMaster()
+	c := *m
+	if c != *m {
+		t.Fatal("a Master copy does not compare equal to its source")
+	}
+	r := NewRobot("shared", nil)
+	c.AddRobot(r)
+	if got := m.robots(); len(got) != 1 || got[0] != r {
+		t.Fatalf("source robots = %v, want the robot added through its copy", got)
 	}
 }

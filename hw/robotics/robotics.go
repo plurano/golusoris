@@ -23,41 +23,51 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"sync"
 
 	"gobot.io/x/gobot/v2"
 )
 
-// Master manages a collection of robots. Its zero value has no robots.
+// Master manages a collection of robots. Its zero value has no robots; copies share registrations.
 type Master struct {
 	registered *gobot.Robots
 }
+
+// registrations guards every Master's list; a package lock keeps Master comparable and its zero value usable.
+var registrations sync.Mutex
 
 // NewMaster creates an empty master.
 func NewMaster() *Master {
 	return &Master{registered: &gobot.Robots{}}
 }
 
-// AddRobot registers each non-nil robot pointer once, before Start.
+// AddRobot registers each non-nil robot pointer once. It is safe to call while Start runs.
 func (m *Master) AddRobot(r *gobot.Robot) {
-	if r == nil || slices.Contains(m.robots(), r) {
+	if r == nil {
 		return
 	}
+	registrations.Lock()
+	defer registrations.Unlock()
 	if m.registered == nil {
 		m.registered = &gobot.Robots{}
 	}
-	*m.registered = append(*m.registered, r)
+	if !slices.Contains(*m.registered, r) {
+		*m.registered = append(*m.registered, r)
+	}
 }
 
-// robots lets an empty master start and stop without mutating its registration list.
+// robots copies the registrations so Start and Stop never share a backing array with AddRobot.
 func (m *Master) robots() gobot.Robots {
+	registrations.Lock()
+	defer registrations.Unlock()
 	if m.registered == nil {
 		return nil
 	}
-	return *m.registered
+	return slices.Clone(*m.registered)
 }
 
-// Start runs the robots until os.Interrupt. Stop alone does not unblock it.
-// On startup failure it stops every robot whose startup was attempted.
+// Start runs the robots until os.Interrupt, then stops every robot registered by then.
+// Stop alone does not unblock it. On startup failure it stops every robot whose startup was attempted.
 func (m *Master) Start() error {
 	// Gobot's Manager subscribes after startup and never releases its subscription.
 	interrupt := make(chan os.Signal, 1)
@@ -74,6 +84,8 @@ func (m *Master) Start() error {
 		}
 	}
 	<-interrupt
+	// Gobot's Manager also stopped robots registered while startup ran.
+	robots = m.robots()
 	if err := robots.Stop(); err != nil {
 		return fmt.Errorf("robotics: start: %w", err)
 	}
