@@ -39,7 +39,8 @@ chromedp PATH lookup.
 Start-up budget = `LaunchTimeout` (default: max of `Timeout`, 60s), apart from
 per-render `Timeout`. Cold Chrome start reads ~250 MB before first tab answers;
 slow CI disks need 15-25 s. Default pipe transport, no debugging port; launch
-deadline cancels browser + allocator, waits for process cleanup. Launch error
+deadline cancels browser + allocator, waits for process cleanup. chromedp start
+limit (30 s, pipe mode) off: `LaunchTimeout` sole bound. Launch error
 carries last 4 KiB of Chrome output, or says Chrome printed nothing.
 Spent `LaunchTimeout` -> fail without starting Chrome.
 
