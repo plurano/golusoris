@@ -39,6 +39,7 @@ import (
 
 	"github.com/golusoris/golusoris/core/clock"
 	"github.com/golusoris/golusoris/core/validate"
+	"github.com/golusoris/golusoris/internal/requesterr"
 )
 
 // Status is the delivery outcome.
@@ -323,13 +324,14 @@ func (d *Dispatcher) saveDelivery(ctx context.Context, del *Delivery) error {
 	return nil
 }
 
+// post sends one signed delivery attempt and returns the status code; its errors never repeat the URL.
 func (d *Dispatcher) post(ctx context.Context, endpointURL, deliveryID, event, sig string, body []byte) (int, error) {
 	if err := validateEndpointURL(endpointURL, d.opts); err != nil {
 		return 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(body))
 	if err != nil {
-		return 0, fmt.Errorf("build request: %w", err)
+		return 0, fmt.Errorf("build request: %w", requesterr.Redact(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(d.opts.SignHeader, "sha256="+sig)
@@ -338,7 +340,7 @@ func (d *Dispatcher) post(ctx context.Context, endpointURL, deliveryID, event, s
 
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("send request: %w", requesterr.Redact(err, errNonPublicAddress))
 	}
 	// The endpoint has already answered with resp.StatusCode. Failing to
 	// close the (unread) body is not a delivery failure and must not turn an
@@ -365,10 +367,11 @@ func newHTTPClient(opts Options) *http.Client {
 	}
 }
 
+// validateEndpointURL accepts HTTPS URLs, and HTTP ones when opts allow them, without user information.
 func validateEndpointURL(rawURL string, opts Options) error {
 	parsed, err := url.ParseRequestURI(rawURL)
 	if err != nil {
-		return fmt.Errorf("webhooks/out: invalid endpoint URL: %w", err)
+		return fmt.Errorf("webhooks/out: invalid endpoint URL: %w", requesterr.Redact(err))
 	}
 	if parsed.User != nil || parsed.Hostname() == "" {
 		return errors.New("webhooks/out: endpoint URL must have a host and no user information")
@@ -382,11 +385,15 @@ func validateEndpointURL(rawURL string, opts Options) error {
 	return fmt.Errorf("webhooks/out: endpoint URL scheme %q is not allowed", parsed.Scheme)
 }
 
+// errNonPublicAddress marks a dial refused because the host resolved to a non-public address.
+var errNonPublicAddress = errors.New("webhooks/out: endpoint resolved to non-public address")
+
 type publicDialer struct {
 	resolver *net.Resolver
 	dialer   *net.Dialer
 }
 
+// dialContext resolves the host and dials it only when every address is public.
 func (d *publicDialer) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -402,7 +409,7 @@ func (d *publicDialer) dialContext(ctx context.Context, network, address string)
 	}
 	for _, addressIP := range addresses {
 		if !addressIP.IsGlobalUnicast() || addressIP.IsPrivate() {
-			return nil, fmt.Errorf("webhooks/out: endpoint resolved to non-public address %s", addressIP)
+			return nil, fmt.Errorf("%w %s", errNonPublicAddress, addressIP)
 		}
 	}
 	var dialErr error
