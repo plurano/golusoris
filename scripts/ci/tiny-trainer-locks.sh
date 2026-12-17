@@ -17,17 +17,14 @@ MAX_DOCKERFILE_LINES=256
 AUDIT_PYTHON_VERSION=3.11.16
 # Per-context upload cutoffs keep --check reproducible; scripts/ci/regenerate.py moves one
 # to the regen time minus the Renovate minimumReleaseAge when Renovate changes that context's pins.
-GEMMA_LOCK_EXCLUDE_NEWER=2026-11-22T00:41:02Z
-LITERT_LOCK_EXCLUDE_NEWER=2026-10-20T00:00:00Z
+GEMMA_LOCK_EXCLUDE_NEWER=2026-12-14T08:00:55Z
+LITERT_LOCK_EXCLUDE_NEWER=2026-12-14T08:00:55Z
 SIDECAR_LOCK_EXCLUDE_NEWER=2026-10-17T00:00:00Z
 AUDIT_LOCK_EXCLUDE_NEWER=2026-12-03T07:13:06Z
 LOCK_TARGETS=(ai/tiny/trainers/gemma ai/tiny/trainers/litert ai/tiny/serve/tflite/sidecar)
 LOCK_CUTOFF_NAMES=(GEMMA_LOCK_EXCLUDE_NEWER LITERT_LOCK_EXCLUDE_NEWER SIDECAR_LOCK_EXCLUDE_NEWER)
-# certifi below 2026.10.19 trusts compromised emSign roots (PYSEC-2026-4320); only certifi and filelock move past a lock's cutoff.
+# certifi below 2026.10.19 trusts compromised emSign roots (PYSEC-2026-4320); only certifi moves past a lock's cutoff.
 LOCK_CERTIFI_EXCLUDE_NEWER=certifi=2026-10-21T00:00:00Z
-# filelock below 4.3.0 carries known vulnerabilities (pip-audit flagged 4.2.12 in the gemma lock);
-# drop this variable and its flag once GEMMA_LOCK_EXCLUDE_NEWER passes 2026-12-03T07:13:06Z.
-LOCK_FILELOCK_EXCLUDE_NEWER=filelock=2026-12-03T07:13:06Z
 tiny_trainer_lock_tmp=
 
 cleanup_lock_tmp() {
@@ -37,7 +34,7 @@ cleanup_lock_tmp() {
 }
 
 # Compile a hashed requirements.lock with uv in the pinned UV_IMAGE container from $1 (requirements.in source)
-# for $2 (Python version) in $3 (work directory) at $4 (--exclude-newer cutoff), moving only certifi and filelock past the cutoff.
+# for $2 (Python version) in $3 (work directory) at $4 (--exclude-newer cutoff), moving only certifi past the cutoff.
 compile_lock() {
 	local source="$1"
 	local python_version="$2"
@@ -54,7 +51,6 @@ compile_lock() {
 		--workdir /src \
 		"$UV_IMAGE" uv pip compile --quiet --generate-hashes --no-emit-index-url \
 		--exclude-newer "$cutoff" --exclude-newer-package "$LOCK_CERTIFI_EXCLUDE_NEWER" \
-		--exclude-newer-package "$LOCK_FILELOCK_EXCLUDE_NEWER" \
 		--python-version "$python_version" --output-file requirements.lock requirements.in
 }
 

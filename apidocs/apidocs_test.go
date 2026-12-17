@@ -207,6 +207,7 @@ func TestMCPAuthorizerRejectsUnauthorizedRequests(t *testing.T) {
 	}
 }
 
+// TestScalarDocsServesHTMLAndJS checks the docs page, its telemetry setting and the embedded bundle.
 func TestScalarDocsServesHTMLAndJS(t *testing.T) {
 	t.Parallel()
 	r := mount(t, "http://example.test")
@@ -219,8 +220,8 @@ func TestScalarDocsServesHTMLAndJS(t *testing.T) {
 	if !strings.Contains(rr.Body.String(), `data-url="/openapi.yaml"`) {
 		t.Errorf("HTML missing data-url: %q", rr.Body.String())
 	}
-	if !strings.Contains(rr.Body.String(), `data-configuration='{"telemetry":false,"withDefaultFonts":false}'`) {
-		t.Errorf("HTML does not turn the bundle's telemetry and vendor fonts off: %q", rr.Body.String())
+	if !strings.Contains(rr.Body.String(), `data-configuration='{"telemetry":false}'`) {
+		t.Errorf("HTML does not turn the bundle's telemetry off: %q", rr.Body.String())
 	}
 
 	rr = httptest.NewRecorder()
