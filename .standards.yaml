@@ -66,10 +66,6 @@ exceptions:
     path: .github/workflows/ci.yml
     reason: "Category A, 90 days from 2026-10-18, renewed after re-review: Build owns the all-module Go cache save that lint, gosec, vuln, test, module-sweep, allocation-budget, core-skew, fault-recovery, release-binaries and apidiff restore, so they need it; every job stops a draft in its first step and ci-success, the required aggregate, needs them all under always(). The pinned engine reads no always() (without this entry it reports each of those jobs as skippable on a draft, measured 2026-10-18). Closed by cordanaLLM/praetor#1368."
     expires: "2027-01-16"
-  - rule: api-compatibility
-    path: testutil/pact/go.mod
-    reason: "Category B, 3 days from 2026-12-15, renewed while cordanaLLM/praetor#1907 and its fix cordanaLLM/praetor#2040 stay open: Go 1.27.4 (CVE-2026-97038 fix) scans every lib-like file under a cgo -L directory it treats as local; pact-go passes -L/tmp and the pinned compare step leaves TMPDIR on /tmp, so go list -export fails on its own /tmp/go-build archives. Ends when the engine compare step exports TMPDIR off /tmp (cordanaLLM/praetor#1907) and the next readopt drops this entry."
-    expires: "2026-12-18"
 # Style-rule exclusions for the praetor documentation gate (make docs-lint); the
 # private-link rule still reads every Markdown file.
 documentation:
