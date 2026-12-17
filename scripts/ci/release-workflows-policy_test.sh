@@ -388,6 +388,7 @@ check_release_please_workflow() {
 	python3 -B -c "$release_please_caller_check" "$workflow" || return 1
 }
 
+# Refuse a release-please config that breaks the tagging, draft or package-scope contract.
 check_release_please_config() {
 	local config="$1"
 	python3 -B - "$config" <<'PY' || return 1
@@ -408,6 +409,9 @@ if config.get("include-component-in-tag") is not False:
     problems.append("top-level include-component-in-tag must be false")
 if packages["."].get("draft") is not True:
     problems.append("root package draft must be true for the GoReleaser draft")
+# Why: core is its own module and release; a core-only commit must not bump the root version.
+if "core" not in packages["."].get("exclude-paths", []):
+    problems.append("root package must exclude core from its commits")
 if packages["core"].get("draft") is not True:
     problems.append("core package draft must be true so core tags never take releases/latest")
 core = packages.get("core", {})
@@ -731,6 +735,15 @@ with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
 expect_failure 'root package draft must be true' \
+	check_release_please_tagging "$negative_config" "$release_please"
+python3 -B -c 'import json,sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    c = json.load(src)
+del c["packages"]["."]["exclude-paths"]
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    json.dump(c, dst)' \
+	"$release_please_config" "$negative_config"
+expect_failure 'root package must exclude core from its commits' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:

@@ -46,7 +46,7 @@ stay in root module and import core.
  `go.uber.org/fx/fxtest` directly, not `testutil/`.
 - **Every package is listed in `capabilities.yaml`** with
  `module: github.com/golusoris/golusoris/core`; root drift test enforces it.
-- **Release together.** Tag `core/vX.Y.Z` and `vX.Y.Z` on same commit;  root `go.mod` requires matching `core` version (in-repo `replace` for dev).
+- **Own release line.** `core/vX.Y.Z` and `vX.Y.Z` version apart; core-only commit never bumps root (`exclude-paths` in `release-please-config.json`). Root `go.mod` requires released `core` version (in-repo `replace` for dev).
 
 ## Developing
 
