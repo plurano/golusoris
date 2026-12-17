@@ -17,7 +17,7 @@ from typing import NamedTuple
 
 import workflow_actor_policy
 
-MIRROR = "./.github/actions/docker-hub-mirror"
+MIRROR = "plurano/horistes/actions/docker-hub-mirror"
 CHECKOUT = "actions/checkout"
 # Actions that pull images from Docker Hub when they run (binfmt, BuildKit, build bases).
 PULLING_ACTIONS = frozenset(

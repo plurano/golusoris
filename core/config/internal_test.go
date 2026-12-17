@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/knadh/koanf/providers/file"
 )
 
 func TestParserFor_yaml(t *testing.T) {
@@ -187,7 +185,7 @@ func TestReload_LogsFailureThroughOptionsLogger(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c.reload(path, file.Provider(path))
+	c.reload(path)
 	if got := c.k.Int("x"); got != 2 {
 		t.Errorf("after valid reload x = %d, want 2", got)
 	}
@@ -199,7 +197,7 @@ func TestReload_LogsFailureThroughOptionsLogger(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c.reload(path, file.Provider(path))
+	c.reload(path)
 	if !strings.Contains(buf.String(), "config: reload failed") {
 		t.Errorf("invalid reload logged %q, want a reload-failed record", buf.String())
 	}
@@ -227,7 +225,7 @@ func TestReloadKeepsSecretPrecedence(t *testing.T) {
 	if err = os.WriteFile(path, []byte("token: file-again\nlevel: 2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c.reload(path, file.Provider(path))
+	c.reload(path)
 	if got := c.k.String("token"); got != "secret" {
 		t.Fatalf("token after reload = %q, want secret", got)
 	}

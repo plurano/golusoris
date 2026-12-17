@@ -66,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Configure Docker Hub mirror
-        uses: ./.github/actions/docker-hub-mirror
+        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
 
       - uses: ./.github/actions/setup-go
 
@@ -165,7 +165,7 @@ jobs:
           version: '0.13.8'
 
       - name: Configure Docker Hub mirror
-        uses: ./.github/actions/docker-hub-mirror
+        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
 
       - name: Resolve and validate immutable version
         id: version
