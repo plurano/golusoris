@@ -175,11 +175,13 @@ func startupError(err error, launchTimeout time.Duration) error {
 	return err
 }
 
+// allocatorOptions builds the browser launch options and hands start-up timing to the launch context.
 func allocatorOptions(opts Options, output *outputTail) []chromedp.ExecAllocatorOption {
 	allocOpts := chromedp.DefaultExecAllocatorOptions[:]
 	allocOpts = append(allocOpts,
 		chromedp.Headless,
 		chromedp.CombinedOutput(output),
+		chromedp.StartTimeout(0), // LaunchTimeout alone bounds start-up; chromedp's own limit is 30 s.
 	)
 	if opts.NoSandbox {
 		allocOpts = append(allocOpts, chromedp.NoSandbox)
