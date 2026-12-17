@@ -41,16 +41,16 @@ the bounded framework default is not suitable.
   <script
     id="api-reference"
     data-url="/openapi.json"
-    data-configuration='{"telemetry":false,"withDefaultFonts":false}'></script>
+    data-configuration='{"telemetry":false}'></script>
   <script src="/docs/scalar.js"></script>
 </body>
 </html>
 ```
 
-The shipped handler serves the embedded bundle and turns off the two settings
-that reach outside: `telemetry` (on by default from v1.73) and the default
-fonts, which load from `fonts.scalar.com`. The page uses system fonts and
-contacts no outside host; `TestServedPageContactsNoOutsideHost` renders it in
+The shipped handler serves the embedded bundle and turns off `telemetry`, which
+is on by default from v1.73. The bundle itself uses system fonts; since v1.87 it
+no longer loads web fonts and ignores `withDefaultFonts`. The page contacts no
+outside host; `TestServedPageContactsNoOutsideHost` renders it in
 Chrome and reads the network log to prove it.
 
 ## Links
