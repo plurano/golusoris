@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# testcontainers/testcontainers-go — v0.44.0 snapshot
+# testcontainers/testcontainers-go — v0.45.0 snapshot
 
-Pinned: **v0.44.0**
-Source: [tagged source](https://github.com/testcontainers/testcontainers-go/tree/v0.44.0)
+Pinned: **v0.45.0**
+Source: [tagged source](https://github.com/testcontainers/testcontainers-go/tree/v0.45.0)
 Docs: [Testcontainers for Go](https://golang.testcontainers.org)
 
 ## PostgreSQL
@@ -102,4 +102,4 @@ non-empty name.
 
 ## Links
 
-- [Package documentation](https://pkg.go.dev/github.com/testcontainers/testcontainers-go@v0.44.0)
+- [Package documentation](https://pkg.go.dev/github.com/testcontainers/testcontainers-go@v0.45.0)
