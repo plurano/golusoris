@@ -1,0 +1,4 @@
+# Depth evidence for core/v0.13.0: one row per user-visible core commit.
+# base: core/v0.12.5
+# Proof against untagged main 12b095d7; module target v0.12.6-0.20261214235531-12b095d7580a from proxy.golang.org; consumer module example.com/cfgconsumer, log below.
+12b095d	1682	go test -count=1 -v -run '^TestE2E_1682$' . (consumer module); upgrade.log carries the run log	PASS	
