@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# Scalar API reference UI — v1.79.0 snapshot
+# Scalar API reference UI — v1.87.1 snapshot
 
-Pinned: **v1.79.0**
-Source: [published package v1.79.0](https://www.npmjs.com/package/@scalar/api-reference/v/1.79.0)
+Pinned: **v1.87.1**
+Source: [published package v1.87.1](https://www.npmjs.com/package/@scalar/api-reference/v/1.87.1)
 Used via: `apidocs/embed/scalar.js`; version authority is
 `apidocs/embed/SCALAR_VERSION` and the bundle header.
 
@@ -41,19 +41,19 @@ the bounded framework default is not suitable.
   <script
     id="api-reference"
     data-url="/openapi.json"
-    data-configuration='{"telemetry":false,"withDefaultFonts":false}'></script>
+    data-configuration='{"telemetry":false}'></script>
   <script src="/docs/scalar.js"></script>
 </body>
 </html>
 ```
 
-The shipped handler serves the embedded bundle and turns off the two settings
-that reach outside: `telemetry` (on by default from v1.73) and the default
-fonts, which load from `fonts.scalar.com`. The page uses system fonts and
-contacts no outside host; `TestServedPageContactsNoOutsideHost` renders it in
+The shipped handler serves the embedded bundle and turns off `telemetry`, which
+is on by default from v1.73. The bundle itself uses system fonts; since v1.87 it
+no longer loads web fonts and ignores `withDefaultFonts`. The page contacts no
+outside host; `TestServedPageContactsNoOutsideHost` renders it in
 Chrome and reads the network log to prove it.
 
 ## Links
 
-- [Published package](https://www.npmjs.com/package/@scalar/api-reference/v/1.79.0)
+- [Published package](https://www.npmjs.com/package/@scalar/api-reference/v/1.87.1)
 - [Scalar documentation](https://guides.scalar.com/scalar/scalar-api-references)
