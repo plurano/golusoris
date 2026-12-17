@@ -127,6 +127,7 @@ Sentinel errors: `ErrUnsupportedType`, `ErrImageTooLarge` (strip);
  regardless, so `Reader` with no known length (network body) is never
  drained past bound even though it gets no allocation-size hint.
 - Config keys live under `storage.safety.*` (see `module.go`).
+- Fetch errors pass through `requesterr.Redact` (presigned query signature); `ErrBlockedAddress` names `req.URL.Hostname()` only.
 - No `init()`, no `fx.Lifecycle`: guard + client hold no goroutines or open
  connections at rest. future IANA-prefix-refresh ticker would wire via
  `OnStart`/`OnStop`. `Detect` needs neither — it is pure function.
