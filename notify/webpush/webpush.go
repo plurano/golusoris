@@ -43,6 +43,7 @@ import (
 
 	gerr "github.com/golusoris/golusoris/core/errors"
 	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/golusoris/golusoris/internal/requesterr"
 	"github.com/golusoris/golusoris/notify"
 )
 
@@ -125,7 +126,7 @@ func (s *Sender) Send(ctx context.Context, msg notify.Message) (err error) {
 		Topic:           s.opts.Topic,
 	})
 	if err != nil {
-		return fmt.Errorf("notify/webpush: send: %w", err)
+		return fmt.Errorf("notify/webpush: send: %w", requesterr.Redact(err))
 	}
 	defer gerr.CloseInto(resp.Body, &err, "notify/webpush: close response body")
 	if resp.StatusCode/100 != 2 {
@@ -166,10 +167,11 @@ func EncodeSubscription(endpoint, p256dh, auth string) (string, error) {
 	return string(b), nil
 }
 
+// validateEndpoint accepts only absolute HTTPS URLs; its errors never repeat the endpoint.
 func validateEndpoint(raw string) error {
 	endpoint, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("notify/webpush: endpoint: %w", err)
+		return fmt.Errorf("notify/webpush: endpoint: %w", requesterr.Redact(err))
 	}
 	if !strings.EqualFold(endpoint.Scheme, "https") || endpoint.Host == "" {
 		return errors.New("notify/webpush: endpoint must be an absolute HTTPS URL")

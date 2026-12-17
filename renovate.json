@@ -490,6 +490,22 @@
   ],
   "packageRules": [
     {
+      "description": "Non-major Go module updates arrive in one pull request so a Renovate run does not queue the full CI matrix once per module; majors, the go directive and toolchain stay separate and the specific groups below override this one.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "require",
+        "indirect"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "go modules (non-major)"
+    },
+    {
       "description": "actionlint pins this pre-release; go mod tidy moves it with actionlint updates.",
       "matchManagers": [
         "gomod"
