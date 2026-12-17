@@ -108,12 +108,15 @@ func ready(t *testing.T, s Server) {
 	t.Fatalf("localstackdev: not ready: %v", last)
 }
 
+// health asks the LocalStack health endpoint once, on a private transport so a parallel httptest.Server.Close cannot break it.
 func health(ctx context.Context, endpoint string) (err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/_localstack/health", http.NoBody)
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: callTimeout}).Do(req)
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	defer tr.CloseIdleConnections()
+	resp, err := (&http.Client{Transport: tr, Timeout: callTimeout}).Do(req)
 	if err != nil {
 		return err
 	}

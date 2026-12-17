@@ -16,7 +16,12 @@ import docker_mirror_order as policy
 CHECKOUT = (
     "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n"
 )
-MIRROR = "      - name: Configure Docker Hub mirror\n        uses: ./.github/actions/docker-hub-mirror\n"
+MIRROR = (
+    "      - name: Configure Docker Hub mirror\n"
+    "        uses: plurano/horistes/actions/docker-hub-mirror"
+    "@0000000000000000000000000000000000000000\n"
+)
+LOCAL_MIRROR = "      - name: Configure Docker Hub mirror\n        uses: ./.github/actions/docker-hub-mirror\n"
 QEMU = "      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4\n"
 BUILDX = "      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4\n"
 LOGIN = (
@@ -119,6 +124,12 @@ class DockerMirrorOrderTest(TestCase):
     def test_r1_docker_info_without_mirror_passes(self) -> None:
         """A docker command that pulls nothing needs no mirror."""
         self.assertEqual(self.check(workflow(CHECKOUT, INFO))[:2], (0, []))
+
+    def test_r1_local_mirror_path_is_not_the_mirror(self) -> None:
+        """The removed local composite path no longer counts as the mirror step."""
+        code, rules, out = self.check(workflow(CHECKOUT, LOCAL_MIRROR, QEMU))
+        self.assertEqual((code, rules), (1, ["pull-before-mirror"]))
+        self.assertIn("in a job without it", out)
 
     def test_r1_docker_pull_after_mirror_passes(self) -> None:
         """A docker pull after the mirror goes through it."""
