@@ -30,10 +30,10 @@ regenerator.
 | --- | --- | --- | --- |
 | `go.uber.org/fx` | `v1.24.0` | root + core | [fx/](fx/README.md) |
 | `github.com/jackc/pgx/v5` | `v5.13.0` | root | [pgx/](pgx/README.md) |
-| `github.com/ogen-go/ogen` | `v1.24.0` | root | [ogen/](ogen/README.md) |
+| `github.com/ogen-go/ogen` | `v1.27.0` | root | [ogen/](ogen/README.md) |
 | `github.com/riverqueue/river` | `v0.49.0` | root | [river/](river/README.md) |
-| `github.com/knadh/koanf/v2` | `v2.3.8` | root + core | [koanf/](koanf/README.md) |
-| `github.com/maypok86/otter/v2` | `v2.3.0` | root | [otter/](otter/README.md) |
+| `github.com/knadh/koanf/v2` | `v2.4.1` | root + core | [koanf/](koanf/README.md) |
+| `github.com/maypok86/otter/v2` | `v2.4.0` | root | [otter/](otter/README.md) |
 | `github.com/redis/rueidis` | `v1.0.80` | root | [rueidis/](rueidis/README.md) |
 | `github.com/casbin/casbin/v3` | `v3.11.0` | root | [casbin/](casbin/README.md) |
 | `github.com/go-webauthn/webauthn` | `v0.18.2` | root | [webauthn/](webauthn/README.md) |
@@ -45,9 +45,9 @@ regenerator.
 | `github.com/go-chi/chi/v5` | `v5.5.0` | root | [chi/](chi/README.md) |
 | `github.com/go-playground/validator/v10` | `v10.30.6` | root + core | [validator/](validator/README.md) |
 | `github.com/jonboulle/clockwork` | `v0.5.0` | root + core | [clockwork/](clockwork/README.md) |
-| `github.com/yuin/goldmark/v2` | `v2.1.16` | root | [goldmark/](goldmark/README.md) |
+| `github.com/yuin/goldmark/v2` | `v2.1.17` | root | [goldmark/](goldmark/README.md) |
 | `github.com/prometheus/client_golang` | `v1.25.0` | root | [prometheus/](prometheus/README.md) |
-| `github.com/testcontainers/testcontainers-go` | `v0.44.0` | root | [testcontainers/](testcontainers/README.md) |
+| `github.com/testcontainers/testcontainers-go` | `v0.45.0` | root | [testcontainers/](testcontainers/README.md) |
 | `log/slog` | `go1.27.5` | root + core + toolchain | [slog/](slog/README.md) |
 
 Removed snapshots: `a-h/templ` never became a dependency; `htmltmpl/` uses

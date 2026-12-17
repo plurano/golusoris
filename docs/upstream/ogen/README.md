@@ -4,16 +4,16 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# ogen-go/ogen — v1.24.0 snapshot
+# ogen-go/ogen — v1.27.0 snapshot
 
-Pinned: **v1.24.0**
-Source: [tagged source](https://github.com/ogen-go/ogen/tree/v1.24.0)
+Pinned: **v1.27.0**
+Source: [tagged source](https://github.com/ogen-go/ogen/tree/v1.27.0)
 Docs: [Ogen documentation](https://ogen.dev)
 
 ## Code generation
 
 ```sh
-go run github.com/ogen-go/ogen/cmd/ogen@v1.24.0 \
+go run github.com/ogen-go/ogen/cmd/ogen@v1.27.0 \
   --target ./internal/api \
   --clean \
   openapi.yaml
@@ -73,7 +73,7 @@ srv, err := api.NewServer(
 )
 ```
 
-There is no generated `api.WithSecurityHandler` option in v1.24.0. Handle the
+There is no generated `api.WithSecurityHandler` option in v1.27.0. Handle the
 returned construction error before mounting `srv`.
 
 ## golusoris usage
@@ -83,5 +83,5 @@ returned construction error before mounting `srv`.
 
 ## Links
 
-- [Tagged source](https://github.com/ogen-go/ogen/tree/v1.24.0)
+- [Tagged source](https://github.com/ogen-go/ogen/tree/v1.27.0)
 - [Ogen documentation](https://ogen.dev)
