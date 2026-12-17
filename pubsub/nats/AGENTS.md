@@ -18,12 +18,16 @@ Config keys (prefix `nats`):
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `url` | `nats://localhost:4222` | Server URL |
+| `url` | `nats://localhost:4222` | Server URL; comma-separated list for fail-over |
 | `name` | `""` | Client name shown in NATS monitoring |
 | `creds` | `""` | JWT + NKey `.creds` file; re-read each connect |
 | `nkey` | `""` | NKey user seed file; excludes `creds` |
 | `tls.ca` / `tls.cert` / `tls.key` | `""` | PEM files; any set file enables TLS 1.2+ |
 | `acktimeout` | `5s` | JetStream PubAck wait in `PublishCloudEvent` |
+
+TLS fail-over: list every server in `url` (`tls://a:4222,tls://b:4222`).
+nats.go v1.56.0+ ignores servers announced before TLS handshake; one URL ->
+no fail-over against nats-server < 2.12.
 
 Leaf keys stay one word: env mapping splits every underscore
 (`APP_NATS_TLS_CA` -> `nats.tls.ca`).
