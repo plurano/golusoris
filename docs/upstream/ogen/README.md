@@ -13,7 +13,7 @@ Docs: [Ogen documentation](https://ogen.dev)
 ## Code generation
 
 ```sh
-go run github.com/ogen-go/ogen/cmd/ogen@v1.24.0 \
+go run github.com/ogen-go/ogen/cmd/ogen@v1.27.0 \
   --target ./internal/api \
   --clean \
   openapi.yaml
@@ -73,7 +73,7 @@ srv, err := api.NewServer(
 )
 ```
 
-There is no generated `api.WithSecurityHandler` option in v1.24.0. Handle the
+There is no generated `api.WithSecurityHandler` option in v1.27.0. Handle the
 returned construction error before mounting `srv`.
 
 ## golusoris usage

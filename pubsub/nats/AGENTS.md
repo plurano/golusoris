@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Agent guide — pubsub/nats/
 
-fx-wired NATS JetStream client via nats-io/nats.go v1.54.0.
+fx-wired NATS JetStream client via nats-io/nats.go (version: `go.mod`).
 
 ## fx wiring
 
