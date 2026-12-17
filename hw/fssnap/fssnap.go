@@ -4,6 +4,7 @@
 
 // Package fssnap provides helpers for creating and managing ZFS and Btrfs
 // snapshots by wrapping the respective CLI tools.
+// Commands use the caller's deadline or a five-minute timeout when none is set.
 //
 // This is a separate go.mod sub-module because it is Linux-specific and has no
 // meaning on other platforms.  It has no external Go dependencies (pure stdlib).
@@ -28,6 +29,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -149,6 +151,9 @@ type tool string
 const (
 	toolZFS   tool = "zfs"
 	toolBtrfs tool = "btrfs"
+
+	defaultCommandTimeout = 5 * time.Minute
+	commandWaitDelay      = 2 * time.Second
 )
 
 var (
@@ -158,20 +163,27 @@ var (
 	errZFSSnapshotName  = errors.New("snapshot must be one dataset@tag")
 )
 
+// command rejects expired work before PATH lookup and bounds waits on inherited pipes.
 func command(ctx context.Context, name tool, args ...string) (*exec.Cmd, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("fssnap: command: %w", errNilContext)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("fssnap: %s %v: %w", name, args, err)
+	}
+	var cmd *exec.Cmd
 	switch name {
 	case toolZFS:
 		// #nosec G204 -- executable is a fixed literal; args are passed directly without a shell.
-		return exec.CommandContext(ctx, "zfs", args...), nil
+		cmd = exec.CommandContext(ctx, "zfs", args...)
 	case toolBtrfs:
 		// #nosec G204 -- executable is a fixed literal; args are passed directly without a shell.
-		return exec.CommandContext(ctx, "btrfs", args...), nil
+		cmd = exec.CommandContext(ctx, "btrfs", args...)
 	default:
 		return nil, fmt.Errorf("fssnap: unsupported tool %q", name)
 	}
+	cmd.WaitDelay = commandWaitDelay
+	return cmd, nil
 }
 
 func validateZFSDataset(dataset string) error {
@@ -221,25 +233,37 @@ func validateOperand(label, value string) error {
 	return nil
 }
 
-func run(ctx context.Context, name tool, args ...string) error {
-	cmd, err := command(ctx, name, args...)
-	if err != nil {
-		return err
+// commandContext adds a fallback deadline while leaving nil for command to reject.
+func commandContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx != nil {
+		if _, ok := ctx.Deadline(); !ok {
+			return context.WithTimeout(ctx, defaultCommandTimeout)
+		}
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("fssnap: %s %v: %w\n%s", name, args, err, out)
-	}
-	return nil
+	return ctx, func() {}
 }
 
+// run uses the same deadline and diagnostics for commands with no result to parse.
+func run(ctx context.Context, name tool, args ...string) error {
+	_, err := output(ctx, name, args...)
+	return err
+}
+
+// output keeps diagnostics out of snapshot lists and retains both streams on failure.
 func output(ctx context.Context, name tool, args ...string) (string, error) {
+	ctx, cancel := commandContext(ctx)
+	defer cancel()
 	cmd, err := command(ctx, name, args...)
 	if err != nil {
 		return "", err
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("fssnap: %s %v: %w\n%s", name, args, err, out)
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if runErr := cmd.Run(); runErr != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(runErr, ctxErr) {
+			runErr = errors.Join(runErr, ctxErr)
+		}
+		return "", fmt.Errorf("fssnap: %s %v: %w\n%s%s", name, args, runErr, stdout.String(), stderr.String())
 	}
-	return string(out), nil
+	return stdout.String(), nil
 }

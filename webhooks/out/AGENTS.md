@@ -51,4 +51,5 @@ matching `webhooks/in.HMAC`. Also sets `X-Webhook-Event` and `X-Webhook-Delivery
 ## Don't
 
 - Don't call `Dispatch` on hot path without background queue — it blocks.
+- Don't wrap `post` or URL-parse errors raw: `requesterr.Redact` (URL can hold credential, `Delivery.Error` persists); pass `errNonPublicAddress` as `known`.
 - Don't store raw secrets in `Endpoint.Secret` without encryption at rest.
