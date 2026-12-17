@@ -207,6 +207,7 @@ func TestMCPAuthorizerRejectsUnauthorizedRequests(t *testing.T) {
 	}
 }
 
+// TestScalarDocsServesHTMLAndJS checks the docs page, its telemetry setting and the embedded bundle.
 func TestScalarDocsServesHTMLAndJS(t *testing.T) {
 	t.Parallel()
 	r := mount(t, "http://example.test")

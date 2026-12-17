@@ -34,6 +34,7 @@ const (
 // netLogURL extracts the URL of one request-start event of Chrome's network log.
 var netLogURL = regexp.MustCompile(`"url":"(https?://[^"]+)"`)
 
+// TestServedPageContactsNoOutsideHost renders the docs page in Chrome and reads its network log.
 func TestServedPageContactsNoOutsideHost(t *testing.T) {
 	t.Parallel()
 	chrome := findChrome(t)
