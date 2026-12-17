@@ -31,6 +31,18 @@ from ai.tiny.serve.tflite.sidecar.runtime import (
 )
 from ai.tiny.serve.tflite.sidecar.server import SidecarServer
 
+_TRAINER_PINS = Path(__file__).parents[3] / "trainers" / "litert" / "requirements.in"
+
+
+def _trainer_tensorflow_pin() -> str:
+    """Return the tensorflow requirement the LiteRT trainer pins."""
+    lines = _TRAINER_PINS.read_text(encoding="utf-8").splitlines()
+    pins = [line.strip() for line in lines if line.startswith("tensorflow==")]
+    if len(pins) != 1:
+        raise RuntimeError(f"want one tensorflow pin in {_TRAINER_PINS}, got {pins}")
+    return pins[0]
+
+
 _CACHED_MODEL_BYTES: dict[tuple[int, tuple[int, ...]], bytes] = {}
 
 
@@ -92,7 +104,7 @@ def generate_real_tflite_model(
         converter = tf.lite.TFLiteConverter.from_keras_model(model)
         payload: bytes = converter.convert()
     except ImportError:
-        # Fallback to uv run with pinned tensorflow 2.21.0
+        # Fallback to uv run with the LiteRT trainer's tensorflow pin
         with tempfile.NamedTemporaryFile(suffix=".tflite", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
@@ -111,7 +123,7 @@ open("{tmp_path.as_posix()}", "wb").write(converter.convert())
                 "--python",
                 "3.11.16",
                 "--with",
-                "tensorflow==2.21.0",
+                _trainer_tensorflow_pin(),
                 "python",
                 "-c",
                 script,

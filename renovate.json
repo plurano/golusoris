@@ -627,7 +627,7 @@
       "automerge": false
     },
     {
-      "description": "tensorflow 2.21 publishes wheels for CPython 3.10-3.13 only; keep the trainer Python base below 3.14. Revisit when tensorflow ships cp314 wheels.",
+      "description": "tensorflow requires h5py below 3.15, and h5py 3.14 publishes no cp314 wheel; keep the trainer Python base below 3.14. Revisit when tensorflow accepts h5py 3.15 or later.",
       "matchDatasources": [
         "docker"
       ],
