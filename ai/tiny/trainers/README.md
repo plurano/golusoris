@@ -35,7 +35,7 @@ bytes, encoded image size, decoded dimensions, pixel count, and channel count.
 
 ### Gemma
 
-The Gemma runtime uses KerasHub 0.32.0 and exports
+The Gemma runtime uses KerasHub (pinned in `gemma/requirements.in`) and exports
 `adapter.lora.h5` with `Backbone.save_lora_weights`, plus a flat numeric
 `metrics.json` object.
 
@@ -60,7 +60,7 @@ never add them to config JSON.
 
 ### LiteRT
 
-The LiteRT runtime pins TensorFlow 2.21.0 and Keras 3.15.1. It trains a Keras
+The LiteRT runtime pins TensorFlow and Keras in `litert/requirements.in`. It trains a Keras
 MobileNet V2 image classifier from local data, converts it with builtin LiteRT
 ops only, invokes the converted model once, and writes `model.tflite`. Its
 sidecar shape is
