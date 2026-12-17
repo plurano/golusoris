@@ -15,6 +15,38 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.22.8](https://github.com/plurano/golusoris/compare/v0.22.7...v0.22.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ai:** drop the lapsed filelock override from the trainer locks ([#1692](https://github.com/plurano/golusoris/issues/1692)) ([5b328a1](https://github.com/plurano/golusoris/commit/5b328a108e17b472fb0682f0dc21295b2c33f626))
+* **ci:** extend the docstring coverage policy to Go functions ([#1629](https://github.com/plurano/golusoris/issues/1629)) ([a70faaf](https://github.com/plurano/golusoris/commit/a70faaf3499fcfdf9001db28ff42c74d886c88c5))
+* **ci:** fetch every gosec build module inside the retry ([#1628](https://github.com/plurano/golusoris/issues/1628)) ([28165a3](https://github.com/plurano/golusoris/commit/28165a375a84c6179a261f97ae7fa4afd0d4af8f))
+* **container:** send kms test-helper requests on a private transport ([01f9bb0](https://github.com/plurano/golusoris/commit/01f9bb01e53c1dcdb7cc10a1c11f6bdd391377bd))
+* **deps:** update aws-sdk-go-v2 monorepo ([#1669](https://github.com/plurano/golusoris/issues/1669)) ([5defcc9](https://github.com/plurano/golusoris/commit/5defcc981242c77ed0773b6b4d4ad39a3e6446da))
+* **deps:** update chromedp ([#1670](https://github.com/plurano/golusoris/issues/1670)) ([e675e0e](https://github.com/plurano/golusoris/commit/e675e0e1a32e5e5a45cc9ebf70f240b3831ac496))
+* **deps:** update golang.org/x/exp digest to 2c960c7 ([#1642](https://github.com/plurano/golusoris/issues/1642)) ([c7d5f43](https://github.com/plurano/golusoris/commit/c7d5f43b503694d3f15bb04f162a02496acfca5d))
+* **deps:** update module charm.land/bubbletea/v2 to v2.3.0 ([#1671](https://github.com/plurano/golusoris/issues/1671)) ([9f1c0ca](https://github.com/plurano/golusoris/commit/9f1c0caf022c161b2f010d8c4fe42934d03fe000))
+* **deps:** update module cloud.google.com/go/storage to v1.71.1 ([#1649](https://github.com/plurano/golusoris/issues/1649)) ([6bae00d](https://github.com/plurano/golusoris/commit/6bae00d0792d18e7512834e3e665048a52dd2b54))
+* **deps:** update module github.com/brianvoe/gofakeit/v7 to v7.18.12 ([#1650](https://github.com/plurano/golusoris/issues/1650)) ([6f99261](https://github.com/plurano/golusoris/commit/6f99261fa4f71419ec8f7111341e9904fcf7ec51))
+* **deps:** update module github.com/getkin/kin-openapi to v0.154.0 ([#1673](https://github.com/plurano/golusoris/issues/1673)) ([f8327fb](https://github.com/plurano/golusoris/commit/f8327fb72a96c8395e7b7ce6cc645ac878a6b603))
+* **deps:** update module github.com/go-openapi/runtime to v0.33.6 ([#1651](https://github.com/plurano/golusoris/issues/1651)) ([5db7c67](https://github.com/plurano/golusoris/commit/5db7c673919fb1d7bb070b98ca47a67c6c7e1589))
+* **deps:** update module github.com/hajimehoshi/ebiten/v2 to v2.10.7 ([#1652](https://github.com/plurano/golusoris/issues/1652)) ([1a0e6a5](https://github.com/plurano/golusoris/commit/1a0e6a5923cf09dce1d42498dd7fef1701f3b67f))
+* **deps:** update module github.com/moby/moby/api to v1.57.0 ([#1535](https://github.com/plurano/golusoris/issues/1535)) ([b33a6c3](https://github.com/plurano/golusoris/commit/b33a6c360a71e3cee8edc856f1de821a3ad30827))
+* **deps:** update module github.com/nats-io/nkeys to v0.5.0 ([#1674](https://github.com/plurano/golusoris/issues/1674)) ([af511a7](https://github.com/plurano/golusoris/commit/af511a796336e80aa7065c847b36ddfc04ef8671))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.36.0 ([#1539](https://github.com/plurano/golusoris/issues/1539)) ([8b8e38c](https://github.com/plurano/golusoris/commit/8b8e38c4c1b893a27930dfd9204143c15cc0fa77))
+* **deps:** update module github.com/oschwald/maxminddb-golang/v2 to v2.9.1 ([#1540](https://github.com/plurano/golusoris/issues/1540)) ([8b67c23](https://github.com/plurano/golusoris/commit/8b67c233031f5e282b73fb31c9e9e58544cf77f3))
+* **deps:** update module github.com/pion/webrtc/v4 to v4.2.29 ([#1653](https://github.com/plurano/golusoris/issues/1653)) ([bb4d542](https://github.com/plurano/golusoris/commit/bb4d542f15321722bcbeec06dabc5faac5b82528))
+* **deps:** update module github.com/pulumi/pulumi-aws/sdk/v7 to v7.56.0 ([#1545](https://github.com/plurano/golusoris/issues/1545)) ([fe8f09a](https://github.com/plurano/golusoris/commit/fe8f09a76906ab552aa9ed865134fcda2357e4b7))
+* **deps:** update module github.com/sigstore/sigstore to v1.11.4 ([#1654](https://github.com/plurano/golusoris/issues/1654)) ([0c26da8](https://github.com/plurano/golusoris/commit/0c26da8c2070927f1ca646dbfcec6297f3289e97))
+* **deps:** update module github.com/twmb/franz-go to v1.22.4 ([#1655](https://github.com/plurano/golusoris/issues/1655)) ([60bdbd8](https://github.com/plurano/golusoris/commit/60bdbd85b97fa55e2bf267c0da526fe710cd03c0))
+* **fssnap:** bound CLI calls and keep warnings out of lists ([#1689](https://github.com/plurano/golusoris/issues/1689)) ([582ca6c](https://github.com/plurano/golusoris/commit/582ca6c816b5b48e5cdc40a032ccbe8aae8b37e0))
+* **gpio:** report failed drivers and close partial opens ([#1688](https://github.com/plurano/golusoris/issues/1688)) ([81b1c71](https://github.com/plurano/golusoris/commit/81b1c71fa1e145bfc570d100ccc674e01c61dee4))
+* **notify:** keep credential URLs out of request errors ([#1679](https://github.com/plurano/golusoris/issues/1679)) ([00e6b4e](https://github.com/plurano/golusoris/commit/00e6b4edad735095f8b3a526ae334eaa577dffa9))
+* **pdf:** keep the launch timeout as the only start limit ([#1701](https://github.com/plurano/golusoris/issues/1701)) ([dbca47c](https://github.com/plurano/golusoris/commit/dbca47c1835410fc085debac8bbc579d04af4d09)), closes [#1670](https://github.com/plurano/golusoris/issues/1670)
+* **udev:** release go-udev under backpressure and bound cleanup ([#1686](https://github.com/plurano/golusoris/issues/1686)) ([389e689](https://github.com/plurano/golusoris/commit/389e68966fd99731a8c4cd6b96fa1cff42ec36fd))
+
 ## [0.22.7](https://github.com/plurano/golusoris/compare/v0.22.6...v0.22.7) (2026-12-13)
 
 
