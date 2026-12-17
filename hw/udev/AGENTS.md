@@ -19,8 +19,9 @@ for ev := range mon.Events() {       // ev: Action, Subsystem, DevNode, Properti
 }
 ```
 
-`NewMonitor` spawns goroutine that forwards udev events onto buffered channel
-(cap 64); closes channel on `ctx` cancel or go-udev event loop failure.
+`NewMonitor` forwards udev events onto buffered channel (cap 64) until
+`ctx` cancel or go-udev event loop failure. Linux + CGO: nil `ctx` -> error;
+canceled `ctx` -> closed stream, no netlink socket.
 
 ## Why jochenvg/go-udev
 
@@ -36,7 +37,6 @@ Idiomatic Go binding over libudev's netlink monitor with context-aware
  goroutine. Drain `Events()` promptly.
 - go-udev epoll failure ends monitor: go-udev sends one error, closes both
   channels; `Events()` closes, error not surfaced.
-- After stop, goroutine drains go-udev device and error channels (max 1024
-  receives): go-udev sender ignores `ctx` while sending, exits at next epoll
-  wake (1 s). Burst past 1024 devices after cancel still blocks go-udev
-  sender; full fix needs ctx-aware send inside go-udev.
+- After `Events()` closes, forwarder drains both go-udev channels, max 2 s.
+  go-udev sender checks cancel at next epoll wake (1 s). Send pending past
+  drain deadline still blocks inside go-udev.

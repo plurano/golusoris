@@ -54,6 +54,7 @@ import (
 	"github.com/golusoris/golusoris/core/validate"
 	dbcdc "github.com/golusoris/golusoris/db/cdc"
 	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/golusoris/golusoris/internal/requesterr"
 	"github.com/golusoris/golusoris/outbox"
 	"github.com/golusoris/golusoris/pubsub/gcp"
 	"github.com/golusoris/golusoris/pubsub/kafka"
@@ -490,7 +491,7 @@ func (s *WebhookSink) Send(ctx context.Context, ev outbox.Event) (err error) {
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("webhook sink: new request: %w", err)
+		return fmt.Errorf("webhook sink: new request: %w", requesterr.Redact(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if s.secret != "" {
@@ -498,7 +499,7 @@ func (s *WebhookSink) Send(ctx context.Context, ev outbox.Event) (err error) {
 	}
 	resp, err := s.hc.Do(req)
 	if err != nil {
-		return fmt.Errorf("webhook sink: do: %w", err)
+		return fmt.Errorf("webhook sink: do: %w", requesterr.Redact(err))
 	}
 	// Literal Close so bodyclose sees it; a close failure never masks the primary error.
 	defer func() {

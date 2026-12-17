@@ -11,31 +11,54 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"time"
 
 	udevlib "github.com/jochenvg/go-udev"
 )
 
-// maxDrainAfterStop caps the receives that free go-udev's sender after forwarding stops.
-const maxDrainAfterStop = 1024
+const (
+	// Match the width of libudev's event sequence number on every architecture.
+	maxMonitorEvents uint64 = math.MaxUint64
+	// Allow go-udev's one-second epoll wait plus a second for pending sends.
+	drainTimeout = 2 * time.Second
+)
+
+var errNilContext = errors.New("context is nil")
 
 // NewMonitor creates and starts a udev monitor. Call Events() to receive events.
 // The monitor stops and closes Events when ctx is cancelled or when go-udev's
-// event loop fails.
+// event loop fails. An already canceled context returns a stopped monitor.
 func NewMonitor(ctx context.Context) (*Monitor, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("udev: create monitor: %w", errNilContext)
+	}
+	ch := make(chan Event, 64)
+	select {
+	case <-ctx.Done():
+		close(ch)
+		return &Monitor{ch: ch}, nil
+	default:
+	}
 	u := udevlib.Udev{}
 	mon := u.NewMonitorFromNetlink("udev")
 	if mon == nil {
 		return nil, errors.New("udev: create monitor")
 	}
-	devCh, errCh, err := mon.DeviceChan(ctx)
+	monitorCtx, cancel := context.WithCancel(ctx)
+	devCh, errCh, err := mon.DeviceChan(monitorCtx)
 	if err != nil {
+		cancel()
 		return nil, fmt.Errorf("udev: start monitor: %w", err)
 	}
-	ch := make(chan Event, 64)
-	go forwardEvents(ctx, devCh, errCh, ch)
+	go func() {
+		defer cancel()
+		forwardEvents(monitorCtx, devCh, errCh, ch)
+	}()
 	return &Monitor{ch: ch}, nil
 }
 
+// Close the public stream before waiting for go-udev to stop.
 func forwardEvents(
 	ctx context.Context,
 	devices <-chan *udevlib.Device,
@@ -44,14 +67,14 @@ func forwardEvents(
 ) {
 	defer drainDevices(devices, errs)
 	defer close(events)
-	for ctx.Err() == nil {
+	for i := uint64(0); i < maxMonitorEvents && ctx.Err() == nil; i++ {
 		select {
 		case dev, ok := <-devices:
-			if !ok || !sendEvent(ctx, events, eventFromDevice(dev)) {
+			if !ok || !sendEvent(ctx, events, eventFromDevice(dev), errs) {
 				return
 			}
-		case err, ok := <-errs:
-			if !ok || err == nil {
+		case err := <-errs:
+			if err == nil {
 				return
 			}
 			// go-udev sends at most one epoll error, then closes both channels; the next receive ends this loop.
@@ -61,11 +84,14 @@ func forwardEvents(
 	}
 }
 
-// drainDevices frees go-udev's sender, which ignores ctx while it sends a device or its one error; go-udev closes
-// errs, then devices, at its next epoll wake.
+// go-udev ignores cancellation during sends, so cleanup needs its own deadline.
 func drainDevices(devices <-chan *udevlib.Device, errs <-chan error) {
-	for range maxDrainAfterStop {
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	for i := uint64(0); i < maxMonitorEvents && ctx.Err() == nil; i++ {
 		select {
+		case <-ctx.Done():
+			return
 		case _, ok := <-devices:
 			if !ok {
 				return
