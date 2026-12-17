@@ -62,6 +62,7 @@ cdc.NewKafkaCloudEventSink(kc, "events", cdc.CloudEventOptions{Source: "/vmafx/c
  `NATSCloudEventSink` (JetStream + PubAck) when broker persistence is required.
 - Webhooks reject redirects before forwarding method, payload, or secret.
 - Webhook clients are cloned and receive 10-second timeout when unset.
+- Webhook `Send` wraps new-request and `Do` errors with `requesterr.Redact`: URL can hold credential.
 - Sink order is unspecified. A successful sink can see duplicates when another
  sink fails. All sinks must be idempotent.
 - Malformed outbox row fails handler. Never acknowledge silent loss.

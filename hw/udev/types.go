@@ -32,10 +32,21 @@ type Monitor struct {
 	ch <-chan Event
 }
 
-func sendEvent(ctx context.Context, events chan<- Event, event Event) bool {
+// Prefer immediate delivery, but release a blocked go-udev error sender under backpressure.
+func sendEvent(ctx context.Context, events chan<- Event, event Event, errs <-chan error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	select {
 	case events <- event:
 		return true
+	default:
+	}
+	select {
+	case events <- event:
+		return true
+	case <-errs: //nolint:errcheck // Events carries no error; the receive only frees go-udev's blocked error sender.
+		return false
 	case <-ctx.Done():
 		return false
 	}
