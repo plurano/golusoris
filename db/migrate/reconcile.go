@@ -240,30 +240,65 @@ func (t *pgTarget) version(ctx context.Context, conn *pgx.Conn) (uint, bool, err
 	return uint(version), dirty, nil
 }
 
-// concurrentIndexesOf returns the index builds of version's up migration, or none when it does more than build indexes CONCURRENTLY.
+// concurrentIndexesOf returns the index builds of version's up migration, or none when it does more than build
+// indexes CONCURRENTLY, or when the next version's down migration names one of them: a down marks its target
+// version dirty first, and an interrupted DROP INDEX CONCURRENTLY leaves the index invalid like an interrupted build.
 func (m *Migrator) concurrentIndexesOf(version uint) ([]indexBuild, error) {
-	body, _, err := m.src.ReadUp(version)
-	if errors.Is(err, os.ErrNotExist) {
+	up, found, err := m.readMigration(version, true)
+	if err != nil || !found {
+		return nil, err
+	}
+	builds, ok := concurrentIndexBuilds(up)
+	if !ok {
 		return nil, nil
 	}
+	next, err := m.src.Next(version)
+	if errors.Is(err, os.ErrNotExist) {
+		return builds, nil
+	}
 	if err != nil {
-		return nil, fmt.Errorf("db/migrate: reconcile: read migration %d: %w", version, err)
+		return nil, fmt.Errorf("db/migrate: reconcile: version after %d: %w", version, err)
+	}
+	down, found, err := m.readMigration(next, false)
+	if err != nil || found && namesAnyIndex(down, builds) {
+		return nil, err
+	}
+	return builds, nil
+}
+
+// readMigration reads one migration body; found is false when the source has none or it exceeds maxMigrationBytes.
+func (m *Migrator) readMigration(version uint, up bool) (string, bool, error) {
+	read, direction := m.src.ReadDown, "down"
+	if up {
+		read, direction = m.src.ReadUp, "up"
+	}
+	body, _, err := read(version)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("db/migrate: reconcile: read %s migration %d: %w", direction, version, err)
 	}
 	data, err := io.ReadAll(io.LimitReader(body, maxMigrationBytes+1))
 	if cerr := body.Close(); cerr != nil {
 		err = errors.Join(err, cerr)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("db/migrate: reconcile: read migration %d: %w", version, err)
+		return "", false, fmt.Errorf("db/migrate: reconcile: read %s migration %d: %w", direction, version, err)
 	}
-	if len(data) > maxMigrationBytes {
-		return nil, nil
+	return string(data), len(data) <= maxMigrationBytes, nil
+}
+
+// namesAnyIndex reports whether sql mentions one of the built indexes, case-insensitively; a false match only keeps
+// the dirty error, so plain text search is the safe side.
+func namesAnyIndex(sql string, builds []indexBuild) bool {
+	lower := strings.ToLower(sql)
+	for _, build := range builds {
+		if strings.Contains(lower, strings.ToLower(build.name)) {
+			return true
+		}
 	}
-	builds, ok := concurrentIndexBuilds(string(data))
-	if !ok {
-		return nil, nil
-	}
-	return builds, nil
+	return false
 }
 
 // invalidIndexes returns the indexes the interrupted build left invalid, each looked up on its own table,

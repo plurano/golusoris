@@ -74,7 +74,11 @@ func interruptedBuild(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool, string)
 	t.Helper()
 	dsn := pgtest.DSN(t)
 	pool := openPool(t, dsn)
-	m := newMigrator(t, dsn, concurrentIndexFS(duplicateRows))
+	fsys := concurrentIndexFS(duplicateRows)
+	// A next version whose down does not name the index keeps the repair possible.
+	fsys["migrations/3_other.up.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE cic_other (id int);")}
+	fsys["migrations/3_other.down.sql"] = &fstest.MapFile{Data: []byte("DROP TABLE cic_other;")}
+	m := newMigrator(t, dsn, fsys)
 	if err := m.Up(); err == nil {
 		t.Fatal("Up over duplicate rows succeeded, want the unique build to fail")
 	}
@@ -95,8 +99,8 @@ func TestUpRepairsInterruptedConcurrentIndex(t *testing.T) {
 	if err := m.Up(); err != nil {
 		t.Fatalf("Up after interrupted build: %v", err)
 	}
-	if v, dirty, err := m.Version(); err != nil || v != 2 || dirty {
-		t.Fatalf("after repair: v=%d dirty=%v err=%v, want 2,false", v, dirty, err)
+	if v, dirty, err := m.Version(); err != nil || v != 3 || dirty {
+		t.Fatalf("after repair: v=%d dirty=%v err=%v, want 3,false", v, dirty, err)
 	}
 	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || !valid {
 		t.Fatalf("after repair: exists=%v valid=%v, want a valid index", exists, valid)
@@ -163,6 +167,57 @@ func TestUpKeepsDirtyVersionAfterFailedDown(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM cic_audit").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("cic_audit rows = %d, %v; want 1 (migration 3 not replayed)", n, err)
 	}
+}
+
+// TestUpKeepsDirtyVersionAfterInterruptedConcurrentDrop: version 3's down drops the index CONCURRENTLY and times
+// out after PostgreSQL committed the index invalid; version 2 is dirty with an invalid index, but the next down names
+// it, so Up keeps the dirty error instead of replaying 2 and 3.
+func TestUpKeepsDirtyVersionAfterInterruptedConcurrentDrop(t *testing.T) {
+	t.Parallel()
+	m, pool := interruptedDrop(t)
+	if v, dirty, _ := m.Version(); v != 2 || !dirty {
+		t.Fatalf("after interrupted drop: v=%d dirty=%v, want 2,true", v, dirty)
+	}
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || valid {
+		t.Fatalf("after interrupted drop: exists=%v valid=%v, want an invalid index", exists, valid)
+	}
+	if err := m.Up(); err == nil || !strings.Contains(err.Error(), "Dirty") {
+		t.Fatalf("Up after interrupted drop = %v, want the dirty error", err)
+	}
+	if exists, _ := indexValid(t, pool, "cic_t_uq"); !exists {
+		t.Fatal("Up dropped cic_t_uq, want it left for the operator")
+	}
+}
+
+// interruptedDrop applies 1-3, then times out version 3's concurrent drop behind an open reader of cic_t.
+func interruptedDrop(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool) {
+	t.Helper()
+	dsn := pgtest.DSN(t)
+	pool := openPool(t, dsn)
+	fsys := concurrentIndexFS("CREATE TABLE cic_t (id int); INSERT INTO cic_t VALUES (1);")
+	fsys["migrations/3_audit.up.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE cic_audit (n int); INSERT INTO cic_audit VALUES (1);")}
+	fsys["migrations/3_audit.down.sql"] = &fstest.MapFile{Data: []byte("DROP INDEX CONCURRENTLY cic_t_uq;")}
+	m := newMigrator(t, dsn+"&lock_timeout=1s", fsys)
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err = tx.Exec(ctx, "SELECT id FROM cic_t"); err != nil {
+		t.Fatalf("hold table reader: %v", err)
+	}
+	if err = m.Steps(-1); err == nil {
+		t.Fatal("down behind an open reader succeeded, want the concurrent drop to time out")
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatalf("release reader: %v", err)
+	}
+	return m, pool
 }
 
 // TestUpRepairsIndexInTableSchema: the invalid index lives in the indexed table's schema, the migrations table has

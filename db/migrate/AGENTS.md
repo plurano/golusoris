@@ -29,6 +29,8 @@ other golang-migrate database URL whose driver program registers.
   also marks this version dirty, builds no invalid index): drops invalid indexes (looked up on their table,
   table schema), steps back one version, Up reruns build. Takes driver advisory lock via `pg_try_advisory_lock`;
   lock id inputs = URL path (driver `DatabaseName`, not `current_database()`), `current_schema()`, migrations table.
+  Next version down naming one of indexes -> dirty error kept (interrupted DROP INDEX CONCURRENTLY also
+  commits index invalid; measured postgres 18.7: indisvalid f, indisready t).
   Held lock, valid named index, no invalid index, other statement -> dirty error kept. `reconcile.go`.
 - `sqlscan.go` splits statements: comments dropped, quoted text kept; dollar quote, backslash in literal,
   unterminated quote/comment -> no repair.
