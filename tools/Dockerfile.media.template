@@ -1,4 +1,5 @@
-# Variant for media-heavy apps needing system libs (libav, libvips, opencv, tesseract).
+# Variant for media-heavy apps needing system libs (libav, libvips, tesseract).
+# Wolfi OS stopped publishing opencv (4.13 unindexed, no opencv-dev); apps needing it bring their own build.
 # Uses Chainguard wolfi-base which lets us apk add system packages.
 
 # ---- Build stage ----
@@ -11,7 +12,6 @@ RUN apk add --no-cache \
     ffmpeg-9.0-dev=9.0.2-r10 \
     libvips-dev=8.19.0-r1 \
     glycin-2=2.2.6-r4 \
-    opencv-dev=4.13.0-r4 \
     tesseract-dev=5.5.2-r8
 
 WORKDIR /src
@@ -40,7 +40,6 @@ RUN apk add --no-cache \
     ffmpeg-9.0=9.0.2-r10 \
     libvips=8.19.0-r1 \
     glycin-2=2.2.6-r4 \
-    opencv=4.13.0-r4 \
     tesseract=5.5.2-r8 \
     tesseract-eng=5.5.2-r8
 
