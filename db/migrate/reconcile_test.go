@@ -72,7 +72,12 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
 // interruptedBuild leaves version 2 dirty with an invalid cic_t_uq, as an interrupted concurrent build does.
 func interruptedBuild(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool, string) {
 	t.Helper()
-	dsn := pgtest.DSN(t)
+	return interruptedBuildAt(t, pgtest.DSN(t))
+}
+
+// interruptedBuildAt is interruptedBuild against a given DSN.
+func interruptedBuildAt(t *testing.T, dsn string) (*dbmigrate.Migrator, *pgxpool.Pool, string) {
+	t.Helper()
 	pool := openPool(t, dsn)
 	fsys := concurrentIndexFS(duplicateRows)
 	// A next version whose down does not name the index keeps the repair possible.
@@ -108,31 +113,43 @@ func TestUpRepairsInterruptedConcurrentIndex(t *testing.T) {
 }
 
 // TestUpRepairWaitsForLockHolder: while golang-migrate's own driver holds the migration lock, Up leaves the dirty
-// state alone. Holding the lock through the driver pins the repair's lock id to the driver's.
+// state alone. Holding the lock through the driver pins the repair's lock id to the driver's, also for a DSN without
+// a database path, where the driver falls back to current_database().
 func TestUpRepairWaitsForLockHolder(t *testing.T) {
 	t.Parallel()
-	m, pool, dsn := interruptedBuild(t)
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
+	for name, pathless := range map[string]bool{"database path": false, "no database path": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u, err := url.Parse(pgtest.DSN(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pathless {
+				u.Path = "" // pgtest's database is named after its user, so the DSN still reaches it
+			}
+			m, pool, _ := interruptedBuildAt(t, u.String())
+			holdDriverLock(t, *u)
+			if err = m.Up(); err == nil {
+				t.Fatal("Up while the driver holds the migration lock succeeded")
+			}
+			if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || valid {
+				t.Fatalf("lock held: exists=%v valid=%v, want the invalid index left alone", exists, valid)
+			}
+		})
 	}
+}
+
+// holdDriverLock takes the migration lock through golang-migrate's pgx/v5 driver until the test ends.
+func holdDriverLock(t *testing.T, u url.URL) {
+	t.Helper()
 	u.Scheme = "pgx5"
 	holder, err := (&pgx.Postgres{}).Open(u.String())
 	if err != nil {
 		t.Fatalf("open driver: %v", err)
 	}
-	t.Cleanup(func() { _ = holder.Close() })
+	t.Cleanup(func() { _ = holder.Unlock(); _ = holder.Close() })
 	if err = holder.Lock(); err != nil {
 		t.Fatalf("hold migration lock: %v", err)
-	}
-	if err = m.Up(); err == nil {
-		t.Fatal("Up while the driver holds the migration lock succeeded")
-	}
-	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || valid {
-		t.Fatalf("lock held: exists=%v valid=%v, want the invalid index left alone", exists, valid)
-	}
-	if err = holder.Unlock(); err != nil {
-		t.Fatalf("release migration lock: %v", err)
 	}
 }
 

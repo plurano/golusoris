@@ -63,7 +63,8 @@ func withDefaultLockTimeout(u *url.URL) {
 }
 
 // pgTarget is what the dirty-version repair needs to reach PostgreSQL outside golang-migrate.
-// dbName is the driver's lock input: the URL path, not current_database() (pgx/v5 Open sets DatabaseName to purl.Path).
+// dbName is the driver's lock input: the URL path, not current_database() (pgx/v5 Open sets DatabaseName to purl.Path);
+// an empty path falls back to current_database() in tryLock, as the driver's WithInstance does.
 type pgTarget struct {
 	connString string
 	dbName     string
@@ -160,8 +161,12 @@ func closeConn(ctx context.Context, conn *pgx.Conn) error {
 // tryLock takes the advisory lock golang-migrate's pgx/v5 driver takes (same id inputs), without waiting.
 // It also records the schema the driver keeps its table in, current_schema() like the driver.
 func (t *pgTarget) tryLock(ctx context.Context, conn *pgx.Conn) (bool, string, error) {
-	if err := conn.QueryRow(ctx, "SELECT current_schema()").Scan(&t.schema); err != nil {
-		return false, "", fmt.Errorf("db/migrate: reconcile: schema: %w", err)
+	var current string
+	if err := conn.QueryRow(ctx, "SELECT current_database(), current_schema()").Scan(&current, &t.schema); err != nil {
+		return false, "", fmt.Errorf("db/migrate: reconcile: database and schema: %w", err)
+	}
+	if t.dbName == "" {
+		t.dbName = current
 	}
 	lockID, err := database.GenerateAdvisoryLockId(t.dbName, t.schema, t.table)
 	if err != nil {
@@ -246,7 +251,7 @@ func (t *pgTarget) version(ctx context.Context, conn *pgx.Conn) (uint, bool, err
 func (m *Migrator) concurrentIndexesOf(version uint) ([]indexBuild, error) {
 	up, found, err := m.readMigration(version, true)
 	if err != nil || !found {
-		return nil, err
+		return nil, ignoreTooLarge(err)
 	}
 	builds, ok := concurrentIndexBuilds(up)
 	if !ok {
@@ -261,12 +266,24 @@ func (m *Migrator) concurrentIndexesOf(version uint) ([]indexBuild, error) {
 	}
 	down, found, err := m.readMigration(next, false)
 	if err != nil || found && namesAnyIndex(down, builds) {
-		return nil, err
+		return nil, ignoreTooLarge(err)
 	}
 	return builds, nil
 }
 
-// readMigration reads one migration body; found is false when the source has none or it exceeds maxMigrationBytes.
+// errMigrationTooLarge marks a migration body over maxMigrationBytes, which the repair never classifies.
+var errMigrationTooLarge = errors.New("db/migrate: reconcile: migration exceeds read limit")
+
+// ignoreTooLarge turns an oversized body into "no repair" without an error; other errors pass through.
+func ignoreTooLarge(err error) error {
+	if errors.Is(err, errMigrationTooLarge) {
+		return nil
+	}
+	return err
+}
+
+// readMigration reads one migration body; found is false when the source has none, errMigrationTooLarge when it
+// exceeds maxMigrationBytes, so an unread down never passes as an absent one.
 func (m *Migrator) readMigration(version uint, up bool) (string, bool, error) {
 	read, direction := m.src.ReadDown, "down"
 	if up {
@@ -286,7 +303,10 @@ func (m *Migrator) readMigration(version uint, up bool) (string, bool, error) {
 	if err != nil {
 		return "", false, fmt.Errorf("db/migrate: reconcile: read %s migration %d: %w", direction, version, err)
 	}
-	return string(data), len(data) <= maxMigrationBytes, nil
+	if len(data) > maxMigrationBytes {
+		return "", false, fmt.Errorf("%s migration %d: %w", direction, version, errMigrationTooLarge)
+	}
+	return string(data), true, nil
 }
 
 // namesAnyIndex reports whether sql mentions one of the built indexes, case-insensitively; a false match only keeps
@@ -294,7 +314,9 @@ func (m *Migrator) readMigration(version uint, up bool) (string, bool, error) {
 func namesAnyIndex(sql string, builds []indexBuild) bool {
 	lower := strings.ToLower(sql)
 	for _, build := range builds {
-		if strings.Contains(lower, strings.ToLower(build.name)) {
+		// Both spellings: the catalog name (plain or folded) and its quoted form, where "" stands for ".
+		quoted := pgx.Identifier{build.name}.Sanitize()
+		if strings.Contains(lower, strings.ToLower(build.name)) || strings.Contains(lower, strings.ToLower(quoted)) {
 			return true
 		}
 	}

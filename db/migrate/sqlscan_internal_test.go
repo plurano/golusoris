@@ -6,7 +6,9 @@ package migrate
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // TestConcurrentIndexBuilds pins which migrations the dirty repair treats as index-only.
@@ -55,5 +57,49 @@ func TestSplitStatementsIdentifierDollar(t *testing.T) {
 	got, ok := splitStatements("CREATE INDEX CONCURRENTLY ix$1 ON t$x (id);")
 	if !ok || len(got) != 1 {
 		t.Fatalf("splitStatements = %q, %v; want one statement", got, ok)
+	}
+}
+
+// TestNamesAnyIndex: the next down names an index in its plain, folded or quoted spelling.
+func TestNamesAnyIndex(t *testing.T) {
+	t.Parallel()
+	for sql, want := range map[string]bool{
+		`DROP INDEX CONCURRENTLY "My""Ix";`: true,
+		`DROP INDEX CONCURRENTLY IX_A;`:     true,
+		`DROP TABLE other;`:                 false,
+	} {
+		builds := []indexBuild{{name: `My"Ix`, table: "t"}, {name: "ix_a", table: "t"}}
+		if got := namesAnyIndex(sql, builds); got != want {
+			t.Errorf("namesAnyIndex(%q) = %v, want %v", sql, got, want)
+		}
+	}
+}
+
+// TestConcurrentIndexesOfNextDown: an oversized next down refuses the repair; an absent or unrelated one keeps it.
+func TestConcurrentIndexesOfNextDown(t *testing.T) {
+	t.Parallel()
+	big := strings.Repeat("-- padding\n", maxMigrationBytes/10)
+	for name, tc := range map[string]struct {
+		down string
+		want bool
+	}{
+		"no next version":  {want: true},
+		"unrelated down":   {down: "DROP TABLE other;", want: true},
+		"down names index": {down: "DROP INDEX CONCURRENTLY ix;", want: false},
+		"oversized down":   {down: big + "DROP TABLE other;", want: false},
+	} {
+		fsys := fstest.MapFS{"m/1_ix.up.sql": {Data: []byte("CREATE INDEX CONCURRENTLY ix ON t (id);")}}
+		if tc.down != "" {
+			fsys["m/2_next.up.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
+			fsys["m/2_next.down.sql"] = &fstest.MapFile{Data: []byte(tc.down)}
+		}
+		src, err := openSource(fsys, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		builds, err := (&Migrator{src: src}).concurrentIndexesOf(1)
+		if err != nil || (len(builds) > 0) != tc.want {
+			t.Errorf("%s: concurrentIndexesOf = %v, %v; want repair %v", name, builds, err, tc.want)
+		}
 	}
 }
