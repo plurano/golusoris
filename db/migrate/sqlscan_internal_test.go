@@ -60,17 +60,24 @@ func TestSplitStatementsIdentifierDollar(t *testing.T) {
 	}
 }
 
-// TestNamesAnyIndex: the next down names an index in its plain, folded or quoted spelling.
-func TestNamesAnyIndex(t *testing.T) {
+// TestNextDownBlocks pins which next-version down migrations keep the dirty error.
+func TestNextDownBlocks(t *testing.T) {
 	t.Parallel()
+	builds := []indexBuild{{name: `My"Ix`, table: "t"}, {name: "ix_a", table: "t"}}
 	for sql, want := range map[string]bool{
-		`DROP INDEX CONCURRENTLY "My""Ix";`: true,
-		`DROP INDEX CONCURRENTLY IX_A;`:     true,
-		`DROP TABLE other;`:                 false,
+		`DROP INDEX CONCURRENTLY "My""Ix";`:                          true,
+		`DROP INDEX CONCURRENTLY IF EXISTS app.IX_A CASCADE;`:        true,
+		`DROP INDEX CONCURRENTLY U&"\0069\0078_a";`:                  true,
+		`REINDEX INDEX CONCURRENTLY other;`:                          true,
+		`CREATE INDEX CONCURRENTLY ix_a ON t (a);`:                   true,
+		`DROP INDEX CONCURRENTLY other; DO $$ BEGIN END $$;`:         true,
+		`DROP INDEX CONCURRENTLY other;`:                             false,
+		`CREATE UNIQUE INDEX CONCURRENTLY other ON t (b);`:           false,
+		`DROP INDEX ix_a; DROP TABLE other;`:                         false,
+		`ALTER TABLE t ADD COLUMN note text DEFAULT 'concurrently';`: true,
 	} {
-		builds := []indexBuild{{name: `My"Ix`, table: "t"}, {name: "ix_a", table: "t"}}
-		if got := namesAnyIndex(sql, builds); got != want {
-			t.Errorf("namesAnyIndex(%q) = %v, want %v", sql, got, want)
+		if got := nextDownBlocks(sql, builds); got != want {
+			t.Errorf("nextDownBlocks(%q) = %v, want %v", sql, got, want)
 		}
 	}
 }
@@ -83,10 +90,12 @@ func TestConcurrentIndexesOfNextDown(t *testing.T) {
 		down string
 		want bool
 	}{
-		"no next version":  {want: true},
-		"unrelated down":   {down: "DROP TABLE other;", want: true},
-		"down names index": {down: "DROP INDEX CONCURRENTLY ix;", want: false},
-		"oversized down":   {down: big + "DROP TABLE other;", want: false},
+		"no next version":       {want: true},
+		"unrelated down":        {down: "DROP TABLE other;", want: true},
+		"down names index":      {down: "DROP INDEX CONCURRENTLY ix;", want: false},
+		"unicode-escaped name":  {down: `DROP INDEX CONCURRENTLY U&"\0069\0078";`, want: false},
+		"other concurrent drop": {down: "DROP INDEX CONCURRENTLY other;", want: true},
+		"oversized down":        {down: big + "DROP TABLE other;", want: false},
 	} {
 		fsys := fstest.MapFS{"m/1_ix.up.sql": {Data: []byte("CREATE INDEX CONCURRENTLY ix ON t (id);")}}
 		if tc.down != "" {

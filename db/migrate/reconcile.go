@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,11 @@ const sqlIdent = `(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`
 var concurrentIndex = regexp.MustCompile(
 	`(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?` +
 		`(` + sqlIdent + `)\s+ON\s+(?:ONLY\s+)?(` + sqlIdent + `(?:\s*\.\s*` + sqlIdent + `)?)(?:\s|\(|$)`)
+
+// concurrentDrop matches DROP INDEX CONCURRENTLY [IF EXISTS] [schema.]<name> [CASCADE|RESTRICT], capturing the name.
+var concurrentDrop = regexp.MustCompile(
+	`(?is)^DROP\s+INDEX\s+CONCURRENTLY\s+(?:IF\s+EXISTS\s+)?(?:` + sqlIdent + `\s*\.\s*)?(` + sqlIdent + `)` +
+		`(?:\s+(?:CASCADE|RESTRICT))?$`)
 
 // indexBuild is one CREATE INDEX CONCURRENTLY of the dirty migration: the index's relation name and its table reference.
 type indexBuild struct {
@@ -265,7 +271,7 @@ func (m *Migrator) concurrentIndexesOf(version uint) ([]indexBuild, error) {
 		return nil, fmt.Errorf("db/migrate: reconcile: version after %d: %w", version, err)
 	}
 	down, found, err := m.readMigration(next, false)
-	if err != nil || found && namesAnyIndex(down, builds) {
+	if err != nil || found && nextDownBlocks(down, builds) {
 		return nil, ignoreTooLarge(err)
 	}
 	return builds, nil
@@ -309,18 +315,36 @@ func (m *Migrator) readMigration(version uint, up bool) (string, bool, error) {
 	return string(data), true, nil
 }
 
-// namesAnyIndex reports whether sql mentions one of the built indexes, case-insensitively; a false match only keeps
-// the dirty error, so plain text search is the safe side.
-func namesAnyIndex(sql string, builds []indexBuild) bool {
-	lower := strings.ToLower(sql)
-	for _, build := range builds {
-		// Both spellings: the catalog name (plain or folded) and its quoted form, where "" stands for ".
-		quoted := pgx.Identifier{build.name}.Sanitize()
-		if strings.Contains(lower, strings.ToLower(build.name)) || strings.Contains(lower, strings.ToLower(quoted)) {
+// nextDownBlocks reports whether the next version's down migration may have left one of the indexes invalid.
+// Only a CONCURRENTLY statement commits part of its work before it can fail, so every other statement is safe;
+// a concurrent statement passes only as CREATE or DROP INDEX CONCURRENTLY on a plainly spelled other index.
+// Text the scan or the parse cannot read (dollar quotes, U& escapes, REINDEX, ...) blocks.
+func nextDownBlocks(sql string, builds []indexBuild) bool {
+	stmts, ok := splitStatements(sql)
+	if !ok {
+		return true
+	}
+	for _, stmt := range stmts {
+		if !strings.Contains(strings.ToLower(stmt), "concurrently") {
+			continue
+		}
+		name, parsed := concurrentTarget(stmt)
+		if !parsed || slices.ContainsFunc(builds, func(b indexBuild) bool { return b.name == name }) {
 			return true
 		}
 	}
 	return false
+}
+
+// concurrentTarget returns the catalog name of the index a CREATE or DROP INDEX CONCURRENTLY statement targets.
+func concurrentTarget(stmt string) (string, bool) {
+	if match := concurrentIndex.FindStringSubmatch(stmt); match != nil {
+		return relationName(match[1]), true
+	}
+	if match := concurrentDrop.FindStringSubmatch(stmt); match != nil {
+		return relationName(match[1]), true
+	}
+	return "", false
 }
 
 // invalidIndexes returns the indexes the interrupted build left invalid, each looked up on its own table,
