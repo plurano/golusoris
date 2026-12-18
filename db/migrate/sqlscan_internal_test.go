@@ -87,6 +87,7 @@ func TestConcurrentIndexesOfNextDown(t *testing.T) {
 	t.Parallel()
 	big := strings.Repeat("-- padding\n", maxMigrationBytes/10)
 	for name, tc := range map[string]struct {
+		up   string
 		down string
 		want bool
 	}{
@@ -95,9 +96,17 @@ func TestConcurrentIndexesOfNextDown(t *testing.T) {
 		"down names index":      {down: "DROP INDEX CONCURRENTLY ix;", want: false},
 		"unicode-escaped name":  {down: `DROP INDEX CONCURRENTLY U&"\0069\0078";`, want: false},
 		"other concurrent drop": {down: "DROP INDEX CONCURRENTLY other;", want: true},
-		"oversized down":        {down: big + "DROP TABLE other;", want: false},
+		"name aliasing at 63 bytes": {
+			up:   "CREATE INDEX CONCURRENTLY " + strings.Repeat("i", 63) + " ON t (id);",
+			down: "DROP INDEX CONCURRENTLY " + strings.Repeat("i", 64) + ";", want: false,
+		},
+		"oversized down": {down: big + "DROP TABLE other;", want: false},
 	} {
-		fsys := fstest.MapFS{"m/1_ix.up.sql": {Data: []byte("CREATE INDEX CONCURRENTLY ix ON t (id);")}}
+		up := tc.up
+		if up == "" {
+			up = "CREATE INDEX CONCURRENTLY ix ON t (id);"
+		}
+		fsys := fstest.MapFS{"m/1_ix.up.sql": {Data: []byte(up)}}
 		if tc.down != "" {
 			fsys["m/2_next.up.sql"] = &fstest.MapFile{Data: []byte("SELECT 1;")}
 			fsys["m/2_next.down.sql"] = &fstest.MapFile{Data: []byte(tc.down)}
@@ -109,6 +118,20 @@ func TestConcurrentIndexesOfNextDown(t *testing.T) {
 		builds, err := (&Migrator{src: src}).concurrentIndexesOf(1)
 		if err != nil || (len(builds) > 0) != tc.want {
 			t.Errorf("%s: concurrentIndexesOf = %v, %v; want repair %v", name, builds, err, tc.want)
+		}
+	}
+}
+
+// TestClipIdentifier: names clip to 63 bytes on a UTF-8 boundary, as PostgreSQL does.
+func TestClipIdentifier(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"short":                             "short",
+		strings.Repeat("a", 64):             strings.Repeat("a", 63),
+		strings.Repeat("a", 62) + "\u00e9x": strings.Repeat("a", 62),
+	} {
+		if got := clipIdentifier(in); got != want {
+			t.Errorf("clipIdentifier(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

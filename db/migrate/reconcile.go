@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database"
@@ -32,6 +33,9 @@ const (
 	reconcileTimeout = 10 * time.Minute
 	// maxMigrationBytes caps how much of the dirty migration is read to classify it.
 	maxMigrationBytes = 1 << 20
+	// maxIdentifierBytes is PostgreSQL's identifier length, NAMEDATALEN-1 in a default build; a larger build
+	// only makes clipped names compare equal more often, which keeps the dirty error.
+	maxIdentifierBytes = 63
 	// maxConcurrentIndexes caps the indexes one migration may name.
 	maxConcurrentIndexes = 64
 )
@@ -115,12 +119,29 @@ func concurrentIndexBuilds(sql string) ([]indexBuild, bool) {
 	return builds, true
 }
 
-// relationName is the catalog spelling of an identifier: quotes removed, or folded to lower case when unquoted.
+// relationName is the catalog spelling of an identifier: quotes removed, or folded to lower case when unquoted,
+// then clipped to maxIdentifierBytes like the server does, so names that alias there compare equal here.
 func relationName(ident string) string {
+	name := strings.ToLower(ident)
 	if strings.HasPrefix(ident, `"`) {
-		return strings.ReplaceAll(ident[1:len(ident)-1], `""`, `"`)
+		name = strings.ReplaceAll(ident[1:len(ident)-1], `""`, `"`)
 	}
-	return strings.ToLower(ident)
+	return clipIdentifier(name)
+}
+
+// clipIdentifier cuts name to maxIdentifierBytes without splitting a UTF-8 sequence (PostgreSQL pg_mbcliplen).
+func clipIdentifier(name string) string {
+	if len(name) <= maxIdentifierBytes {
+		return name
+	}
+	end := maxIdentifierBytes
+	for range utf8.UTFMax {
+		if utf8.RuneStart(name[end]) {
+			break
+		}
+		end--
+	}
+	return name[:end]
 }
 
 // reconcileConcurrentIndex repairs a dirty version whose migration only builds indexes CONCURRENTLY:
