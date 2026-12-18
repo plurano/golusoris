@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -180,7 +179,7 @@ func TestMasterStartWrapsRobotError(t *testing.T) {
 	if !errors.Is(err, errConnect) || !strings.HasPrefix(err.Error(), "robotics: start") {
 		t.Fatalf("Start() error = %v, want robotics: start wrapping %v", err, errConnect)
 	}
-	broken.checkCalls(t, 1, 1)
+	broken.checkCalls(t, 1, 0)
 }
 
 // TestMasterStartRollsBack checks both causes and the exact boundary of cleanup.
@@ -206,7 +205,7 @@ func TestMasterStartRollsBack(t *testing.T) {
 		t.Error("first robot still running after rollback")
 	}
 	ready.checkCalls(t, 1, 1)
-	broken.checkCalls(t, 1, 1)
+	broken.checkCalls(t, 1, 0)
 	untouched.checkCalls(t, 0, 0)
 }
 
@@ -252,70 +251,25 @@ func TestMasterComparableCopiesShare(t *testing.T) {
 	}
 }
 
-// panicConn mimics gobot v2.6.0 mavlink.Adaptor: Connect fails before the port is set, Finalize dereferences it.
-type panicConn struct {
-	recordingConn
-	port io.ReadWriteCloser
-}
-
-// Finalize panics with a nil pointer dereference when Connect never assigned the port.
-func (c *panicConn) Finalize() error {
-	c.finalizes++
-	return c.port.Close()
-}
-
-// TestMasterStartRollbackSurvivesCleanupPanic checks that a panicking cleanup becomes an error and skips no robot.
-func TestMasterStartRollbackSurvivesCleanupPanic(t *testing.T) {
+// TestMasterStartLeavesFailingRobot checks that rollback stops started robots and never finalizes the failing one.
+func TestMasterStartLeavesFailingRobot(t *testing.T) {
 	t.Parallel()
 	m := NewMaster()
 	first := &recordingConn{}
-	broken := &panicConn{connect: func() error { return errConnect }}
+	broken := &recordingConn{connect: func() error { return errConnect }}
 	later := &recordingConn{}
 	untouched := &recordingConn{}
 	m.AddRobot(gobot.NewRobot("first", []Connection{first}))
-	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken, later}))
+	m.AddRobot(gobot.NewRobot("failing", []Connection{broken, later}))
 	m.AddRobot(gobot.NewRobot("unused", []Connection{untouched}))
 
-	err := m.Start()
-	if !errors.Is(err, errConnect) || !errors.Is(err, errCleanupPanic) || !strings.Contains(err.Error(), "mavlink:") {
-		t.Fatalf("Start() = %v, want the connect error and the named cleanup panic", err)
+	if err := m.Start(); !errors.Is(err, errConnect) {
+		t.Fatalf("Start() = %v, want the connect error", err)
 	}
 	first.checkCalls(t, 1, 1)
-	broken.checkCalls(t, 1, 1)
-	later.checkCalls(t, 1, 1)
+	broken.checkCalls(t, 1, 0)
+	later.checkCalls(t, 1, 0)
 	untouched.checkCalls(t, 0, 0)
-}
-
-// panicDevice halts by panicking, like an adaptor cleanup that dereferences unset state.
-type panicDevice struct{ recordingConn }
-
-// Start is never reached in these tests.
-func (*panicDevice) Start() error { return nil }
-
-// Halt panics after counting the call.
-func (d *panicDevice) Halt() error {
-	d.finalizes++
-	panic("halt on unset state")
-}
-
-// Connection is unused by gobot for a device without one.
-func (*panicDevice) Connection() Connection { return nil }
-
-// TestMasterStopRecoversEachPart checks that one panicking device or connection skips no later part of the same robot.
-func TestMasterStopRecoversEachPart(t *testing.T) {
-	t.Parallel()
-	m := NewMaster()
-	device := &panicDevice{}
-	broken := &panicConn{}
-	after := &recordingConn{}
-	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken, after}, []Device{device}))
-	err := m.Stop()
-	if !errors.Is(err, errCleanupPanic) || !strings.Contains(err.Error(), "halt on unset state") {
-		t.Fatalf("Stop() = %v, want both cleanup panics", err)
-	}
-	device.checkCalls(t, 0, 1)
-	broken.checkCalls(t, 0, 1)
-	after.checkCalls(t, 0, 1)
 }
 
 // TestStartAndSignalClosesOnPanic checks that a panicking robot start still releases watchStartup.
@@ -338,21 +292,6 @@ func TestStartAndSignalClosesOnPanic(t *testing.T) {
 	default:
 		t.Fatal("started stayed open after a start panic")
 	}
-}
-
-// TestMasterStopSurvivesCleanupPanic checks that Stop reaches every robot after one cleanup panics.
-func TestMasterStopSurvivesCleanupPanic(t *testing.T) {
-	t.Parallel()
-	m := NewMaster()
-	broken := &panicConn{}
-	after := &recordingConn{}
-	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken}))
-	m.AddRobot(gobot.NewRobot("after", []Connection{after}))
-	if err := m.Stop(); !errors.Is(err, errCleanupPanic) || !strings.HasPrefix(err.Error(), "robotics: stop:") {
-		t.Fatalf("Stop() = %v, want wrapped cleanup panic", err)
-	}
-	broken.checkCalls(t, 0, 1)
-	after.checkCalls(t, 0, 1)
 }
 
 // blockedStartupEnv selects the child role of TestMasterRepeatedInterruptEndsBlockedStartup.

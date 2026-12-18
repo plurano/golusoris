@@ -25,7 +25,7 @@ type Device = gobot.Device
 
 ## Why gobot.io/x/gobot/v2
 
-Single API across many hardware adapters (Firmata, GPIO, drone SDKs). `Master` owns the interrupt subscription and rolls back attempted robots on startup failure.
+Single API across many hardware adapters (Firmata, GPIO, drone SDKs). `Master` owns interrupt subscription. Startup failure -> stop started robots only; failing robot untouched (gobot behaviour), its connected connections stay open. Why: gobot adaptors fault in Finalize after failed Connect; recovering faults corrupts Windows heap (golang/go#81238).
 
 ## Notes
 

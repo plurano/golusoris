@@ -67,7 +67,8 @@ func (m *Master) robots() gobot.Robots {
 }
 
 // Start runs the robots until os.Interrupt, then stops every robot registered by then.
-// Stop alone does not unblock it. On startup failure it stops every robot whose startup was attempted.
+// Stop alone does not unblock it. On startup failure it stops the robots that started; like gobot, it leaves
+// the failing robot alone, so its connections that did connect stay open (see startRobots).
 // An interrupt during startup ends Start once startup returns; a second one terminates the process.
 func (m *Master) Start() error {
 	// Gobot's Manager subscribes after startup and never releases its subscription.
@@ -111,11 +112,13 @@ func startAndSignal(started chan<- struct{}, robots gobot.Robots) error {
 	return startRobots(robots)
 }
 
-// startRobots starts robots in order; on failure it stops every robot whose startup was attempted.
+// startRobots starts robots in order; on failure it stops the robots that started. The failing robot is not
+// finalized: gobot v2.6.0 adaptors such as mavlink dereference unset state in Finalize after a failed Connect,
+// and recovering that fault corrupts the heap on Windows (golang/go#81238).
 func startRobots(robots gobot.Robots) error {
 	for i, robot := range robots {
 		if err := robot.Start(false); err != nil {
-			return errors.Join(err, stopRobots(robots[:i+1]))
+			return errors.Join(err, stopRobots(robots[:i]))
 		}
 	}
 	return nil
@@ -126,48 +129,16 @@ func (m *Master) Stop() error {
 	return stopRobots(m.robots())
 }
 
-// stopRobots stops each robot on its own, so one panicking cleanup cannot skip the others.
+// stopRobots stops each robot and keeps every robot's error.
 func stopRobots(robots gobot.Robots) error {
 	errs := make([]error, 0, len(robots))
 	for _, robot := range robots {
-		errs = append(errs, stopRobot(robot))
+		if err := robot.Stop(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", robot.Name, err))
+		}
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("robotics: stop: %w", err)
-	}
-	return nil
-}
-
-// errCleanupPanic marks a robot whose connection or device cleanup panicked.
-var errCleanupPanic = errors.New("cleanup panicked")
-
-// stopRobot stops one robot. A robot that never started reduces to Halt plus Finalize, run part by part
-// so one panicking adaptor (gobot v2.6.0 mavlink Finalize after a failed Connect) skips no other part.
-func stopRobot(robot *gobot.Robot) error {
-	if robot.Running() {
-		// Only Robot.Stop can end a running robot's work loop; its done channel is unexported.
-		return guarded(robot.Name, robot.Stop)
-	}
-	devices, connections := *robot.Devices(), *robot.Connections()
-	errs := make([]error, 0, len(devices)+len(connections))
-	for _, device := range devices {
-		errs = append(errs, guarded(robot.Name+": "+device.Name(), device.Halt))
-	}
-	for _, connection := range connections {
-		errs = append(errs, guarded(robot.Name+": "+connection.Name(), connection.Finalize))
-	}
-	return errors.Join(errs...)
-}
-
-// guarded runs one cleanup step and turns its panic into an error naming the step.
-func guarded(label string, step func() error) (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("%s: %w: %v", label, errCleanupPanic, p)
-		}
-	}()
-	if stepErr := step(); stepErr != nil {
-		return fmt.Errorf("%s: %w", label, stepErr)
 	}
 	return nil
 }
