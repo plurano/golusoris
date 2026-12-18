@@ -35,6 +35,7 @@ func TestConcurrentIndexBuilds(t *testing.T) {
 				"DROP INDEX CONCURRENTLY ix;\nSELECT 1/0;\n-- */",
 		},
 		"quoted identifier keeps semicolon": {sql: `CREATE INDEX CONCURRENTLY "a;b" ON t (id); DELETE FROM t;`},
+		"bare CR ends a comment":            {sql: "CREATE INDEX CONCURRENTLY ix ON t (id); -- note\rDELETE FROM t;"},
 		"other statement":                   {sql: "CREATE INDEX CONCURRENTLY ix ON t (id); UPDATE t SET id = 1;"},
 		"plain index":                       {sql: "CREATE INDEX ix ON t (id);"},
 		"no index name":                     {sql: "CREATE INDEX CONCURRENTLY ON t (id);"},
@@ -91,11 +92,12 @@ func TestConcurrentIndexesOfNextDown(t *testing.T) {
 		down string
 		want bool
 	}{
-		"no next version":       {want: true},
-		"unrelated down":        {down: "DROP TABLE other;", want: true},
-		"down names index":      {down: "DROP INDEX CONCURRENTLY ix;", want: false},
-		"unicode-escaped name":  {down: `DROP INDEX CONCURRENTLY U&"\0069\0078";`, want: false},
-		"other concurrent drop": {down: "DROP INDEX CONCURRENTLY other;", want: true},
+		"no next version":        {want: true},
+		"unrelated down":         {down: "DROP TABLE other;", want: true},
+		"down names index":       {down: "DROP INDEX CONCURRENTLY ix;", want: false},
+		"unicode-escaped name":   {down: `DROP INDEX CONCURRENTLY U&"\0069\0078";`, want: false},
+		"bare CR ends a comment": {down: "-- revert\rDROP INDEX CONCURRENTLY ix;", want: false},
+		"other concurrent drop":  {down: "DROP INDEX CONCURRENTLY other;", want: true},
 		"name aliasing at 63 bytes": {
 			up:   "CREATE INDEX CONCURRENTLY " + strings.Repeat("i", 63) + " ON t (id);",
 			down: "DROP INDEX CONCURRENTLY " + strings.Repeat("i", 64) + ";", want: false,

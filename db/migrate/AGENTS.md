@@ -34,6 +34,8 @@ other golang-migrate database URL whose driver program registers.
   only CONCURRENTLY statements commit part before failing; each must parse as CREATE/DROP INDEX CONCURRENTLY
   on plainly spelled other index; unparsed (U& escape, REINDEX, dollar quote) or oversized down -> blocks.
   Names clipped to 63 bytes on UTF-8 boundary (server NAMEDATALEN-1 default) before compare and catalog lookup.
+  Progress marker: comment `golusoris-repair <N>` on migrations table, set before drops, cleared in step-back
+  transaction; marker for exact dirty N -> later Up resumes without invalid-index evidence. Line comments end at CR or LF.
   Held lock, valid named index, no invalid index, other statement -> dirty error kept. `reconcile.go`.
 - `sqlscan.go` splits statements: comments dropped, quoted text kept; dollar quote, backslash in literal,
   unterminated quote/comment -> no repair.

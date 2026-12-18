@@ -15,6 +15,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -216,10 +217,8 @@ func (m *Migrator) reconcileLocked(ctx context.Context, conn *pgx.Conn) error {
 	if err != nil || len(builds) == 0 {
 		return err
 	}
-	// An invalid index is the evidence that this version's up build was interrupted: a failed down of the next
-	// version also leaves this version dirty, but builds no invalid index, so that state keeps the dirty error.
-	invalid, err := invalidIndexes(ctx, conn, builds)
-	if err != nil || len(invalid) == 0 {
+	invalid, proceed, err := m.pg.repairTargets(ctx, conn, version, builds)
+	if err != nil || !proceed {
 		return err
 	}
 	if err = dropIndexes(ctx, conn, invalid); err != nil {
@@ -237,6 +236,53 @@ func (m *Migrator) reconcileLocked(ctx context.Context, conn *pgx.Conn) error {
 	return nil
 }
 
+// repairTargets returns the indexes to drop and whether the repair goes ahead. An invalid index is the evidence
+// that this version's up build was interrupted: a failed down of the next version also leaves this version dirty,
+// but builds no invalid index, so that state keeps the dirty error. The drops commit one by one before the step
+// back, so the repair first records its progress marker; a marker for exactly this dirty version means an earlier
+// repair already passed the evidence check and only the drops or the step back are left.
+func (t *pgTarget) repairTargets(ctx context.Context, conn *pgx.Conn, version uint, builds []indexBuild) ([]pgx.Identifier, bool, error) {
+	resuming, err := t.hasMarker(ctx, conn, version)
+	if err != nil {
+		return nil, false, err
+	}
+	invalid, err := invalidIndexes(ctx, conn, builds)
+	if err != nil {
+		return nil, false, err
+	}
+	if resuming {
+		return invalid, true, nil
+	}
+	if len(invalid) == 0 {
+		return nil, false, nil
+	}
+	if _, err = conn.Exec(ctx, "COMMENT ON TABLE "+t.qualifiedTable()+" IS '"+repairMarker(version)+"'"); err != nil {
+		return nil, false, fmt.Errorf("db/migrate: reconcile: record progress: %w", err)
+	}
+	return invalid, true, nil
+}
+
+// repairMarker is the migrations-table comment that records a repair of version in progress.
+func repairMarker(version uint) string {
+	return "golusoris-repair " + strconv.FormatUint(uint64(version), 10)
+}
+
+// hasMarker reports whether the migrations table carries the progress marker of exactly version.
+func (t *pgTarget) hasMarker(ctx context.Context, conn *pgx.Conn, version uint) (bool, error) {
+	var comment string
+	err := conn.QueryRow(ctx, "SELECT coalesce(obj_description(to_regclass($1), 'pg_class'), '')",
+		t.qualifiedTable()).Scan(&comment)
+	if err != nil {
+		return false, fmt.Errorf("db/migrate: reconcile: read progress: %w", err)
+	}
+	return comment == repairMarker(version), nil
+}
+
+// qualifiedTable is the driver's migrations table in the driver's schema, quoted.
+func (t *pgTarget) qualifiedTable() string {
+	return pgx.Identifier{t.schema, t.table}.Sanitize()
+}
+
 // dropIndexes drops the invalid indexes an interrupted concurrent build left.
 func dropIndexes(ctx context.Context, conn *pgx.Conn, indexes []pgx.Identifier) error {
 	for _, index := range indexes {
@@ -249,7 +295,7 @@ func dropIndexes(ctx context.Context, conn *pgx.Conn, indexes []pgx.Identifier) 
 
 // version reads the driver's single version row; a missing table or row is a clean, empty database.
 func (t *pgTarget) version(ctx context.Context, conn *pgx.Conn) (uint, bool, error) {
-	table := pgx.Identifier{t.schema, t.table}.Sanitize()
+	table := t.qualifiedTable()
 	var exists bool
 	if err := conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil {
 		return 0, false, fmt.Errorf("db/migrate: reconcile: find %s: %w", table, err)
@@ -405,10 +451,15 @@ func (m *Migrator) previousVersion(version uint) (uint, bool, error) {
 	return prev, true, nil
 }
 
-// stepBack records prev as the clean version the way the driver's SetVersion does; no prev means no version.
+// stepBack records prev as the clean version the way the driver's SetVersion does, and clears the progress marker;
+// no prev means no version.
 func (t *pgTarget) stepBack(ctx context.Context, conn *pgx.Conn, prev uint, hasPrev bool) error {
-	table := pgx.Identifier{t.schema, t.table}.Sanitize()
+	table := t.qualifiedTable()
 	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		// Clearing the progress marker commits with the step back, so a failed step back keeps it for a retry.
+		if _, err := tx.Exec(ctx, "COMMENT ON TABLE "+table+" IS NULL"); err != nil {
+			return fmt.Errorf("clear progress: %w", err)
+		}
 		if _, err := tx.Exec(ctx, "TRUNCATE "+table); err != nil {
 			return fmt.Errorf("truncate: %w", err)
 		}

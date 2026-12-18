@@ -112,6 +112,53 @@ func TestUpRepairsInterruptedConcurrentIndex(t *testing.T) {
 	}
 }
 
+// TestUpResumesRepairAfterFailedStepBack: the drop commits, the step back fails once; the progress marker lets the
+// next Up finish the repair although no invalid index is left as evidence.
+func TestUpResumesRepairAfterFailedStepBack(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := interruptedBuild(t)
+	failStepBackOnce(t, m, pool)
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up after the step back works again: %v", err)
+	}
+	if v, dirty, err := m.Version(); err != nil || v != 3 || dirty {
+		t.Fatalf("after resumed repair: v=%d dirty=%v err=%v, want 3,false", v, dirty, err)
+	}
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || !valid {
+		t.Fatalf("after resumed repair: exists=%v valid=%v, want a valid index", exists, valid)
+	}
+	if marker := tableComment(t, pool); marker != nil {
+		t.Fatalf("progress marker after repair = %q, want none", *marker)
+	}
+}
+
+// failStepBackOnce runs Up while a trigger refuses the step back's insert: the drop commits, the step back fails.
+func failStepBackOnce(t *testing.T, m *dbmigrate.Migrator, pool *pgxpool.Pool) {
+	t.Helper()
+	exec(t, pool, `CREATE FUNCTION cic_refuse() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'step back refused'; END $$`)
+	exec(t, pool, "CREATE TRIGGER cic_refuse BEFORE INSERT ON schema_migrations FOR EACH ROW EXECUTE FUNCTION cic_refuse()")
+	if err := m.Up(); err == nil || !strings.Contains(err.Error(), "step back refused") {
+		t.Fatalf("Up with a refused step back = %v, want the step back error", err)
+	}
+	if exists, _ := indexValid(t, pool, "cic_t_uq"); exists {
+		t.Fatal("refused step back: cic_t_uq still there, want it dropped before the step back")
+	}
+	exec(t, pool, "DROP TRIGGER cic_refuse ON schema_migrations")
+}
+
+// tableComment returns the comment on schema_migrations, nil when there is none.
+func tableComment(t *testing.T, pool *pgxpool.Pool) *string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	defer cancel()
+	var comment *string
+	if err := pool.QueryRow(ctx, "SELECT obj_description('schema_migrations'::regclass, 'pg_class')").Scan(&comment); err != nil {
+		t.Fatalf("read schema_migrations comment: %v", err)
+	}
+	return comment
+}
+
 // TestUpRepairWaitsForLockHolder: while golang-migrate's own driver holds the migration lock, Up leaves the dirty
 // state alone. Holding the lock through the driver pins the repair's lock id to the driver's, also for a DSN without
 // a database path, where the driver falls back to current_database().
@@ -191,7 +238,21 @@ func TestUpKeepsDirtyVersionAfterFailedDown(t *testing.T) {
 // it, so Up keeps the dirty error instead of replaying 2 and 3.
 func TestUpKeepsDirtyVersionAfterInterruptedConcurrentDrop(t *testing.T) {
 	t.Parallel()
-	m, pool := interruptedDrop(t)
+	for name, down := range map[string]string{
+		"plain":                    "DROP INDEX CONCURRENTLY cic_t_uq;",
+		"comment ended by bare CR": "-- revert version 3\rDROP INDEX CONCURRENTLY cic_t_uq;",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			keepsDirtyAfterInterruptedDrop(t, down)
+		})
+	}
+}
+
+// keepsDirtyAfterInterruptedDrop runs the interrupted-drop scenario with the given version 3 down body.
+func keepsDirtyAfterInterruptedDrop(t *testing.T, down string) {
+	t.Helper()
+	m, pool := interruptedDrop(t, down)
 	if v, dirty, _ := m.Version(); v != 2 || !dirty {
 		t.Fatalf("after interrupted drop: v=%d dirty=%v, want 2,true", v, dirty)
 	}
@@ -207,13 +268,13 @@ func TestUpKeepsDirtyVersionAfterInterruptedConcurrentDrop(t *testing.T) {
 }
 
 // interruptedDrop applies 1-3, then times out version 3's concurrent drop behind an open reader of cic_t.
-func interruptedDrop(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool) {
+func interruptedDrop(t *testing.T, down string) (*dbmigrate.Migrator, *pgxpool.Pool) {
 	t.Helper()
 	dsn := pgtest.DSN(t)
 	pool := openPool(t, dsn)
 	fsys := concurrentIndexFS("CREATE TABLE cic_t (id int); INSERT INTO cic_t VALUES (1);")
 	fsys["migrations/3_audit.up.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE cic_audit (n int); INSERT INTO cic_audit VALUES (1);")}
-	fsys["migrations/3_audit.down.sql"] = &fstest.MapFile{Data: []byte("DROP INDEX CONCURRENTLY cic_t_uq;")}
+	fsys["migrations/3_audit.down.sql"] = &fstest.MapFile{Data: []byte(down)}
 	m := newMigrator(t, dsn+"&lock_timeout=1s", fsys)
 	if err := m.Up(); err != nil {
 		t.Fatalf("Up: %v", err)

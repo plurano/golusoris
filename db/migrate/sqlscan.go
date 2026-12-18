@@ -59,9 +59,10 @@ func (s *sqlScanner) afterIdentifierByte() bool {
 	return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// skipLineComment drops text up to the line end; the comment separates tokens like a space.
+// skipLineComment drops text up to the line end, CR or LF as in PostgreSQL's lexer; the comment separates tokens
+// like a space.
 func (s *sqlScanner) skipLineComment() bool {
-	end := strings.IndexByte(s.src[s.pos:], '\n')
+	end := strings.IndexAny(s.src[s.pos:], "\r\n")
 	if end < 0 {
 		end = len(s.src) - s.pos
 	}
