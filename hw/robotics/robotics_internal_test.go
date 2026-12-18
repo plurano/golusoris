@@ -270,9 +270,10 @@ func TestMasterStartRollbackSurvivesCleanupPanic(t *testing.T) {
 	m := NewMaster()
 	first := &recordingConn{}
 	broken := &panicConn{connect: func() error { return errConnect }}
+	later := &recordingConn{}
 	untouched := &recordingConn{}
 	m.AddRobot(gobot.NewRobot("first", []Connection{first}))
-	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken}))
+	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken, later}))
 	m.AddRobot(gobot.NewRobot("unused", []Connection{untouched}))
 
 	err := m.Start()
@@ -281,7 +282,62 @@ func TestMasterStartRollbackSurvivesCleanupPanic(t *testing.T) {
 	}
 	first.checkCalls(t, 1, 1)
 	broken.checkCalls(t, 1, 1)
+	later.checkCalls(t, 1, 1)
 	untouched.checkCalls(t, 0, 0)
+}
+
+// panicDevice halts by panicking, like an adaptor cleanup that dereferences unset state.
+type panicDevice struct{ recordingConn }
+
+// Start is never reached in these tests.
+func (*panicDevice) Start() error { return nil }
+
+// Halt panics after counting the call.
+func (d *panicDevice) Halt() error {
+	d.finalizes++
+	panic("halt on unset state")
+}
+
+// Connection is unused by gobot for a device without one.
+func (*panicDevice) Connection() Connection { return nil }
+
+// TestMasterStopRecoversEachPart checks that one panicking device or connection skips no later part of the same robot.
+func TestMasterStopRecoversEachPart(t *testing.T) {
+	t.Parallel()
+	m := NewMaster()
+	device := &panicDevice{}
+	broken := &panicConn{}
+	after := &recordingConn{}
+	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken, after}, []Device{device}))
+	err := m.Stop()
+	if !errors.Is(err, errCleanupPanic) || !strings.Contains(err.Error(), "halt on unset state") {
+		t.Fatalf("Stop() = %v, want both cleanup panics", err)
+	}
+	device.checkCalls(t, 0, 1)
+	broken.checkCalls(t, 0, 1)
+	after.checkCalls(t, 0, 1)
+}
+
+// TestStartAndSignalClosesOnPanic checks that a panicking robot start still releases watchStartup.
+func TestStartAndSignalClosesOnPanic(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	robot := gobot.NewRobot("panics", []Connection{&recordingConn{connect: func() error { panic("connect panicked") }}})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("startAndSignal() did not propagate the start panic")
+			}
+		}()
+		if err := startAndSignal(started, gobot.Robots{robot}); err != nil {
+			t.Errorf("startAndSignal() = %v, want a panic", err)
+		}
+	}()
+	select {
+	case <-started:
+	default:
+		t.Fatal("started stayed open after a start panic")
+	}
 }
 
 // TestMasterStopSurvivesCleanupPanic checks that Stop reaches every robot after one cleanup panics.

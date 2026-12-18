@@ -78,8 +78,7 @@ func (m *Master) Start() error {
 	started := make(chan struct{})
 	early := make(chan bool, 1)
 	go watchStartup(interrupt, started, early)
-	startErr := startRobots(m.robots())
-	close(started)
+	startErr := startAndSignal(started, m.robots())
 	interrupted := <-early
 	if startErr != nil {
 		return fmt.Errorf("robotics: start: %w", startErr)
@@ -104,6 +103,12 @@ func watchStartup(interrupt chan os.Signal, started <-chan struct{}, early chan<
 	case <-started:
 		early <- false
 	}
+}
+
+// startAndSignal closes started on every path, a panic included, so watchStartup always returns.
+func startAndSignal(started chan<- struct{}, robots gobot.Robots) error {
+	defer close(started)
+	return startRobots(robots)
 }
 
 // startRobots starts robots in order; on failure it stops every robot whose startup was attempted.
@@ -136,15 +141,33 @@ func stopRobots(robots gobot.Robots) error {
 // errCleanupPanic marks a robot whose connection or device cleanup panicked.
 var errCleanupPanic = errors.New("cleanup panicked")
 
-// stopRobot turns a cleanup panic into an error: gobot v2.6.0 mavlink Finalize closes a port a failed Connect never set.
-func stopRobot(robot *gobot.Robot) (err error) {
+// stopRobot stops one robot. A robot that never started reduces to Halt plus Finalize, run part by part
+// so one panicking adaptor (gobot v2.6.0 mavlink Finalize after a failed Connect) skips no other part.
+func stopRobot(robot *gobot.Robot) error {
+	if robot.Running() {
+		// Only Robot.Stop can end a running robot's work loop; its done channel is unexported.
+		return guarded(robot.Name, robot.Stop)
+	}
+	devices, connections := *robot.Devices(), *robot.Connections()
+	errs := make([]error, 0, len(devices)+len(connections))
+	for _, device := range devices {
+		errs = append(errs, guarded(robot.Name+": "+device.Name(), device.Halt))
+	}
+	for _, connection := range connections {
+		errs = append(errs, guarded(robot.Name+": "+connection.Name(), connection.Finalize))
+	}
+	return errors.Join(errs...)
+}
+
+// guarded runs one cleanup step and turns its panic into an error naming the step.
+func guarded(label string, step func() error) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("%s: %w: %v", robot.Name, errCleanupPanic, p)
+			err = fmt.Errorf("%s: %w: %v", label, errCleanupPanic, p)
 		}
 	}()
-	if stopErr := robot.Stop(); stopErr != nil {
-		return fmt.Errorf("%s: %w", robot.Name, stopErr)
+	if stepErr := step(); stepErr != nil {
+		return fmt.Errorf("%s: %w", label, stepErr)
 	}
 	return nil
 }
