@@ -1227,7 +1227,7 @@ jobs:
   # ── Aggregate gate ───────────────────────────────────────────────────────────
   # Single "green only if every gating job passed" check used by classic branch
   # protection and release verification. The tracked ruleset names the leaf
-  # contexts until cordanaLLM/praetor#76 gains aggregate selection, so a skipped
+  # contexts until tekmora/praetor#76 gains aggregate selection, so a skipped
   # aggregate never passes alone. CodeQL stays separate.
   ci-success:
     name: CI success
