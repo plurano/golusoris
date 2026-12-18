@@ -308,9 +308,9 @@ func isDriveAbsolute(path string) bool {
 
 // pgxToMigrateURL rewrites a pgx-style DSN ("postgres://...") into the
 // pgx5:// scheme expected by the golang-migrate pgx/v5 driver and adds a
-// lock_timeout of one minute when the DSN sets none, so a migration blocked by
-// another session's lock fails instead of waiting forever. Other schemes pass
-// through unchanged.
+// lock_timeout of one minute to every pgx5 URL whose DSN sets none, so a
+// migration blocked by another session's lock fails instead of waiting
+// forever. Other schemes pass through unchanged.
 func pgxToMigrateURL(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
@@ -321,6 +321,8 @@ func pgxToMigrateURL(dsn string) (string, error) {
 	}
 	if u.Scheme == "postgres" || u.Scheme == "postgresql" {
 		u.Scheme = "pgx5"
+	}
+	if u.Scheme == "pgx5" {
 		withDefaultLockTimeout(u)
 	}
 	return u.String(), nil

@@ -35,14 +35,20 @@ const (
 	maxConcurrentIndexes = 64
 )
 
-var (
-	// sqlComment matches line and block comments, which never hold a statement to classify.
-	sqlComment = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/`)
-	// concurrentIndex matches one CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] <name> ON statement.
-	concurrentIndex = regexp.MustCompile(
-		`(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?` +
-			`("(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)\s+ON\s`)
-)
+// sqlIdent matches one plain or double-quoted SQL identifier.
+const sqlIdent = `(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`
+
+// concurrentIndex matches CREATE [UNIQUE] INDEX CONCURRENTLY [IF NOT EXISTS] <name> ON [ONLY] <[schema.]table>,
+// capturing the index name and the table reference.
+var concurrentIndex = regexp.MustCompile(
+	`(?is)^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\s+(?:IF\s+NOT\s+EXISTS\s+)?` +
+		`(` + sqlIdent + `)\s+ON\s+(?:ONLY\s+)?(` + sqlIdent + `(?:\s*\.\s*` + sqlIdent + `)?)(?:\s|\(|$)`)
+
+// indexBuild is one CREATE INDEX CONCURRENTLY of the dirty migration: the index's relation name and its table reference.
+type indexBuild struct {
+	name  string
+	table string
+}
 
 // withDefaultLockTimeout adds lock_timeout to a pgx5 URL that carries none, so a blocked migration fails instead of waiting forever.
 func withDefaultLockTimeout(u *url.URL) {
@@ -57,9 +63,12 @@ func withDefaultLockTimeout(u *url.URL) {
 }
 
 // pgTarget is what the dirty-version repair needs to reach PostgreSQL outside golang-migrate.
+// dbName is the driver's lock input: the URL path, not current_database() (pgx/v5 Open sets DatabaseName to purl.Path).
 type pgTarget struct {
 	connString string
+	dbName     string
 	table      string
+	schema     string
 }
 
 // newPGTarget returns the repair target for a pgx5 URL, or nil when the repair cannot mirror the driver's table and lock.
@@ -76,27 +85,35 @@ func newPGTarget(databaseURL string) *pgTarget {
 	if table == "" {
 		table = defaultMigrationsTable
 	}
+	dbName := u.Path
 	u = migrate.FilterCustomQuery(u)
 	u.Scheme = "postgres"
-	return &pgTarget{connString: u.String(), table: table}
+	return &pgTarget{connString: u.String(), dbName: dbName, table: table}
 }
 
-// concurrentIndexNames returns the index names when every statement of sql builds an index CONCURRENTLY.
-func concurrentIndexNames(sql string) ([]string, bool) {
-	parts := strings.Split(sqlComment.ReplaceAllString(sql, " "), ";")
-	names := make([]string, 0, 1)
-	for _, part := range parts {
-		stmt := strings.TrimSpace(part)
-		if stmt == "" {
-			continue
-		}
+// concurrentIndexBuilds returns the index builds when every statement of sql builds an index CONCURRENTLY.
+func concurrentIndexBuilds(sql string) ([]indexBuild, bool) {
+	stmts, ok := splitStatements(sql)
+	if !ok || len(stmts) == 0 || len(stmts) > maxConcurrentIndexes {
+		return nil, false
+	}
+	builds := make([]indexBuild, 0, len(stmts))
+	for _, stmt := range stmts {
 		match := concurrentIndex.FindStringSubmatch(stmt)
-		if match == nil || len(names) == maxConcurrentIndexes {
+		if match == nil {
 			return nil, false
 		}
-		names = append(names, match[1])
+		builds = append(builds, indexBuild{name: relationName(match[1]), table: match[2]})
 	}
-	return names, len(names) > 0
+	return builds, true
+}
+
+// relationName is the catalog spelling of an identifier: quotes removed, or folded to lower case when unquoted.
+func relationName(ident string) string {
+	if strings.HasPrefix(ident, `"`) {
+		return strings.ReplaceAll(ident[1:len(ident)-1], `""`, `"`)
+	}
+	return strings.ToLower(ident)
 }
 
 // reconcileConcurrentIndex repairs a dirty version whose migration only builds indexes CONCURRENTLY:
@@ -141,12 +158,12 @@ func closeConn(ctx context.Context, conn *pgx.Conn) error {
 }
 
 // tryLock takes the advisory lock golang-migrate's pgx/v5 driver takes (same id inputs), without waiting.
+// It also records the schema the driver keeps its table in, current_schema() like the driver.
 func (t *pgTarget) tryLock(ctx context.Context, conn *pgx.Conn) (bool, string, error) {
-	var dbName, schema string
-	if err := conn.QueryRow(ctx, "SELECT current_database(), current_schema()").Scan(&dbName, &schema); err != nil {
-		return false, "", fmt.Errorf("db/migrate: reconcile: database and schema: %w", err)
+	if err := conn.QueryRow(ctx, "SELECT current_schema()").Scan(&t.schema); err != nil {
+		return false, "", fmt.Errorf("db/migrate: reconcile: schema: %w", err)
 	}
-	lockID, err := database.GenerateAdvisoryLockId(dbName, schema, t.table)
+	lockID, err := database.GenerateAdvisoryLockId(t.dbName, t.schema, t.table)
 	if err != nil {
 		return false, "", fmt.Errorf("db/migrate: reconcile: lock id: %w", err)
 	}
@@ -163,12 +180,14 @@ func (m *Migrator) reconcileLocked(ctx context.Context, conn *pgx.Conn) error {
 	if err != nil || !dirty {
 		return err
 	}
-	names, err := m.concurrentIndexesOf(version)
-	if err != nil || len(names) == 0 {
+	builds, err := m.concurrentIndexesOf(version)
+	if err != nil || len(builds) == 0 {
 		return err
 	}
-	invalid, err := invalidIndexes(ctx, conn, names)
-	if err != nil || invalid == nil {
+	// An invalid index is the evidence that this version's up build was interrupted: a failed down of the next
+	// version also leaves this version dirty, but builds no invalid index, so that state keeps the dirty error.
+	invalid, err := invalidIndexes(ctx, conn, builds)
+	if err != nil || len(invalid) == 0 {
 		return err
 	}
 	if err = dropIndexes(ctx, conn, invalid); err != nil {
@@ -198,16 +217,17 @@ func dropIndexes(ctx context.Context, conn *pgx.Conn, indexes []pgx.Identifier) 
 
 // version reads the driver's single version row; a missing table or row is a clean, empty database.
 func (t *pgTarget) version(ctx context.Context, conn *pgx.Conn) (uint, bool, error) {
+	table := pgx.Identifier{t.schema, t.table}.Sanitize()
 	var exists bool
-	if err := conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", t.table).Scan(&exists); err != nil {
-		return 0, false, fmt.Errorf("db/migrate: reconcile: find %s: %w", t.table, err)
+	if err := conn.QueryRow(ctx, "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil {
+		return 0, false, fmt.Errorf("db/migrate: reconcile: find %s: %w", table, err)
 	}
 	if !exists {
 		return 0, false, nil
 	}
 	var version int64
 	var dirty bool
-	err := conn.QueryRow(ctx, "SELECT version, dirty FROM "+pgx.Identifier{t.table}.Sanitize()+" LIMIT 1").Scan(&version, &dirty)
+	err := conn.QueryRow(ctx, "SELECT version, dirty FROM "+table+" LIMIT 1").Scan(&version, &dirty)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -220,8 +240,8 @@ func (t *pgTarget) version(ctx context.Context, conn *pgx.Conn) (uint, bool, err
 	return uint(version), dirty, nil
 }
 
-// concurrentIndexesOf returns the index names of version's up migration, or none when it does more than build indexes CONCURRENTLY.
-func (m *Migrator) concurrentIndexesOf(version uint) ([]string, error) {
+// concurrentIndexesOf returns the index builds of version's up migration, or none when it does more than build indexes CONCURRENTLY.
+func (m *Migrator) concurrentIndexesOf(version uint) ([]indexBuild, error) {
 	body, _, err := m.src.ReadUp(version)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -239,28 +259,29 @@ func (m *Migrator) concurrentIndexesOf(version uint) ([]string, error) {
 	if len(data) > maxMigrationBytes {
 		return nil, nil
 	}
-	names, ok := concurrentIndexNames(string(data))
+	builds, ok := concurrentIndexBuilds(string(data))
 	if !ok {
 		return nil, nil
 	}
-	return names, nil
+	return builds, nil
 }
 
-// invalidIndexes returns the named indexes the interrupted build left invalid; nil means leave the version alone,
-// because one named index is already valid and rerunning the migration would fail on it.
-func invalidIndexes(ctx context.Context, conn *pgx.Conn, names []string) ([]pgx.Identifier, error) {
-	invalid := make([]pgx.Identifier, 0, len(names))
-	for _, name := range names {
+// invalidIndexes returns the indexes the interrupted build left invalid, each looked up on its own table,
+// so it resolves in the table's schema; none means leave the version alone, also when one index is already valid,
+// because rerunning the migration would fail on it.
+func invalidIndexes(ctx context.Context, conn *pgx.Conn, builds []indexBuild) ([]pgx.Identifier, error) {
+	invalid := make([]pgx.Identifier, 0, len(builds))
+	for _, build := range builds {
 		var schema, relname string
 		var valid bool
 		err := conn.QueryRow(ctx, `SELECT n.nspname, c.relname, i.indisvalid
 			FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-			WHERE i.indexrelid = to_regclass($1)`, name).Scan(&schema, &relname, &valid)
+			WHERE i.indrelid = to_regclass($1) AND c.relname = $2`, build.table, build.name).Scan(&schema, &relname, &valid)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("db/migrate: reconcile: inspect index %s: %w", name, err)
+			return nil, fmt.Errorf("db/migrate: reconcile: inspect index %s: %w", build.name, err)
 		}
 		if valid {
 			return nil, nil
@@ -284,7 +305,7 @@ func (m *Migrator) previousVersion(version uint) (uint, bool, error) {
 
 // stepBack records prev as the clean version the way the driver's SetVersion does; no prev means no version.
 func (t *pgTarget) stepBack(ctx context.Context, conn *pgx.Conn, prev uint, hasPrev bool) error {
-	table := pgx.Identifier{t.table}.Sanitize()
+	table := pgx.Identifier{t.schema, t.table}.Sanitize()
 	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "TRUNCATE "+table); err != nil {
 			return fmt.Errorf("truncate: %w", err)

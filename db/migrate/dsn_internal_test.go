@@ -176,6 +176,8 @@ func TestPgxToMigrateURL_LockTimeout(t *testing.T) {
 		"postgres://app@db.example/app?sslmode=disable":       "1min",
 		"postgres://app@db.example/app?lock_timeout=0":        "0",
 		"postgresql://app@db.example/app?lock_timeout=5s&a=b": "5s",
+		"pgx5://app@db.example/app?sslmode=disable":           "1min",
+		"pgx5://app@db.example/app?lock_timeout=2s":           "2s",
 	} {
 		got, err := pgxToMigrateURL(dsn)
 		if err != nil {

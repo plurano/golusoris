@@ -6,12 +6,13 @@ package migrate_test
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 
-	"github.com/golang-migrate/migrate/v4/database"
+	"github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/golusoris/golusoris/core/log"
@@ -45,15 +46,15 @@ func newMigrator(t *testing.T, dsn string, fsys fstest.MapFS) *dbmigrate.Migrato
 	return m
 }
 
-// indexValid reports whether cic_t_uq exists and whether it is valid.
-func indexValid(t *testing.T, pool *pgxpool.Pool) (exists, valid bool) {
+// indexValid reports whether the named index exists and whether it is valid.
+func indexValid(t *testing.T, pool *pgxpool.Pool, index string) (exists, valid bool) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
 	defer cancel()
 	err := pool.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_and(i.indisvalid), false)
-		FROM pg_index i WHERE i.indexrelid = to_regclass('cic_t_uq')`).Scan(&exists, &valid)
+		FROM pg_index i WHERE i.indexrelid = to_regclass($1)`, index).Scan(&exists, &valid)
 	if err != nil {
-		t.Fatalf("inspect cic_t_uq: %v", err)
+		t.Fatalf("inspect %s: %v", index, err)
 	}
 	return exists, valid
 }
@@ -69,7 +70,7 @@ func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
 }
 
 // interruptedBuild leaves version 2 dirty with an invalid cic_t_uq, as an interrupted concurrent build does.
-func interruptedBuild(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool) {
+func interruptedBuild(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool, string) {
 	t.Helper()
 	dsn := pgtest.DSN(t)
 	pool := openPool(t, dsn)
@@ -80,59 +81,116 @@ func interruptedBuild(t *testing.T) (*dbmigrate.Migrator, *pgxpool.Pool) {
 	if v, dirty, err := m.Version(); err != nil || v != 2 || !dirty {
 		t.Fatalf("after failed build: v=%d dirty=%v err=%v, want 2,true", v, dirty, err)
 	}
-	if exists, valid := indexValid(t, pool); !exists || valid {
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || valid {
 		t.Fatalf("after failed build: exists=%v valid=%v, want an invalid index", exists, valid)
 	}
 	exec(t, pool, "DELETE FROM cic_t a USING cic_t b WHERE a.ctid > b.ctid")
-	return m, pool
+	return m, pool, dsn
 }
 
 // TestUpRepairsInterruptedConcurrentIndex: Up drops the invalid index, steps back and finishes the build.
 func TestUpRepairsInterruptedConcurrentIndex(t *testing.T) {
 	t.Parallel()
-	m, pool := interruptedBuild(t)
+	m, pool, _ := interruptedBuild(t)
 	if err := m.Up(); err != nil {
 		t.Fatalf("Up after interrupted build: %v", err)
 	}
 	if v, dirty, err := m.Version(); err != nil || v != 2 || dirty {
 		t.Fatalf("after repair: v=%d dirty=%v err=%v, want 2,false", v, dirty, err)
 	}
-	if exists, valid := indexValid(t, pool); !exists || !valid {
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || !valid {
 		t.Fatalf("after repair: exists=%v valid=%v, want a valid index", exists, valid)
 	}
 }
 
-// TestUpRepairWaitsForLockHolder: while another session holds the migration lock, Up leaves the dirty state alone.
-// A held lock also pins the repair's lock id to the driver's: a different id would let the repair drop the index.
+// TestUpRepairWaitsForLockHolder: while golang-migrate's own driver holds the migration lock, Up leaves the dirty
+// state alone. Holding the lock through the driver pins the repair's lock id to the driver's.
 func TestUpRepairWaitsForLockHolder(t *testing.T) {
 	t.Parallel()
-	m, pool := interruptedBuild(t)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquire: %v", err)
-	}
-	defer conn.Release()
-	var dbName, schema string
-	if err = conn.QueryRow(ctx, "SELECT current_database(), current_schema()").Scan(&dbName, &schema); err != nil {
-		t.Fatalf("database and schema: %v", err)
-	}
-	lockID, err := database.GenerateAdvisoryLockId(dbName, schema, "schema_migrations")
+	m, pool, dsn := interruptedBuild(t)
+	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1)", lockID); err != nil {
+	u.Scheme = "pgx5"
+	holder, err := (&pgx.Postgres{}).Open(u.String())
+	if err != nil {
+		t.Fatalf("open driver: %v", err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	if err = holder.Lock(); err != nil {
 		t.Fatalf("hold migration lock: %v", err)
 	}
 	if err = m.Up(); err == nil {
-		t.Fatal("Up while another session holds the migration lock succeeded")
+		t.Fatal("Up while the driver holds the migration lock succeeded")
 	}
-	if exists, valid := indexValid(t, pool); !exists || valid {
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || valid {
 		t.Fatalf("lock held: exists=%v valid=%v, want the invalid index left alone", exists, valid)
 	}
-	if _, err = conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", lockID); err != nil {
+	if err = holder.Unlock(); err != nil {
 		t.Fatalf("release migration lock: %v", err)
+	}
+}
+
+// TestUpKeepsDirtyVersionAfterFailedDown: a failed down of version 3 leaves version 2 dirty without an invalid index;
+// that is no interrupted build of 2, so Up keeps the dirty error instead of replaying 2 and 3.
+func TestUpKeepsDirtyVersionAfterFailedDown(t *testing.T) {
+	t.Parallel()
+	dsn := pgtest.DSN(t)
+	pool := openPool(t, dsn)
+	fsys := concurrentIndexFS("CREATE TABLE cic_t (id int);")
+	fsys["migrations/3_audit.up.sql"] = &fstest.MapFile{Data: []byte("CREATE TABLE cic_audit (n int); INSERT INTO cic_audit VALUES (1);")}
+	fsys["migrations/3_audit.down.sql"] = &fstest.MapFile{Data: []byte("DROP INDEX cic_t_uq; SELECT 1/0;")}
+	m := newMigrator(t, dsn+"&x-multi-statement=true", fsys)
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	if err := m.Steps(-1); err == nil {
+		t.Fatal("failing down succeeded")
+	}
+	if v, dirty, _ := m.Version(); v != 2 || !dirty {
+		t.Fatalf("after failed down: v=%d dirty=%v, want 2,true", v, dirty)
+	}
+	if exists, _ := indexValid(t, pool, "cic_t_uq"); exists {
+		t.Fatal("failed down kept cic_t_uq, want it dropped by its first statement")
+	}
+	if err := m.Up(); err == nil || !strings.Contains(err.Error(), "Dirty") {
+		t.Fatalf("Up after failed down = %v, want the dirty error", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), queryTimeout)
+	defer cancel()
+	var n int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM cic_audit").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("cic_audit rows = %d, %v; want 1 (migration 3 not replayed)", n, err)
+	}
+}
+
+// TestUpRepairsIndexInTableSchema: the invalid index lives in the indexed table's schema, the migrations table has
+// a mixed-case name; the repair finds both.
+func TestUpRepairsIndexInTableSchema(t *testing.T) {
+	t.Parallel()
+	dsn := pgtest.DSN(t)
+	pool := openPool(t, dsn)
+	fsys := fstest.MapFS{
+		"migrations/1_table.up.sql": {Data: []byte(
+			"CREATE SCHEMA cic_s; CREATE TABLE cic_s.cic_t (id int); INSERT INTO cic_s.cic_t VALUES (1), (1);")},
+		"migrations/1_table.down.sql": {Data: []byte("DROP SCHEMA cic_s CASCADE;")},
+		"migrations/2_index.up.sql":   {Data: []byte(`CREATE UNIQUE INDEX CONCURRENTLY "Cic_Uq" ON cic_s.cic_t (id);`)},
+		"migrations/2_index.down.sql": {Data: []byte(`DROP INDEX CONCURRENTLY cic_s."Cic_Uq";`)},
+	}
+	m := newMigrator(t, dsn+"&x-migrations-table=CicMigrations", fsys)
+	if err := m.Up(); err == nil {
+		t.Fatal("Up over duplicate rows succeeded, want the unique build to fail")
+	}
+	exec(t, pool, "DELETE FROM cic_s.cic_t a USING cic_s.cic_t b WHERE a.ctid > b.ctid")
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up after interrupted build: %v", err)
+	}
+	if v, dirty, err := m.Version(); err != nil || v != 2 || dirty {
+		t.Fatalf("after repair: v=%d dirty=%v err=%v, want 2,false", v, dirty, err)
+	}
+	if exists, valid := indexValid(t, pool, `cic_s."Cic_Uq"`); !exists || !valid {
+		t.Fatalf("after repair: exists=%v valid=%v, want a valid index", exists, valid)
 	}
 }
 
@@ -152,7 +210,7 @@ func TestUpKeepsDirtyVersionWithValidIndex(t *testing.T) {
 	if v, dirty, _ := m.Version(); v != 2 || !dirty {
 		t.Fatalf("v=%d dirty=%v, want 2,true left alone", v, dirty)
 	}
-	if exists, valid := indexValid(t, pool); !exists || !valid {
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || !valid {
 		t.Fatalf("exists=%v valid=%v, want the valid index kept", exists, valid)
 	}
 }
