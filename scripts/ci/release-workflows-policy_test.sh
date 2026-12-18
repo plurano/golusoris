@@ -426,11 +426,10 @@ for pkg_name, expected_keys in {
         "include-v-in-tag": True,
         "include-component-in-tag": False,
         "component": None,
+        "package-name": None,  # Why: release-please leaves root-only release PRs untagged (#1457).
         "tag-separator": None,
     },
-    "core": {
-        "include-v-in-tag": True,
-    },
+    "core": {"include-v-in-tag": True},
 }.items():
     pkg = packages.get(pkg_name, {})
     for key, expected_val in expected_keys.items():
@@ -744,6 +743,15 @@ with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
 expect_failure 'root package must exclude core from its commits' \
+	check_release_please_tagging "$negative_config" "$release_please"
+python3 -B -c 'import json,sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    c = json.load(src)
+c["packages"]["."]["package-name"] = "golusoris"
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    json.dump(c, dst)' \
+	"$release_please_config" "$negative_config"
+expect_failure '. package must not set package-name' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
