@@ -132,6 +132,43 @@ func TestUpResumesRepairAfterFailedStepBack(t *testing.T) {
 	}
 }
 
+// TestUpClearsStaleMarkerAfterForce: a failed repair leaves its marker; after the operator forces a clean
+// version, the next Up clears it, so it can never vouch for a later dirty state.
+func TestUpClearsStaleMarkerAfterForce(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := interruptedBuild(t)
+	failStepBackOnce(t, m, pool)
+	if marker := tableComment(t, pool); marker == nil || *marker != "golusoris-repair 2" {
+		t.Fatalf("after failed step back: marker %v, want golusoris-repair 2", marker)
+	}
+	if err := m.Force(1); err != nil {
+		t.Fatalf("Force(1): %v", err)
+	}
+	if err := m.Up(); err != nil {
+		t.Fatalf("Up after Force: %v", err)
+	}
+	if marker := tableComment(t, pool); marker != nil {
+		t.Fatalf("marker after Force and Up = %q, want none", *marker)
+	}
+}
+
+// TestUpKeepsOperatorTableComment: a comment of the operator's on the migrations table is never overwritten;
+// the repair stands down and the dirty error stays.
+func TestUpKeepsOperatorTableComment(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := interruptedBuild(t)
+	exec(t, pool, "COMMENT ON TABLE schema_migrations IS 'owned by ops'")
+	if err := m.Up(); err == nil || !strings.Contains(err.Error(), "Dirty") {
+		t.Fatalf("Up with an operator comment = %v, want the dirty error", err)
+	}
+	if comment := tableComment(t, pool); comment == nil || *comment != "owned by ops" {
+		t.Fatalf("table comment = %v, want the operator's kept", comment)
+	}
+	if exists, valid := indexValid(t, pool, "cic_t_uq"); !exists || valid {
+		t.Fatalf("exists=%v valid=%v, want the invalid index left alone", exists, valid)
+	}
+}
+
 // failStepBackOnce runs Up while a trigger refuses the step back's insert: the drop commits, the step back fails.
 func failStepBackOnce(t *testing.T, m *dbmigrate.Migrator, pool *pgxpool.Pool) {
 	t.Helper()

@@ -22,7 +22,9 @@ other golang-migrate database URL whose driver program registers.
   `fileSourceURLFor(path, windows)` pure; tests run Windows rows on every OS.
 - `pgxToMigrateURL` rewrites `postgres://` → `pgx5://` so users keep their normal pgx DSN.
   Adds `lock_timeout=1min` when DSN sets none (`0` included wins): blocked statement fails 55P03, no endless wait.
-  Bounds statement lock waits only; golang-migrate own `LockTimeout` (15 s) still bounds advisory lock.
+  Bounds every lock wait: statement locks, advisory lock (below 15 s it cuts golang-migrate `LockTimeout` first,
+  55P03 instead of `ErrLockTimeout`), CREATE/DROP INDEX CONCURRENTLY waits on open transactions (fail after 1min).
+  Key in any case or `options` naming lock_timeout counts as set.
 - Default `lock_timeout` covers `postgres://`, `postgresql://`, `pgx5://`.
 - `Up` (PostgreSQL) repairs dirty version first when its up migration only builds indexes CONCURRENTLY
   and at least one named index exists invalid (evidence of interrupted up; failed down of next version
@@ -35,7 +37,8 @@ other golang-migrate database URL whose driver program registers.
   on plainly spelled other index; unparsed (U& escape, REINDEX, dollar quote) or oversized down -> blocks.
   Names clipped to 63 bytes on UTF-8 boundary (server NAMEDATALEN-1 default) before compare and catalog lookup.
   Progress marker: comment `golusoris-repair <N>` on migrations table, set before drops, cleared in step-back
-  transaction; marker for exact dirty N -> later Up resumes without invalid-index evidence. Line comments end at CR or LF.
+  transaction; marker for exact dirty N -> later Up resumes without invalid-index evidence. Clean version -> stale
+  marker cleared; other comment on table (operator's, other version) -> no repair, comment kept. Line comments end at CR or LF.
   Held lock, valid named index, no invalid index, other statement -> dirty error kept. `reconcile.go`.
 - `sqlscan.go` splits statements: comments dropped, quoted text kept; dollar quote, backslash in literal,
   unterminated quote/comment -> no repair.

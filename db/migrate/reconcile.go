@@ -28,6 +28,8 @@ import (
 const (
 	// defaultLockTimeout bounds every lock wait of a migration whose DSN sets no lock_timeout.
 	defaultLockTimeout = "1min"
+	// markerPrefix starts the migrations-table comment that records a repair in progress.
+	markerPrefix = "golusoris-repair "
 	// defaultMigrationsTable is the pgx/v5 driver's table when x-migrations-table is unset.
 	defaultMigrationsTable = "schema_migrations"
 	// reconcileTimeout bounds the dirty-version repair, DROP INDEX CONCURRENTLY included.
@@ -62,15 +64,24 @@ type indexBuild struct {
 }
 
 // withDefaultLockTimeout adds lock_timeout to a pgx5 URL that carries none, so a blocked migration fails instead of waiting forever.
+// A key in any letter case, or lock_timeout inside options, counts as set: PostgreSQL setting names ignore case.
 func withDefaultLockTimeout(u *url.URL) {
-	if _, set := u.Query()["lock_timeout"]; set {
-		return
+	for key, values := range u.Query() {
+		key = strings.ToLower(key)
+		if key == "lock_timeout" || key == "options" && slices.ContainsFunc(values, mentionsLockTimeout) {
+			return
+		}
 	}
 	// Appended, not re-encoded: the DSN's own parameters keep their text and order.
 	if u.RawQuery != "" {
 		u.RawQuery += "&"
 	}
 	u.RawQuery += "lock_timeout=" + defaultLockTimeout
+}
+
+// mentionsLockTimeout reports whether an options value sets lock_timeout.
+func mentionsLockTimeout(value string) bool {
+	return strings.Contains(strings.ToLower(value), "lock_timeout")
 }
 
 // pgTarget is what the dirty-version repair needs to reach PostgreSQL outside golang-migrate.
@@ -210,8 +221,11 @@ func (t *pgTarget) tryLock(ctx context.Context, conn *pgx.Conn) (bool, string, e
 // reconcileLocked does the repair once the advisory lock is held; any doubt leaves the dirty version to Up's error.
 func (m *Migrator) reconcileLocked(ctx context.Context, conn *pgx.Conn) error {
 	version, dirty, err := m.pg.version(ctx, conn)
-	if err != nil || !dirty {
+	if err != nil {
 		return err
+	}
+	if !dirty {
+		return m.pg.clearStaleMarker(ctx, conn)
 	}
 	builds, err := m.concurrentIndexesOf(version)
 	if err != nil || len(builds) == 0 {
@@ -242,9 +256,14 @@ func (m *Migrator) reconcileLocked(ctx context.Context, conn *pgx.Conn) error {
 // back, so the repair first records its progress marker; a marker for exactly this dirty version means an earlier
 // repair already passed the evidence check and only the drops or the step back are left.
 func (t *pgTarget) repairTargets(ctx context.Context, conn *pgx.Conn, version uint, builds []indexBuild) ([]pgx.Identifier, bool, error) {
-	resuming, err := t.hasMarker(ctx, conn, version)
+	comment, err := t.tableComment(ctx, conn)
 	if err != nil {
 		return nil, false, err
+	}
+	resuming := comment == repairMarker(version)
+	if !resuming && comment != "" {
+		// A comment of the operator's is never overwritten; a marker of another version is stale.
+		return nil, false, nil
 	}
 	invalid, err := invalidIndexes(ctx, conn, builds)
 	if err != nil {
@@ -264,18 +283,31 @@ func (t *pgTarget) repairTargets(ctx context.Context, conn *pgx.Conn, version ui
 
 // repairMarker is the migrations-table comment that records a repair of version in progress.
 func repairMarker(version uint) string {
-	return "golusoris-repair " + strconv.FormatUint(uint64(version), 10)
+	return markerPrefix + strconv.FormatUint(uint64(version), 10)
 }
 
-// hasMarker reports whether the migrations table carries the progress marker of exactly version.
-func (t *pgTarget) hasMarker(ctx context.Context, conn *pgx.Conn, version uint) (bool, error) {
+// tableComment returns the migrations table's comment, empty when it has none or the table is missing.
+func (t *pgTarget) tableComment(ctx context.Context, conn *pgx.Conn) (string, error) {
 	var comment string
 	err := conn.QueryRow(ctx, "SELECT coalesce(obj_description(to_regclass($1), 'pg_class'), '')",
 		t.qualifiedTable()).Scan(&comment)
 	if err != nil {
-		return false, fmt.Errorf("db/migrate: reconcile: read progress: %w", err)
+		return "", fmt.Errorf("db/migrate: reconcile: read progress: %w", err)
 	}
-	return comment == repairMarker(version), nil
+	return comment, nil
+}
+
+// clearStaleMarker removes a progress marker from a clean migrations table: an operator Force after a failed
+// repair leaves it behind, and it must never vouch for a later dirty state.
+func (t *pgTarget) clearStaleMarker(ctx context.Context, conn *pgx.Conn) error {
+	comment, err := t.tableComment(ctx, conn)
+	if err != nil || !strings.HasPrefix(comment, markerPrefix) {
+		return err
+	}
+	if _, err = conn.Exec(ctx, "COMMENT ON TABLE "+t.qualifiedTable()+" IS NULL"); err != nil {
+		return fmt.Errorf("db/migrate: reconcile: clear stale progress: %w", err)
+	}
+	return nil
 }
 
 // qualifiedTable is the driver's migrations table in the driver's schema, quoted.

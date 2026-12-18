@@ -194,3 +194,17 @@ func TestPgxToMigrateURL_LockTimeout(t *testing.T) {
 		t.Errorf("pgxToMigrateURL(sqlite) = %q, %v; want no lock_timeout", got, err)
 	}
 }
+
+// TestPgxToMigrateURL_LockTimeoutSpellings: any letter case of the key, or lock_timeout in options, counts as set.
+func TestPgxToMigrateURL_LockTimeoutSpellings(t *testing.T) {
+	t.Parallel()
+	for _, dsn := range []string{
+		"postgres://app@db.example/app?Lock_Timeout=0",
+		"postgres://app@db.example/app?options=-c%20lock_timeout%3D0",
+	} {
+		got, err := pgxToMigrateURL(dsn)
+		if want := "pgx5" + strings.TrimPrefix(dsn, "postgres"); err != nil || got != want {
+			t.Errorf("pgxToMigrateURL(%q) = %q, %v; want %q unchanged", dsn, got, err, want)
+		}
+	}
+}
