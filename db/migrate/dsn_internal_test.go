@@ -98,7 +98,7 @@ func TestDatabaseURL_ExplicitDSNIsUsedAsGiven(t *testing.T) {
 			if err != nil {
 				t.Fatalf("databaseURL: %v", err)
 			}
-			if want := "pgx5" + strings.TrimPrefix(explicit, "postgres"); got != want {
+			if want := "pgx5" + strings.TrimPrefix(explicit, "postgres") + "&lock_timeout=1min"; got != want {
 				t.Fatalf("databaseURL = %q, want the explicit DSN as given (%q)", got, want)
 			}
 			cfg := driverConfig(t, got)
@@ -134,6 +134,7 @@ func TestDatabaseURL_InheritedDSNTakesPoolOptions(t *testing.T) {
 	}
 }
 
+// TestMigratorURL_KeepsDSNWithoutOptions: without pool options the DSN passes through, plus only the default lock_timeout.
 func TestMigratorURL_KeepsDSNWithoutOptions(t *testing.T) {
 	t.Parallel()
 	const dsn = "postgres://app:pw@db.example:5432/app?sslmode=disable&x-migrations-table=m"
@@ -141,7 +142,7 @@ func TestMigratorURL_KeepsDSNWithoutOptions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("migratorURL: %v", err)
 	}
-	if want := "pgx5" + strings.TrimPrefix(dsn, "postgres"); got != want {
+	if want := "pgx5" + strings.TrimPrefix(dsn, "postgres") + "&lock_timeout=1min"; got != want {
 		t.Fatalf("migratorURL = %q, want %q", got, want)
 	}
 	if cfg := driverConfig(t, got); cfg.TLSConfig != nil || cfg.Password != "pw" {
@@ -164,5 +165,30 @@ func TestMigratorURL_Refusals(t *testing.T) {
 	if _, err := migratorURL("postgres://app@db.example/app", missing); err == nil ||
 		!strings.Contains(err.Error(), "db/migrate: apply db.ssl and db.password_file") {
 		t.Fatalf("missing password file error = %v", err)
+	}
+}
+
+// TestPgxToMigrateURL_LockTimeout pins the default lock wait and that a DSN's own lock_timeout, 0 included, wins.
+func TestPgxToMigrateURL_LockTimeout(t *testing.T) {
+	t.Parallel()
+	for dsn, want := range map[string]string{
+		"postgres://app@db.example/app":                       "1min",
+		"postgres://app@db.example/app?sslmode=disable":       "1min",
+		"postgres://app@db.example/app?lock_timeout=0":        "0",
+		"postgresql://app@db.example/app?lock_timeout=5s&a=b": "5s",
+	} {
+		got, err := pgxToMigrateURL(dsn)
+		if err != nil {
+			t.Fatalf("pgxToMigrateURL(%q): %v", dsn, err)
+		}
+		if n := strings.Count(got, "lock_timeout="); n != 1 {
+			t.Errorf("pgxToMigrateURL(%q) = %q, want exactly one lock_timeout", dsn, got)
+		}
+		if params := driverConfig(t, got).RuntimeParams; want != "" && params["lock_timeout"] != want {
+			t.Errorf("pgxToMigrateURL(%q) runtime lock_timeout = %q, want %q", dsn, params["lock_timeout"], want)
+		}
+	}
+	if got, err := pgxToMigrateURL("sqlite://file.db"); err != nil || strings.Contains(got, "lock_timeout") {
+		t.Errorf("pgxToMigrateURL(sqlite) = %q, %v; want no lock_timeout", got, err)
 	}
 }
