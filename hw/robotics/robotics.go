@@ -68,26 +68,50 @@ func (m *Master) robots() gobot.Robots {
 
 // Start runs the robots until os.Interrupt, then stops every robot registered by then.
 // Stop alone does not unblock it. On startup failure it stops every robot whose startup was attempted.
+// An interrupt during startup ends Start once startup returns; a second one terminates the process.
 func (m *Master) Start() error {
 	// Gobot's Manager subscribes after startup and never releases its subscription.
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt)
 	defer signal.Stop(interrupt)
 
-	robots := m.robots()
+	started := make(chan struct{})
+	early := make(chan bool, 1)
+	go watchStartup(interrupt, started, early)
+	startErr := startRobots(m.robots())
+	close(started)
+	interrupted := <-early
+	if startErr != nil {
+		return fmt.Errorf("robotics: start: %w", startErr)
+	}
+	if !interrupted {
+		<-interrupt
+	}
+	// Gobot's Manager also stopped robots registered while startup ran.
+	if stopErr := stopRobots(m.robots()); stopErr != nil {
+		return fmt.Errorf("robotics: start: %w", stopErr)
+	}
+	return nil
+}
+
+// watchStartup takes an interrupt that arrives while robots connect and gives SIGINT back its default
+// action, so a repeated interrupt still ends a process whose Connect blocks.
+func watchStartup(interrupt chan os.Signal, started <-chan struct{}, early chan<- bool) {
+	select {
+	case <-interrupt:
+		signal.Stop(interrupt)
+		early <- true
+	case <-started:
+		early <- false
+	}
+}
+
+// startRobots starts robots in order; on failure it stops every robot whose startup was attempted.
+func startRobots(robots gobot.Robots) error {
 	for i, robot := range robots {
 		if err := robot.Start(false); err != nil {
-			if stopErr := stopRobots(robots[:i+1]); stopErr != nil {
-				err = errors.Join(err, stopErr)
-			}
-			return fmt.Errorf("robotics: start: %w", err)
+			return errors.Join(err, stopRobots(robots[:i+1]))
 		}
-	}
-	<-interrupt
-	// Gobot's Manager also stopped robots registered while startup ran.
-	robots = m.robots()
-	if err := robots.Stop(); err != nil {
-		return fmt.Errorf("robotics: start: %w", err)
 	}
 	return nil
 }
@@ -97,10 +121,30 @@ func (m *Master) Stop() error {
 	return stopRobots(m.robots())
 }
 
-// stopRobots keeps shutdown errors identifiable during startup rollback.
+// stopRobots stops each robot on its own, so one panicking cleanup cannot skip the others.
 func stopRobots(robots gobot.Robots) error {
-	if err := robots.Stop(); err != nil {
+	errs := make([]error, 0, len(robots))
+	for _, robot := range robots {
+		errs = append(errs, stopRobot(robot))
+	}
+	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("robotics: stop: %w", err)
+	}
+	return nil
+}
+
+// errCleanupPanic marks a robot whose connection or device cleanup panicked.
+var errCleanupPanic = errors.New("cleanup panicked")
+
+// stopRobot turns a cleanup panic into an error: gobot v2.6.0 mavlink Finalize closes a port a failed Connect never set.
+func stopRobot(robot *gobot.Robot) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("%s: %w: %v", robot.Name, errCleanupPanic, p)
+		}
+	}()
+	if stopErr := robot.Stop(); stopErr != nil {
+		return fmt.Errorf("%s: %w", robot.Name, stopErr)
 	}
 	return nil
 }

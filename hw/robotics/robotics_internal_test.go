@@ -5,12 +5,17 @@
 package robotics
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -245,4 +250,132 @@ func TestMasterComparableCopiesShare(t *testing.T) {
 	if got := m.robots(); len(got) != 1 || got[0] != r {
 		t.Fatalf("source robots = %v, want the robot added through its copy", got)
 	}
+}
+
+// panicConn mimics gobot v2.6.0 mavlink.Adaptor: Connect fails before the port is set, Finalize dereferences it.
+type panicConn struct {
+	recordingConn
+	port io.ReadWriteCloser
+}
+
+// Finalize panics with a nil pointer dereference when Connect never assigned the port.
+func (c *panicConn) Finalize() error {
+	c.finalizes++
+	return c.port.Close()
+}
+
+// TestMasterStartRollbackSurvivesCleanupPanic checks that a panicking cleanup becomes an error and skips no robot.
+func TestMasterStartRollbackSurvivesCleanupPanic(t *testing.T) {
+	t.Parallel()
+	m := NewMaster()
+	first := &recordingConn{}
+	broken := &panicConn{connect: func() error { return errConnect }}
+	untouched := &recordingConn{}
+	m.AddRobot(gobot.NewRobot("first", []Connection{first}))
+	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken}))
+	m.AddRobot(gobot.NewRobot("unused", []Connection{untouched}))
+
+	err := m.Start()
+	if !errors.Is(err, errConnect) || !errors.Is(err, errCleanupPanic) || !strings.Contains(err.Error(), "mavlink:") {
+		t.Fatalf("Start() = %v, want the connect error and the named cleanup panic", err)
+	}
+	first.checkCalls(t, 1, 1)
+	broken.checkCalls(t, 1, 1)
+	untouched.checkCalls(t, 0, 0)
+}
+
+// TestMasterStopSurvivesCleanupPanic checks that Stop reaches every robot after one cleanup panics.
+func TestMasterStopSurvivesCleanupPanic(t *testing.T) {
+	t.Parallel()
+	m := NewMaster()
+	broken := &panicConn{}
+	after := &recordingConn{}
+	m.AddRobot(gobot.NewRobot("mavlink", []Connection{broken}))
+	m.AddRobot(gobot.NewRobot("after", []Connection{after}))
+	if err := m.Stop(); !errors.Is(err, errCleanupPanic) || !strings.HasPrefix(err.Error(), "robotics: stop:") {
+		t.Fatalf("Stop() = %v, want wrapped cleanup panic", err)
+	}
+	broken.checkCalls(t, 0, 1)
+	after.checkCalls(t, 0, 1)
+}
+
+// blockedStartupEnv selects the child role of TestMasterRepeatedInterruptEndsBlockedStartup.
+const blockedStartupEnv = "GOLUSORIS_ROBOTICS_BLOCKED_STARTUP"
+
+// TestMasterRepeatedInterruptEndsBlockedStartup checks that interrupts still end a process whose Connect never returns.
+//
+//nolint:paralleltest // the child process receives os.Interrupt.
+func TestMasterRepeatedInterruptEndsBlockedStartup(t *testing.T) {
+	if os.Getenv(blockedStartupEnv) == "1" {
+		blockedStartupChild()
+		return
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("windows: os.Interrupt cannot be sent to another process")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd, waited := startBlockedChild(ctx, t)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for range 200 {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			t.Fatalf("interrupt child: %v", err)
+		}
+		select {
+		case err := <-waited:
+			checkInterruptExit(t, err)
+			return
+		case <-tick.C:
+		}
+	}
+	t.Fatal("interrupts did not end a startup blocked in Connect")
+}
+
+// startBlockedChild reruns this test binary as a child and returns once its Connect blocks.
+func startBlockedChild(ctx context.Context, t *testing.T) (*exec.Cmd, <-chan error) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMasterRepeatedInterruptEndsBlockedStartup$")
+	cmd.Env = append(os.Environ(), blockedStartupEnv+"=1")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("child stdout: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil || line != "connecting\n" {
+		t.Fatalf("child readiness line = %q, %v", line, err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	return cmd, waited
+}
+
+// checkInterruptExit accepts only termination by SIGINT, not a clean or failing test exit.
+func checkInterruptExit(t *testing.T, err error) {
+	t.Helper()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("child exit = %v, want termination by interrupt", err)
+	}
+	status, ok := exit.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGINT {
+		t.Fatalf("child exit = %v, want termination by SIGINT", err)
+	}
+}
+
+// blockedStartupChild starts a robot whose Connect never returns.
+func blockedStartupChild() {
+	m := NewMaster()
+	never := make(chan struct{})
+	m.AddRobot(gobot.NewRobot("blocked", []Connection{&recordingConn{connect: func() error {
+		if _, err := os.Stdout.WriteString("connecting\n"); err != nil {
+			panic(err)
+		}
+		<-never
+		return nil
+	}}}))
+	err := m.Start()
+	panic(fmt.Sprintf("Start() = %v; want termination by SIGINT", err))
 }
