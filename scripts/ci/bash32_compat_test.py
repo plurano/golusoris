@@ -137,6 +137,26 @@ class Bash32CompatTest(unittest.TestCase):
                 self.assertEqual(rc, 1, f"stdout={stdout!r}")
                 self.assertTrue(stdout.startswith(f"{planted}:{want_line}: "), stdout)
 
+    def test_comment_continuation_keeps_physical_line_match(self) -> None:
+        """Verify a comment ending in a backslash cannot glue the next line's construct out of view."""
+        planted = self.write_fixture("comment_cont.sh", "# note\\\nmapfile -t rows </dev/null\n")
+        rc, stdout, _err = self.run_cli([str(planted)])
+        self.assertEqual(rc, 1, f"stdout={stdout!r}")
+        self.assertEqual(stdout, f"{planted}:2: mapfile\n")
+
+    def test_construct_scan_linear_on_unclosed_spans(self) -> None:
+        """Verify unclosed case-change bodies and subscripts scan in linear time."""
+        inputs = {
+            "case_change.sh": "${a,,\\\n" * 20_000 + "echo\n",
+            "subscript.sh": "# " + "${a[" * 40_000 + "\n",
+        }
+        for name, content in inputs.items():
+            with self.subTest(name=name):
+                started = time.monotonic()
+                findings = bash32_compat.scan_text(name, content)
+                self.assertEqual(findings, [])
+                self.assertLess(time.monotonic() - started, 1.0)
+
     def test_allow_marker_needs_a_reason(self) -> None:
         """Verify text naming a construct fails unless its line carries an allow marker with a reason."""
         cases = {

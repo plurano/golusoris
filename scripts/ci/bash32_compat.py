@@ -38,8 +38,9 @@ _DECL_CONSTRUCT = (
     r"(?<![A-Za-z0-9_./-])(?:declare|local|typeset)"
     r"(?:[ \t]+[-+][A-Za-z]+)*[ \t]+-[A-Za-z]*[An][A-Za-z]*(?![A-Za-z0-9_./=-])"
 )
-_PARAM_TARGET = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]+\])?|[0-9]+|[@*])"
-_CASE_CHANGE_CONSTRUCT = rf"\$\{{{_PARAM_TARGET}(?:,,?|\^\^?)[^}}\n]*\}}"
+# Why: bounded subscript and body spans keep every match start to a fixed cost, so a line scans in linear time.
+_PARAM_TARGET = r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\n]{1,256}\])?|[0-9]+|[@*])"
+_CASE_CHANGE_CONSTRUCT = rf"\$\{{{_PARAM_TARGET}(?:,,?|\^\^?)[^}}\n]{{0,256}}\}}"
 _TRANSFORM_CONSTRUCT = rf"\$\{{{_PARAM_TARGET}@[A-Za-z]\}}"
 _AMP_APPEND_CONSTRUCT = r"&>>"
 _PIPE_AMP_CONSTRUCT = r"(?<![|\\])\|&(?!&)"
@@ -170,30 +171,43 @@ def _ends_in_continuation(line: str) -> bool:
     return (len(line) - len(stripped)) % 2 == 1
 
 
-def _scan_logical_line(display_path: str, physical: list[tuple[int, str]]) -> list[Finding]:
-    """Match constructs in one logical line; each finding names its physical line."""
+def _matches(display_path: str, text: str, first_line: int) -> list[re.Match[str]]:
+    """Return construct matches in text, failing closed past MAX_MATCHES_PER_LINE."""
+    matches = list(itertools.islice(CONSTRUCT_RE.finditer(text), MAX_MATCHES_PER_LINE + 1))
+    if len(matches) > MAX_MATCHES_PER_LINE:
+        raise CompatError(f"{display_path}:{first_line}: match count exceeds {MAX_MATCHES_PER_LINE}")
+    return matches
+
+
+def _join_continued(display_path: str, physical: list[tuple[int, str]]) -> tuple[str, list[int]]:
+    """Join continued physical lines as Bash does; return the text and each line's start offset."""
     starts: list[int] = []
-    allowed: set[int] = set()
     parts: list[str] = []
     offset = 0
-    for index, (line_no, text) in enumerate(physical):
+    for index, (_line_no, text) in enumerate(physical):
         starts.append(offset)
-        if _ALLOW_RE.search(text):
-            allowed.add(line_no)
         # Bash removes each backslash-newline pair when it joins continued lines.
         part = text[:-1] if index < len(physical) - 1 else text
         parts.append(part)
         offset += len(part)
-    logical = "".join(parts)
-    matches = list(itertools.islice(CONSTRUCT_RE.finditer(logical), MAX_MATCHES_PER_LINE + 1))
-    if len(matches) > MAX_MATCHES_PER_LINE:
-        raise CompatError(f"{display_path}:{physical[0][0]}: match count exceeds {MAX_MATCHES_PER_LINE}")
-    findings: list[Finding] = []
-    for match in matches:
-        line_no = physical[max(bisect.bisect_right(starts, match.start()) - 1, 0)][0]
-        if line_no not in allowed:
-            findings.append(Finding(display_path, line_no, match.group(0)))
-    return findings
+    if offset > MAX_LINE_CHARS:
+        raise CompatError(f"{display_path}:{physical[0][0]}: joined line length exceeds limit {MAX_LINE_CHARS}")
+    return "".join(parts), starts
+
+
+def _scan_logical_line(display_path: str, physical: list[tuple[int, str]]) -> list[Finding]:
+    """Match constructs in the joined logical line and in each physical line; findings name physical lines."""
+    allowed = {line_no for line_no, text in physical if _ALLOW_RE.search(text)}
+    logical, starts = _join_continued(display_path, physical)
+    found: dict[tuple[int, str], None] = {}
+    for match in _matches(display_path, logical, physical[0][0]):
+        found[(physical[max(bisect.bisect_right(starts, match.start()) - 1, 0)][0], match.group(0))] = None
+    if len(physical) > 1:
+        # Why: a comment line ending in a backslash is not continued by Bash, so each physical line is scanned too.
+        for line_no, text in physical:
+            for match in _matches(display_path, text, line_no):
+                found.setdefault((line_no, match.group(0)), None)
+    return [Finding(display_path, line_no, construct) for line_no, construct in found if line_no not in allowed]
 
 
 def scan_text(display_path: str, text: str) -> list[Finding]:
