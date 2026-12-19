@@ -73,6 +73,132 @@ class Bash32CompatTest(unittest.TestCase):
                 self.assertEqual(stderr, "")
                 self.assertEqual(stdout, f"{planted}:{expected_line}: {expected_construct}\n")
 
+    def test_continued_declaration_reports_first_physical_line(self) -> None:
+        """Verify physical lines ending in an unquoted backslash join at the first line number."""
+        continued = self.write_fixture("continued_decl.sh", "declare \\\n  -A seen=()\n")
+        rc, stdout, stderr = self.run_cli([str(continued)])
+        self.assertEqual(rc, 1, f"stderr={stderr!r}")
+        self.assertEqual(stderr, "")
+        self.assertEqual(stdout, f"{continued}:1: declare   -A\n")
+
+        multi = self.write_fixture("multi_cont.sh", "x=1\ndeclare \\\n  -g \\\n  -A seen=()\n")
+        rc, stdout, stderr = self.run_cli([str(multi)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stderr, "")
+        self.assertEqual(stdout, f"{multi}:2: declare   -g   -A\n")
+
+        escaped_bs = self.write_fixture(
+            "escaped_bs.sh",
+            "printf '%s\\n' declare \\\\\nprintf '%s\\n' '-A seen=()'\n",
+        )
+        rc, stdout, _err = self.run_cli([str(escaped_bs)])
+        self.assertEqual(rc, 0, f"stdout={stdout!r}")
+
+        comment_bs = self.write_fixture(
+            "comment_bs.sh",
+            "# trailing backslash in comment \\\nmapfile -t x <<<\"$y\"\n",
+        )
+        rc, stdout, _err = self.run_cli([str(comment_bs)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout, f"{comment_bs}:2: mapfile\n")
+
+    def test_inline_comments_dropped_when_hash_starts_word(self) -> None:
+        """Verify word-starting # comments are ignored while mid-word # leaves code scanned."""
+        inline = self.write_fixture("inline_comment.sh", "echo ok # mapfile is unavailable\n")
+        rc, stdout, stderr = self.run_cli([str(inline)])
+        self.assertEqual(rc, 0, f"stdout={stdout!r} stderr={stderr!r}")
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "")
+
+        delims = self.write_fixture(
+            "delim_comments.sh",
+            "echo ok;# mapfile -t x <<<\"$y\"\n(# declare -A a=()\n)\necho ok &# coproc p { cat; }\n",
+        )
+        rc, stdout, _err = self.run_cli([str(delims)])
+        self.assertEqual(rc, 0, f"stdout={stdout!r}")
+
+        non_comment = self.write_fixture(
+            "midword_hash.sh",
+            "echo foo#bar \"${#arr[@]}\" $# ; mapfile -t x <<<\"$y\"\n",
+        )
+        rc, stdout, _err = self.run_cli([str(non_comment)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout, f"{non_comment}:1: mapfile\n")
+
+    def test_literal_quotes_dropped_while_double_quotes_and_code_scanned(self) -> None:
+        """Verify single and $'...' literals are dropped while double-quoted expansions match."""
+        single_lit = self.write_fixture("single_lit.sh", "printf '%s\\n' 'mapfile'\n")
+        rc, stdout, stderr = self.run_cli([str(single_lit)])
+        self.assertEqual(rc, 0, f"stdout={stdout!r} stderr={stderr!r}")
+        self.assertEqual(stdout, "")
+        self.assertEqual(stderr, "")
+
+        ansi_script = (
+            "printf '%s\\n' $'mapfile\\n\\'declare -A x=()\\'' '${x,,}' '|&' '&>>' ';&' ';;&'\n"
+            ";'sep'&\n"
+        )
+        ansi_lit = self.write_fixture("ansi_lit.sh", ansi_script)
+        rc, stdout, _err = self.run_cli([str(ansi_lit)])
+        self.assertEqual(rc, 0, f"stdout={stdout!r}")
+
+        dq_exp = self.write_fixture("dq_exp.sh", 'echo "${x,,}"\n')
+        rc, stdout, _err = self.run_cli([str(dq_exp)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout, f"{dq_exp}:1: ${{x,,}}\n")
+
+        after_sq = self.write_fixture("after_sq.sh", 'echo \'a\' ; mapfile -t x <<<"$y"\n')
+        rc, stdout, _err = self.run_cli([str(after_sq)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout, f"{after_sq}:1: mapfile\n")
+
+        dq_tricky = self.write_fixture(
+            "dq_tricky.sh",
+            'echo "it\'s # cost$" ; mapfile -t x <<<"$y"\n',
+        )
+        rc, stdout, _err = self.run_cli([str(dq_tricky)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout, f"{dq_tricky}:1: mapfile\n")
+
+    def test_line_lexer_bounds_exit_3(self) -> None:
+        """Verify exceeding MAX_QUOTE_DEPTH or MAX_LINE_CHARS fails closed with exit 3."""
+        max_depth = getattr(bash32_compat, "MAX_QUOTE_DEPTH", 1024)
+        deep = self.write_fixture("deep_parens.sh", "(" * (max_depth + 1) + "\n")
+        rc, out, err = self.run_cli([str(deep)])
+        self.assertEqual(rc, 3)
+        self.assertEqual(out, "")
+        self.assertIn("quote nesting", err)
+
+        with patch.object(bash32_compat, "MAX_LINE_CHARS", 16):
+            long_line = self.write_fixture("long_line.sh", "echo 12345678901234567\n")
+            rc, out, err = self.run_cli([str(long_line)])
+        self.assertEqual(rc, 3)
+        self.assertEqual(out, "")
+        self.assertIn("line length exceeds", err)
+
+    def test_hooks_closure_follows_relative_script_refs(self) -> None:
+        """Verify --hooks resolves script tokens relative to the referencing file and ignores escapes."""
+        self.write_fixture("outside.sh", "#!/usr/bin/env bash\ncoproc p { cat; }\n")
+        repo = self.temp_root / "rel_repo"
+        self.write_fixture(
+            "rel_repo/lefthook.yml",
+            "pre-commit:\n  commands:\n    a:\n      run: bash scripts/hooks/a.sh\n",
+        )
+        hook_a = (
+            '#!/usr/bin/env bash\n. "$(dirname "$0")/helper.sh"\n'
+            'bash "$(dirname "$0")/../../../outside.sh"\n'
+            'bash "$(dirname "$0")/../ci/b.sh"\n'
+        )
+        self.write_fixture("rel_repo/scripts/hooks/a.sh", hook_a)
+        self.write_fixture("rel_repo/scripts/hooks/helper.sh", "#!/usr/bin/env bash\necho ok\n")
+        self.write_fixture(
+            "rel_repo/scripts/ci/b.sh",
+            '#!/usr/bin/env bash\nmapfile -t x <<<"$y"\n',
+        )
+        rc, stdout, stderr = self.run_cli(["--hooks", "--root", str(repo)])
+        self.assertEqual(rc, 1, f"stderr={stderr!r}")
+        self.assertEqual(stderr, "")
+        self.assertEqual(stdout, "scripts/ci/b.sh:2: mapfile\n")
+
     def test_comment_line_with_mapfile_exits_0(self) -> None:
         """Verify comment lines holding mapfile and other Bash 4+ tokens give exit 0."""
         script = (
@@ -220,6 +346,9 @@ class Bash32CompatTest(unittest.TestCase):
         """Verify --hooks passes on the real repository root and lefthook pre-push wires bash32-compat."""
         ordered, _contents = bash32_compat.collect_hook_reachable(REPO_ROOT)
         self.assertGreaterEqual(len(ordered), 27)
+        self.assertIn("scripts/ci/check-gofumpt.sh", ordered)
+        self.assertIn("scripts/ci/check-attribution.sh", ordered)
+        self.assertIn("scripts/hooks/lib.sh", ordered)
         rc, stdout, stderr = self.run_cli(["--hooks"])
         self.assertEqual(rc, 0, f"stdout={stdout!r} stderr={stderr!r}")
         self.assertEqual(stdout, "")

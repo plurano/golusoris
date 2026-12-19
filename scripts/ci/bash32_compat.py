@@ -15,12 +15,17 @@ from typing import NamedTuple
 MAX_CLOSURE_ROUNDS = 10
 MAX_FILES = 4096
 MAX_FILE_LINES = 100_000
+MAX_LINE_CHARS = 1_000_000
+MAX_QUOTE_DEPTH = 1024
 MAX_MATCHES_PER_LINE = 256
 MAX_REFS_PER_FILE = 4096
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
-SCRIPT_REF_RE = re.compile(r"scripts/[A-Za-z0-9_./-]+\.sh")
+SCRIPT_REF_RE = re.compile(r"[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh")
+_DOLLAR_VAR_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9])/")
 _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
+_CODE_CONTEXTS = frozenset({"code", "cmd", "paren"})
+_WORD_BREAK_CHARS = frozenset({";", "|", "&", "("})
 
 _WORD_CONSTRUCT = r"(?<![A-Za-z0-9_./-])(?:mapfile|readarray|coproc)(?![A-Za-z0-9_./-])"
 _DECL_CONSTRUCT = (
@@ -153,19 +158,183 @@ def split_lines(text: str, label: str) -> list[str]:
     return lines
 
 
+class _LineLexer:
+    """Strip single-quoted/ANSI-C literals and comments across one logical line."""
+
+    def __init__(self) -> None:
+        """Initialize unquoted code state for one logical shell line."""
+        self.stack: list[str] = ["code"]
+        self.escaped = False
+        self.saw_dollar = False
+        self.word_start = True
+        self.out: list[str] = []
+        self.char_count = 0
+
+    def _push(self, context: str, label: str, line_no: int) -> None:
+        """Push one nested quote or subshell context within MAX_QUOTE_DEPTH."""
+        if len(self.stack) >= MAX_QUOTE_DEPTH:
+            raise CompatError(f"{label}:{line_no}: quote nesting exceeds {MAX_QUOTE_DEPTH}")
+        self.stack.append(context)
+
+    def _step_dollar_code(self, ch: str, label: str, line_no: int) -> None:
+        """Handle the character immediately following an unquoted '$'."""
+        self.saw_dollar = False
+        if ch == "'":
+            self._push("ansi", label, line_no)
+            self.out.append("'")
+            self.word_start = False
+        elif ch == "(":
+            self._push("cmd", label, line_no)
+            self.out.append("(")
+            self.word_start = True
+        elif ch == '"':
+            self._push("double", label, line_no)
+            self.out.append('"')
+            self.word_start = False
+        else:
+            self.out.append(ch)
+            self.word_start = ch.isspace() or ch in _WORD_BREAK_CHARS
+
+    def _step_plain_code(self, ch: str, label: str, line_no: int) -> None:
+        """Handle one unescaped character in unquoted shell code."""
+        if ch == "'":
+            self._push("single", label, line_no)
+            self.word_start = False
+        elif ch == '"':
+            self._push("double", label, line_no)
+            self.word_start = False
+        elif ch == "$":
+            self.saw_dollar = True
+            self.word_start = False
+        elif ch == "(":
+            self._push("paren", label, line_no)
+            self.word_start = True
+        elif ch == ")":
+            if self.stack[-1] in ("cmd", "paren"):
+                self.stack.pop()
+            self.word_start = False
+        else:
+            self.word_start = ch.isspace() or ch in _WORD_BREAK_CHARS
+        self.out.append(ch)
+
+    def _step_code(self, ch: str, label: str, line_no: int) -> bool:
+        """Advance unquoted code by one character; return True if a comment begins."""
+        if self.escaped:
+            self.escaped = False
+            self.saw_dollar = False
+            self.word_start = False
+            self.out.extend(("\\", ch))
+            return False
+        if ch == "\\":
+            self.escaped = True
+            return False
+        if ch == "#" and self.word_start:
+            return True
+        if self.saw_dollar:
+            self._step_dollar_code(ch, label, line_no)
+            return False
+        self._step_plain_code(ch, label, line_no)
+        return False
+
+    def _step_double(self, ch: str, label: str, line_no: int) -> None:
+        """Advance double-quoted state, preserving expansions and command substitutions."""
+        if self.escaped:
+            self.escaped = False
+            self.saw_dollar = False
+            self.out.extend(("\\", ch))
+            return
+        if ch == "\\":
+            self.escaped = True
+            return
+        if self.saw_dollar:
+            self.saw_dollar = False
+            if ch == "(":
+                self._push("cmd", label, line_no)
+                self.word_start = True
+                self.out.append("(")
+                return
+            if ch == '"':
+                self.stack.pop()
+                self.word_start = False
+            self.out.append(ch)
+            return
+        if ch == '"':
+            self.stack.pop()
+            self.word_start = False
+        elif ch == "$":
+            self.saw_dollar = True
+        self.out.append(ch)
+
+    def _step_literal_quote(self, ch: str, top: str) -> None:
+        """Drop literal characters inside single-quoted or $'...' strings."""
+        if top == "ansi":
+            if self.escaped:
+                self.escaped = False
+                return
+            if ch == "\\":
+                self.escaped = True
+                return
+        if ch == "'":
+            self.stack.pop()
+            self.word_start = False
+            self.out.append("'")
+
+    def feed_physical_line(self, raw_line: str, label: str, line_no: int) -> bool:
+        """Lex one physical line; return True when it ends in an unquoted continuation '\\'."""
+        self.char_count += len(raw_line)
+        if self.char_count > MAX_LINE_CHARS:
+            raise CompatError(f"{label}:{line_no}: line length exceeds limit {MAX_LINE_CHARS}")
+        for ch in raw_line[:MAX_LINE_CHARS]:
+            top = self.stack[-1]
+            if top in _CODE_CONTEXTS:
+                if self._step_code(ch, label, line_no):
+                    break
+            elif top == "double":
+                self._step_double(ch, label, line_no)
+            else:
+                self._step_literal_quote(ch, top)
+        if self.escaped and self.stack[-1] != "ansi":
+            self.escaped = False
+            return True
+        return False
+
+    def finish(self) -> str:
+        """Return sanitized logical-line code ready for construct matching."""
+        return "".join(self.out)
+
+
+def _scan_logical_line(
+    display_path: str, line_no: int, logical_code: str
+) -> list[Finding]:
+    """Match Bash 4+ constructs in one sanitized logical line."""
+    if not logical_code.strip():
+        return []
+    matches = list(
+        itertools.islice(CONSTRUCT_RE.finditer(logical_code), MAX_MATCHES_PER_LINE + 1)
+    )
+    if len(matches) > MAX_MATCHES_PER_LINE:
+        raise CompatError(
+            f"{display_path}:{line_no}: match count exceeds {MAX_MATCHES_PER_LINE}"
+        )
+    return [Finding(display_path, line_no, match.group(0)) for match in matches]
+
+
 def scan_text(display_path: str, text: str) -> list[Finding]:
-    """Scan file text for Bash 4+ constructs, skipping #-comment lines."""
+    """Scan file text for Bash 4+ constructs across logical lines."""
     lines = split_lines(text, display_path)
     findings: list[Finding] = []
-    for line_no, line in enumerate(lines[:MAX_FILE_LINES], start=1):
-        if line.lstrip().startswith("#"):
+    start_line = 0
+    lexer = _LineLexer()
+    for line_no, raw_line in enumerate(lines[:MAX_FILE_LINES], start=1):
+        if start_line == 0:
+            start_line = line_no
+        if lexer.feed_physical_line(raw_line, display_path, line_no):
             continue
-        matches = list(itertools.islice(CONSTRUCT_RE.finditer(line), MAX_MATCHES_PER_LINE + 1))
-        if len(matches) > MAX_MATCHES_PER_LINE:
-            raise CompatError(
-                f"{display_path}:{line_no}: match count exceeds {MAX_MATCHES_PER_LINE}"
-            )
-        findings.extend(Finding(display_path, line_no, match.group(0)) for match in matches)
+        findings.extend(_scan_logical_line(display_path, start_line, lexer.finish()))
+        start_line = 0
+        lexer = _LineLexer()
+    if start_line != 0:
+        findings.extend(_scan_logical_line(display_path, start_line, lexer.finish()))
     return findings
 
 
@@ -214,23 +383,48 @@ def _collect_hook_dir_scripts(root_dir: Path) -> set[str]:
     return found
 
 
+def _normalize_ref_token(text: str, match: re.Match[str]) -> str:
+    """Strip a leading '$VAR/' shell parameter prefix and leading slashes from a match."""
+    raw = match.group(0)
+    start = match.start()
+    if start > 0 and text[start - 1] == "$" and (start < 2 or text[start - 2] != "\\"):
+        raw = _DOLLAR_VAR_PREFIX_RE.sub("/", raw, count=1)
+    return raw.lstrip("/")
+
+
+def _resolve_in_root(root_dir: Path, candidate_rel: str) -> str | None:
+    """Normalize a relative POSIX path and return it if it is a regular file inside root_dir."""
+    norm = posixpath.normpath(candidate_rel)
+    if norm in ("", ".", "..") or norm.startswith(("../", "/")):
+        return None
+    candidate = root_dir / norm
+    try:
+        resolved = candidate.resolve()
+    except (OSError, RuntimeError) as err:
+        raise CompatError(f"{norm}: cannot resolve path: {err}") from err
+    if resolved.is_relative_to(root_dir) and candidate.is_file():
+        return norm
+    return None
+
+
 def _extract_existing_refs(root_dir: Path, text: str, label: str) -> set[str]:
-    """Extract existing in-root scripts/...sh paths matched in text."""
+    """Extract existing in-root .sh paths resolved from root_dir and label's directory."""
     matches = list(itertools.islice(SCRIPT_REF_RE.finditer(text), MAX_REFS_PER_FILE + 1))
     if len(matches) > MAX_REFS_PER_FILE:
         raise CompatError(f"{label}: script reference count exceeds {MAX_REFS_PER_FILE}")
+    ref_dir = posixpath.dirname(label)
     found: set[str] = set()
     for match in matches[:MAX_REFS_PER_FILE]:
-        norm = posixpath.normpath(match.group(0))
-        if norm == ".." or norm.startswith("../"):
+        token = _normalize_ref_token(text, match)
+        if not token:
             continue
-        candidate = root_dir / norm
-        try:
-            resolved = candidate.resolve()
-        except (OSError, RuntimeError) as err:
-            raise CompatError(f"{norm}: cannot resolve path: {err}") from err
-        if resolved.is_relative_to(root_dir) and candidate.is_file():
-            found.add(norm)
+        root_hit = _resolve_in_root(root_dir, token)
+        if root_hit is not None:
+            found.add(root_hit)
+        if ref_dir:
+            rel_hit = _resolve_in_root(root_dir, posixpath.join(ref_dir, token))
+            if rel_hit is not None:
+                found.add(rel_hit)
     return found
 
 

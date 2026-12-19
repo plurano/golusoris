@@ -433,9 +433,11 @@ main() {
 		return 1
 	fi
 	modules=()
-	while IFS= read -r selected_line; do
-		modules+=("$selected_line")
-	done <<<"$modules_output"
+	if [[ -n "$modules_output" ]]; then
+		while IFS= read -r selected_line; do
+			modules+=("$selected_line")
+		done <<<"$modules_output"
+	fi
 	if ((${#modules[@]} == 0)); then
 		printf 'selector examined no modules (group=%s shard=%s/%s)\n' \
 			"$MODULE_GROUP" "$SHARD_INDEX" "$SHARD_COUNT" >&2
