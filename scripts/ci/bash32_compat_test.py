@@ -103,93 +103,6 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(stdout, f"{comment_bs}:2: mapfile\n")
 
-    def test_inline_comments_dropped_when_hash_starts_word(self) -> None:
-        """Verify word-starting # comments are ignored while mid-word # leaves code scanned."""
-        inline = self.write_fixture("inline_comment.sh", "echo ok # mapfile is unavailable\n")
-        rc, stdout, stderr = self.run_cli([str(inline)])
-        self.assertEqual(rc, 0, f"stdout={stdout!r} stderr={stderr!r}")
-        self.assertEqual(stdout, "")
-        self.assertEqual(stderr, "")
-
-        delims = self.write_fixture(
-            "delim_comments.sh",
-            "echo ok;# mapfile -t x <<<\"$y\"\n(# declare -A a=()\n)\necho ok &# coproc p { cat; }\n",
-        )
-        rc, stdout, _err = self.run_cli([str(delims)])
-        self.assertEqual(rc, 0, f"stdout={stdout!r}")
-
-        non_comment = self.write_fixture(
-            "midword_hash.sh",
-            "echo foo#bar \"${#arr[@]}\" $# ; mapfile -t x <<<\"$y\"\n",
-        )
-        rc, stdout, _err = self.run_cli([str(non_comment)])
-        self.assertEqual(rc, 1)
-        self.assertEqual(stdout, f"{non_comment}:1: mapfile\n")
-
-    def test_literal_quotes_dropped_while_double_quotes_and_code_scanned(self) -> None:
-        """Verify single and $'...' literals are dropped while double-quoted expansions match."""
-        single_lit = self.write_fixture("single_lit.sh", "printf '%s\\n' 'mapfile'\n")
-        rc, stdout, stderr = self.run_cli([str(single_lit)])
-        self.assertEqual(rc, 0, f"stdout={stdout!r} stderr={stderr!r}")
-        self.assertEqual(stdout, "")
-        self.assertEqual(stderr, "")
-
-        ansi_script = (
-            "printf '%s\\n' $'mapfile\\n\\'declare -A x=()\\'' '${x,,}' '|&' '&>>' ';&' ';;&'\n"
-            ";'sep'&\n"
-        )
-        ansi_lit = self.write_fixture("ansi_lit.sh", ansi_script)
-        rc, stdout, _err = self.run_cli([str(ansi_lit)])
-        self.assertEqual(rc, 0, f"stdout={stdout!r}")
-
-        dq_exp = self.write_fixture("dq_exp.sh", 'echo "${x,,}"\n')
-        rc, stdout, _err = self.run_cli([str(dq_exp)])
-        self.assertEqual(rc, 1)
-        self.assertEqual(stdout, f"{dq_exp}:1: ${{x,,}}\n")
-
-        after_sq = self.write_fixture("after_sq.sh", 'echo \'a\' ; mapfile -t x <<<"$y"\n')
-        rc, stdout, _err = self.run_cli([str(after_sq)])
-        self.assertEqual(rc, 1)
-        self.assertEqual(stdout, f"{after_sq}:1: mapfile\n")
-
-        dq_tricky = self.write_fixture(
-            "dq_tricky.sh",
-            'echo "it\'s # cost$" ; mapfile -t x <<<"$y"\n',
-        )
-        rc, stdout, _err = self.run_cli([str(dq_tricky)])
-        self.assertEqual(rc, 1)
-        self.assertEqual(stdout, f"{dq_tricky}:1: mapfile\n")
-
-    def test_quote_state_spans_physical_lines(self) -> None:
-        """Verify an open quote continues on the next line and findings keep their physical line."""
-        cases = [
-            ("sq_span.sh", "printf '%s\\n' 'first\nlast'; mapfile -t rows </dev/null\n", 1, "2: mapfile"),
-            ("dq_span.sh", 'echo "a\n${b,,}"\n', 1, "2: ${b,,}"),
-            ("sq_literal.sh", "echo 'a\nmapfile'\n", 0, ""),
-        ]
-        for name, content, want_rc, want in cases:
-            with self.subTest(name=name):
-                planted = self.write_fixture(name, content)
-                rc, stdout, _err = self.run_cli([str(planted)])
-                self.assertEqual(rc, want_rc, f"stdout={stdout!r}")
-                self.assertEqual(stdout, f"{planted}:{want}\n" if want else "")
-
-    def test_unclosed_quote_falls_back_to_per_line_scan(self) -> None:
-        """Verify a nested quote the lexer misreads cannot hide constructs after it."""
-        script = 'x="${y//"\'"/}"\nmapfile -t a < f\n'
-        planted = self.write_fixture("nested_quote.sh", script)
-        rc, stdout, _err = self.run_cli([str(planted)])
-        self.assertEqual(rc, 1, f"stdout={stdout!r}")
-        self.assertEqual(stdout, f"{planted}:2: mapfile\n")
-
-    def test_heredoc_bodies_scanned_line_by_line(self) -> None:
-        """Verify an apostrophe in a heredoc body does not hide constructs after the heredoc."""
-        script = "cat <<EOF\ndon't stop\nEOF\nmapfile -t x <<<\"$y\"\n"
-        planted = self.write_fixture("heredoc.sh", script)
-        rc, stdout, _err = self.run_cli([str(planted)])
-        self.assertEqual(rc, 1, f"stdout={stdout!r}")
-        self.assertEqual(stdout, f"{planted}:4: mapfile\n")
-
     def test_reference_scan_linear_on_long_token(self) -> None:
         """Verify a long token without a script reference is scanned in linear time."""
         text = "# " + "a" * 200_000 + "\n"
@@ -198,21 +111,45 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual(refs, set())
 
-    def test_line_lexer_bounds_exit_3(self) -> None:
-        """Verify exceeding MAX_QUOTE_DEPTH or MAX_LINE_CHARS fails closed with exit 3."""
-        max_depth = getattr(bash32_compat, "MAX_QUOTE_DEPTH", 1024)
-        deep = self.write_fixture("deep_parens.sh", "(" * (max_depth + 1) + "\n")
-        rc, out, err = self.run_cli([str(deep)])
-        self.assertEqual(rc, 3)
-        self.assertEqual(out, "")
-        self.assertIn("quote nesting", err)
-
+    def test_line_length_bound_exits_3(self) -> None:
+        """Verify a physical line longer than MAX_LINE_CHARS fails closed with exit 3."""
         with patch.object(bash32_compat, "MAX_LINE_CHARS", 16):
             long_line = self.write_fixture("long_line.sh", "echo 12345678901234567\n")
             rc, out, err = self.run_cli([str(long_line)])
         self.assertEqual(rc, 3)
         self.assertEqual(out, "")
         self.assertIn("line length exceeds", err)
+
+    def test_raw_scan_cannot_be_hidden_by_quoting(self) -> None:
+        """Verify quotes, heredocs and substitutions never hide a construct from the raw scan."""
+        cases = {
+            "sq_span.sh": ("printf '%s\\n' 'first\nlast'; mapfile -t rows </dev/null\n", 2),
+            "nested.sh": ('x="${y//"\'"/}"\nmapfile -t rows </dev/null\nx="${y//"\'"/}"\n', 2),
+            "heredoc_lit.sh": ("printf '%s\\n' '<<EOF'\ndeclare \\\n  -A seen=()\n", 2),
+            "heredoc_body.sh": ("cat <<EOF\n'${x,,}'\nEOF\n", 2),
+            "heredoc_cmd.sh": ("a=$(cat <<EOF\ndon't\nEOF\n)\nmapfile -t rows </dev/null\n", 5),
+        }
+        for name, (content, want_line) in cases.items():
+            with self.subTest(name=name):
+                planted = self.write_fixture(name, content)
+                rc, stdout, _err = self.run_cli([str(planted)])
+                self.assertEqual(rc, 1, f"stdout={stdout!r}")
+                self.assertTrue(stdout.startswith(f"{planted}:{want_line}: "), stdout)
+
+    def test_allow_marker_needs_a_reason(self) -> None:
+        """Verify text naming a construct fails unless its line carries an allow marker with a reason."""
+        cases = {
+            "string.sh": ('echo "mapfile is unavailable"\n', 1),
+            "comment.sh": ("echo ok # mapfile is unavailable\n", 1),
+            "allowed.sh": ('echo "mapfile is unavailable"  # bash32-compat: allow message text\n', 0),
+            "bare_marker.sh": ('echo "mapfile is unavailable"  # bash32-compat: allow\n', 1),
+            "full_comment.sh": ("# mapfile needs Bash 4\necho ok\n", 0),
+        }
+        for name, (content, want_rc) in cases.items():
+            with self.subTest(name=name):
+                planted = self.write_fixture(name, content)
+                rc, stdout, _err = self.run_cli([str(planted)])
+                self.assertEqual(rc, want_rc, f"stdout={stdout!r}")
 
     def test_hooks_closure_follows_relative_script_refs(self) -> None:
         """Verify --hooks resolves script tokens relative to the referencing file and ignores escapes."""
@@ -363,23 +300,28 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertEqual(stdout, "scripts/ci/second.sh:3: mapfile\n")
 
-    def test_hooks_closure_bounds_to_ten_rounds(self) -> None:
-        """Verify transitive closure runs at most 10 expansion rounds."""
-        repo = self.temp_root / "chain_repo"
-        self.write_fixture(
-            "chain_repo/lefthook.yml",
-            "pre-push:\n  commands:\n    s0:\n      run: bash scripts/ci/s0.sh\n",
-        )
-        for idx in range(11):
-            self.write_fixture(
-                f"chain_repo/scripts/ci/s{idx}.sh",
-                f"#!/usr/bin/env bash\nbash scripts/ci/s{idx + 1}.sh\n",
-            )
-        # s11 is 11 hops after lefthook.yml (beyond 10 closure rounds); s10 is at hop 10.
-        self.write_fixture("chain_repo/scripts/ci/s11.sh", "#!/usr/bin/env bash\ncoproc p { cat; }\n")
-        ordered, _contents = bash32_compat.collect_hook_reachable(repo)
-        self.assertIn("scripts/ci/s10.sh", ordered)
-        self.assertNotIn("scripts/ci/s11.sh", ordered)
+    def test_hooks_closure_fails_closed_past_ten_rounds(self) -> None:
+        """Verify a 10-round chain is followed in full and a longer chain fails closed."""
+        for length, complete in ((10, True), (12, False)):
+            with self.subTest(length=length):
+                repo = self.temp_root / f"chain_{length}"
+                self.write_fixture(
+                    f"chain_{length}/lefthook.yml",
+                    "pre-push:\n  commands:\n    s0:\n      run: bash scripts/ci/s0.sh\n",
+                )
+                for idx in range(length - 1):
+                    self.write_fixture(
+                        f"chain_{length}/scripts/ci/s{idx}.sh",
+                        f"#!/usr/bin/env bash\nbash scripts/ci/s{idx + 1}.sh\n",
+                    )
+                last = f"scripts/ci/s{length - 1}.sh"
+                self.write_fixture(f"chain_{length}/{last}", "#!/usr/bin/env bash\ncoproc p { cat; }\n")
+                if complete:
+                    ordered, _contents = bash32_compat.collect_hook_reachable(repo)
+                    self.assertIn(last, ordered)
+                else:
+                    with self.assertRaisesRegex(bash32_compat.CompatError, "exceeds 10 rounds"):
+                        bash32_compat.collect_hook_reachable(repo)
 
     def test_real_repository_hooks_clean_and_lefthook_wired(self) -> None:
         """Verify --hooks passes on the real repository root and lefthook pre-push wires bash32-compat."""

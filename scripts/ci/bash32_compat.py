@@ -1,7 +1,11 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Refuse Bash 4+ constructs in shell scripts reachable from git hooks."""
+"""Refuse a named set of Bash 4+ constructs in shell scripts reachable from git hooks.
+
+Lines are scanned raw, so quoting can never hide a construct. A line that names a
+construct as plain text carries a trailing "# bash32-compat: allow <reason>" marker.
+"""
 
 from __future__ import annotations
 
@@ -17,19 +21,16 @@ MAX_CLOSURE_ROUNDS = 10
 MAX_FILES = 4096
 MAX_FILE_LINES = 100_000
 MAX_LINE_CHARS = 1_000_000
-MAX_QUOTE_DEPTH = 1024
 MAX_MATCHES_PER_LINE = 256
 MAX_REFS_PER_FILE = 4096
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
 # Why: the lookbehind starts matches only at token starts, so a long non-matching token costs linear time.
 SCRIPT_REF_RE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh")
-# A heredoc opener (not a <<< here-string): optional "-", optional quote, delimiter word.
-_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+# A per-line suppression needs a non-empty reason after the marker.
+_ALLOW_RE = re.compile(r"#[ \t]*bash32-compat:[ \t]*allow[ \t]+\S")
 _DOLLAR_VAR_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9])/")
 _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
-_CODE_CONTEXTS = frozenset({"code", "cmd", "paren"})
-_WORD_BREAK_CHARS = frozenset({";", "|", "&", "("})
 
 _WORD_CONSTRUCT = r"(?<![A-Za-z0-9_./-])(?:mapfile|readarray|coproc)(?![A-Za-z0-9_./-])"
 _DECL_CONSTRUCT = (
@@ -162,252 +163,55 @@ def split_lines(text: str, label: str) -> list[str]:
     return lines
 
 
-class _LineLexer:
-    """Strip single-quoted/ANSI-C literals and comments across one logical line."""
-
-    def __init__(self) -> None:
-        """Initialize unquoted code state for one logical shell line."""
-        self.stack: list[str] = ["code"]
-        self.escaped = False
-        self.saw_dollar = False
-        self.word_start = True
-        self.out: list[str] = []
-        self.char_count = 0
-        self.line_starts: list[int] = []
-        self.line_numbers: list[int] = []
-        self.out_len = 0
-
-    def _emit(self, text: str) -> None:
-        """Append sanitized text and keep its running length for line mapping."""
-        self.out.append(text)
-        self.out_len += len(text)
-
-    def _push(self, context: str, label: str, line_no: int) -> None:
-        """Push one nested quote or subshell context within MAX_QUOTE_DEPTH."""
-        if len(self.stack) >= MAX_QUOTE_DEPTH:
-            raise CompatError(f"{label}:{line_no}: quote nesting exceeds {MAX_QUOTE_DEPTH}")
-        self.stack.append(context)
-
-    def _step_dollar_code(self, ch: str, label: str, line_no: int) -> None:
-        """Handle the character immediately following an unquoted '$'."""
-        self.saw_dollar = False
-        if ch == "'":
-            self._push("ansi", label, line_no)
-            self._emit("'")
-            self.word_start = False
-        elif ch == "(":
-            self._push("cmd", label, line_no)
-            self._emit("(")
-            self.word_start = True
-        elif ch == '"':
-            self._push("double", label, line_no)
-            self._emit('"')
-            self.word_start = False
-        else:
-            self._emit(ch)
-            self.word_start = ch.isspace() or ch in _WORD_BREAK_CHARS
-
-    def _step_plain_code(self, ch: str, label: str, line_no: int) -> None:
-        """Handle one unescaped character in unquoted shell code."""
-        if ch == "'":
-            self._push("single", label, line_no)
-            self.word_start = False
-        elif ch == '"':
-            self._push("double", label, line_no)
-            self.word_start = False
-        elif ch == "$":
-            self.saw_dollar = True
-            self.word_start = False
-        elif ch == "(":
-            self._push("paren", label, line_no)
-            self.word_start = True
-        elif ch == ")":
-            if self.stack[-1] in ("cmd", "paren"):
-                self.stack.pop()
-            self.word_start = False
-        else:
-            self.word_start = ch.isspace() or ch in _WORD_BREAK_CHARS
-        self._emit(ch)
-
-    def _step_code(self, ch: str, label: str, line_no: int) -> bool:
-        """Advance unquoted code by one character; return True if a comment begins."""
-        if self.escaped:
-            self.escaped = False
-            self.saw_dollar = False
-            self.word_start = False
-            self._emit("\\" + ch)
-            return False
-        if ch == "\\":
-            self.escaped = True
-            return False
-        if ch == "#" and self.word_start:
-            return True
-        if self.saw_dollar:
-            self._step_dollar_code(ch, label, line_no)
-            return False
-        self._step_plain_code(ch, label, line_no)
-        return False
-
-    def _step_double(self, ch: str, label: str, line_no: int) -> None:
-        """Advance double-quoted state, preserving expansions and command substitutions."""
-        if self.escaped:
-            self.escaped = False
-            self.saw_dollar = False
-            self._emit("\\" + ch)
-            return
-        if ch == "\\":
-            self.escaped = True
-            return
-        if self.saw_dollar:
-            self.saw_dollar = False
-            if ch == "(":
-                self._push("cmd", label, line_no)
-                self.word_start = True
-                self._emit("(")
-                return
-            if ch == '"':
-                self.stack.pop()
-                self.word_start = False
-            self._emit(ch)
-            return
-        if ch == '"':
-            self.stack.pop()
-            self.word_start = False
-        elif ch == "$":
-            self.saw_dollar = True
-        self._emit(ch)
-
-    def _step_literal_quote(self, ch: str, top: str) -> None:
-        """Drop literal characters inside single-quoted or $'...' strings."""
-        if top == "ansi":
-            if self.escaped:
-                self.escaped = False
-                return
-            if ch == "\\":
-                self.escaped = True
-                return
-        if ch == "'":
-            self.stack.pop()
-            self.word_start = False
-            self._emit("'")
-
-    def feed_physical_line(self, raw_line: str, label: str, line_no: int) -> bool:
-        """Lex one physical line; return True when it ends in an unquoted continuation '\\'."""
-        self.char_count += len(raw_line)
-        self.line_starts.append(self.out_len)
-        self.line_numbers.append(line_no)
-        if self.char_count > MAX_LINE_CHARS:
-            raise CompatError(f"{label}:{line_no}: line length exceeds limit {MAX_LINE_CHARS}")
-        for ch in raw_line[:MAX_LINE_CHARS]:
-            top = self.stack[-1]
-            if top in _CODE_CONTEXTS:
-                if self._step_code(ch, label, line_no):
-                    break
-            elif top == "double":
-                self._step_double(ch, label, line_no)
-            else:
-                self._step_literal_quote(ch, top)
-        if self.escaped and self.stack[-1] != "ansi":
-            self.escaped = False
-            return True
-        if len(self.stack) > 1:
-            # An open quote or substitution continues on the next physical line.
-            if self.stack[-1] in _CODE_CONTEXTS or self.stack[-1] == "double":
-                self._emit("\n")
-            self.word_start = True
-            return True
-        return False
-
-    def line_of(self, offset: int) -> int:
-        """Map an offset in the sanitized logical line to the physical line it came from."""
-        return self.line_numbers[max(bisect.bisect_right(self.line_starts, offset) - 1, 0)]
-
-    def finish(self) -> str:
-        """Return sanitized logical-line code ready for construct matching."""
-        return "".join(self.out)
+def _ends_in_continuation(line: str) -> bool:
+    """Report whether a physical line ends in an odd run of backslashes (a line continuation)."""
+    stripped = line.rstrip("\\")
+    return (len(line) - len(stripped)) % 2 == 1
 
 
-def _scan_logical_line(display_path: str, lexer: _LineLexer) -> list[Finding]:
-    """Match Bash 4+ constructs in one sanitized logical line, each at its physical line."""
-    logical_code = lexer.finish()
-    line_no = lexer.line_numbers[0] if lexer.line_numbers else 0
-    if not logical_code.strip():
-        return []
-    matches = list(
-        itertools.islice(CONSTRUCT_RE.finditer(logical_code), MAX_MATCHES_PER_LINE + 1)
-    )
+def _scan_logical_line(display_path: str, physical: list[tuple[int, str]]) -> list[Finding]:
+    """Match constructs in one logical line; each finding names its physical line."""
+    starts: list[int] = []
+    allowed: set[int] = set()
+    parts: list[str] = []
+    offset = 0
+    for index, (line_no, text) in enumerate(physical):
+        starts.append(offset)
+        if _ALLOW_RE.search(text):
+            allowed.add(line_no)
+        # Bash removes each backslash-newline pair when it joins continued lines.
+        part = text[:-1] if index < len(physical) - 1 else text
+        parts.append(part)
+        offset += len(part)
+    logical = "".join(parts)
+    matches = list(itertools.islice(CONSTRUCT_RE.finditer(logical), MAX_MATCHES_PER_LINE + 1))
     if len(matches) > MAX_MATCHES_PER_LINE:
-        raise CompatError(
-            f"{display_path}:{line_no}: match count exceeds {MAX_MATCHES_PER_LINE}"
-        )
-    return [Finding(display_path, lexer.line_of(match.start()), match.group(0)) for match in matches]
-
-
-def _heredoc_ends(raw_logical: str) -> list[tuple[str, bool]]:
-    """Return (delimiter, strip_tabs) for each heredoc opened on one logical line, in order."""
-    return [(m.group(3), m.group(1) == "-") for m in _HEREDOC_RE.finditer(raw_logical)]
-
-
-def _scan_heredoc_bodies(
-    display_path: str, lines: list[str], index: int, ends: list[tuple[str, bool]]
-) -> tuple[list[Finding], int]:
-    """Scan heredoc body lines one physical line at a time; return findings and the next index."""
+        raise CompatError(f"{display_path}:{physical[0][0]}: match count exceeds {MAX_MATCHES_PER_LINE}")
     findings: list[Finding] = []
-    for delimiter, strip_tabs in ends:
-        while index < len(lines):
-            body = lines[index]
-            index += 1
-            if (body.lstrip("\t") if strip_tabs else body) == delimiter:
-                break
-            lexer = _LineLexer()
-            lexer.feed_physical_line(body, display_path, index)
-            findings.extend(_scan_logical_line(display_path, lexer))
-    return findings, index
-
-
-def _scan_each_line(display_path: str, lines: list[str]) -> list[Finding]:
-    """Scan every physical line with a fresh lexer, so no quote state carries over."""
-    findings: list[Finding] = []
-    for line_no, raw_line in enumerate(lines, start=1):
-        lexer = _LineLexer()
-        lexer.feed_physical_line(raw_line, display_path, line_no)
-        findings.extend(_scan_logical_line(display_path, lexer))
+    for match in matches:
+        line_no = physical[max(bisect.bisect_right(starts, match.start()) - 1, 0)][0]
+        if line_no not in allowed:
+            findings.append(Finding(display_path, line_no, match.group(0)))
     return findings
 
 
 def scan_text(display_path: str, text: str) -> list[Finding]:
-    """Scan file text for Bash 4+ constructs; an unclosed quote at the end falls back to per-line scanning."""
-    lines = split_lines(text, display_path)[:MAX_FILE_LINES]
-    findings, balanced = _scan_logical_lines(display_path, lines)
-    if balanced:
-        return findings
-    # Why: a quote the lexer misread would otherwise hide the rest of the file.
-    merged = set(findings) | set(_scan_each_line(display_path, lines))
-    return sorted(merged, key=lambda finding: (finding.line, finding.construct))
-
-
-def _scan_logical_lines(display_path: str, lines: list[str]) -> tuple[list[Finding], bool]:
-    """Scan logical lines with quote state carried across them; report whether every quote closed."""
+    """Scan raw logical lines (backslash continuations joined, full-line comments skipped)."""
     findings: list[Finding] = []
-    lexer = _LineLexer()
-    raw: list[str] = []
-    index = 0
-    while index < len(lines):
-        raw.append(lines[index])
-        index += 1
-        if lexer.feed_physical_line(lines[index - 1], display_path, index):
+    physical: list[tuple[int, str]] = []
+    for line_no, line in enumerate(split_lines(text, display_path)[:MAX_FILE_LINES], start=1):
+        if len(line) > MAX_LINE_CHARS:
+            raise CompatError(f"{display_path}:{line_no}: line length exceeds limit {MAX_LINE_CHARS}")
+        if not physical and line.lstrip().startswith("#"):
             continue
-        findings.extend(_scan_logical_line(display_path, lexer))
-        body_findings, index = _scan_heredoc_bodies(
-            display_path, lines, index, _heredoc_ends("\n".join(raw))
-        )
-        findings.extend(body_findings)
-        lexer = _LineLexer()
-        raw = []
-    if raw:
-        findings.extend(_scan_logical_line(display_path, lexer))
-        return findings, False
-    return findings, True
+        physical.append((line_no, line))
+        if _ends_in_continuation(line):
+            continue
+        findings.extend(_scan_logical_line(display_path, physical))
+        physical = []
+    if physical:
+        findings.extend(_scan_logical_line(display_path, physical))
+    return findings
 
 
 def _resolve_root(root: Path) -> Path:
@@ -501,7 +305,7 @@ def _extract_existing_refs(root_dir: Path, text: str, label: str) -> set[str]:
 
 
 def collect_hook_reachable(root: Path) -> tuple[list[str], dict[str, str]]:
-    """Build the hook-reachable script set (at most 10 closure rounds) and cache texts."""
+    """Build the hook-reachable script set and cache texts; fail closed past 10 closure rounds."""
     root_dir = _resolve_root(root)
     lefthook_text = read_utf8_file(root_dir / "lefthook.yml", "lefthook.yml")
     reachable = _collect_hook_dir_scripts(root_dir)
@@ -526,6 +330,9 @@ def collect_hook_reachable(root: Path) -> tuple[list[str], dict[str, str]]:
         reachable.update(added)
         _check_file_cap(len(reachable))
 
+    if reachable - expanded:
+        # Why: a partial closure would report unscanned dependencies as compatible.
+        raise CompatError(f"hook closure exceeds {MAX_CLOSURE_ROUNDS} rounds")
     ordered = sorted(reachable)
     for rel in ordered[:MAX_FILES]:
         if rel not in contents:
