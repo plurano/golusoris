@@ -127,6 +127,7 @@ class Bash32CompatTest(unittest.TestCase):
             "nested.sh": ('x="${y//"\'"/}"\nmapfile -t rows </dev/null\nx="${y//"\'"/}"\n', 2),
             "heredoc_lit.sh": ("printf '%s\\n' '<<EOF'\ndeclare \\\n  -A seen=()\n", 2),
             "heredoc_body.sh": ("cat <<EOF\n'${x,,}'\nEOF\n", 2),
+            "heredoc_hash.sh": ("cat <<EOF\n# ${x,,}\nEOF\n", 2),
             "heredoc_cmd.sh": ("a=$(cat <<EOF\ndon't\nEOF\n)\nmapfile -t rows </dev/null\n", 5),
         }
         for name, (content, want_line) in cases.items():
@@ -143,7 +144,8 @@ class Bash32CompatTest(unittest.TestCase):
             "comment.sh": ("echo ok # mapfile is unavailable\n", 1),
             "allowed.sh": ('echo "mapfile is unavailable"  # bash32-compat: allow message text\n', 0),
             "bare_marker.sh": ('echo "mapfile is unavailable"  # bash32-compat: allow\n', 1),
-            "full_comment.sh": ("# mapfile needs Bash 4\necho ok\n", 0),
+            "full_comment.sh": ("# mapfile needs Bash 4\necho ok\n", 1),
+            "allowed_comment.sh": ("# mapfile needs Bash 4  # bash32-compat: allow comment text\necho ok\n", 0),
         }
         for name, (content, want_rc) in cases.items():
             with self.subTest(name=name):
@@ -175,20 +177,24 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertEqual(stdout, "scripts/ci/b.sh:2: mapfile\n")
 
-    def test_comment_line_with_mapfile_exits_0(self) -> None:
-        """Verify comment lines holding mapfile and other Bash 4+ tokens give exit 0."""
+    def test_comment_lines_need_allow_marker(self) -> None:
+        """Verify comment lines naming Bash 4+ tokens pass only with a reasoned allow marker."""
+        marker = "  # bash32-compat: allow comment text"
         script = (
             "#!/usr/bin/env bash\n"
-            "# mapfile -t items <<<\"$raw\"\n"
-            "  # local -A seen=() && echo \"${stem,,}\" |& cat\n"
-            "\t# readarray -t rows; coproc p { cat; }\n"
+            f"# mapfile -t items <<<\"$raw\"{marker}\n"
+            f"  # local -A seen=() && echo \"${{stem,,}}\" |& cat{marker}\n"
+            f"\t# readarray -t rows; coproc p {{ cat; }}{marker}\n"
             "printf 'ok\\n'\n"
         )
-        planted = self.write_fixture("comment_only.sh", script)
-        rc, stdout, stderr = self.run_cli([str(planted)])
-        self.assertEqual(rc, 0)
-        self.assertEqual(stdout, "")
-        self.assertEqual(stderr, "")
+        marked = self.write_fixture("comment_marked.sh", script)
+        rc, stdout, stderr = self.run_cli([str(marked)])
+        self.assertEqual((rc, stdout, stderr), (0, "", ""))
+        unmarked = self.write_fixture("comment_unmarked.sh", script.replace(marker, ""))
+        rc, stdout, _err = self.run_cli([str(unmarked)])
+        self.assertEqual(rc, 1)
+        reported = {line.split(": ")[0] for line in stdout.splitlines()}
+        self.assertEqual(reported, {f"{unmarked}:{n}" for n in (2, 3, 4)})
 
     def test_clean_bash32_file_exits_0(self) -> None:
         """Verify valid Bash 3.2 constructs and look-alike identifiers give exit 0."""
@@ -322,6 +328,10 @@ class Bash32CompatTest(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(bash32_compat.CompatError, "exceeds 10 rounds"):
                         bash32_compat.collect_hook_reachable(repo)
+                    rc, out, err = self.run_cli(["--hooks", "--root", str(repo)])
+                    self.assertEqual(rc, 3)
+                    self.assertEqual(out, "")
+                    self.assertIn("exceeds 10 rounds", err)
 
     def test_real_repository_hooks_clean_and_lefthook_wired(self) -> None:
         """Verify --hooks passes on the real repository root and lefthook pre-push wires bash32-compat."""

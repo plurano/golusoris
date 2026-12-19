@@ -3,8 +3,9 @@
 
 """Refuse a named set of Bash 4+ constructs in shell scripts reachable from git hooks.
 
-Lines are scanned raw, so quoting can never hide a construct. A line that names a
-construct as plain text carries a trailing "# bash32-compat: allow <reason>" marker.
+Every line is scanned raw, comments and heredoc bodies included, so quoting
+can never hide a construct. A line that names a construct as plain text carries
+a trailing "# bash32-compat: allow <reason>" marker.
 """
 
 from __future__ import annotations
@@ -196,14 +197,12 @@ def _scan_logical_line(display_path: str, physical: list[tuple[int, str]]) -> li
 
 
 def scan_text(display_path: str, text: str) -> list[Finding]:
-    """Scan raw logical lines (backslash continuations joined, full-line comments skipped)."""
+    """Scan every raw logical line (backslash continuations joined); a heredoc body line may start with #."""
     findings: list[Finding] = []
     physical: list[tuple[int, str]] = []
     for line_no, line in enumerate(split_lines(text, display_path)[:MAX_FILE_LINES], start=1):
         if len(line) > MAX_LINE_CHARS:
             raise CompatError(f"{display_path}:{line_no}: line length exceeds limit {MAX_LINE_CHARS}")
-        if not physical and line.lstrip().startswith("#"):
-            continue
         physical.append((line_no, line))
         if _ends_in_continuation(line):
             continue
