@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import bisect
 import itertools
 import posixpath
 import re
@@ -21,7 +22,10 @@ MAX_MATCHES_PER_LINE = 256
 MAX_REFS_PER_FILE = 4096
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 
-SCRIPT_REF_RE = re.compile(r"[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh")
+# Why: the lookbehind starts matches only at token starts, so a long non-matching token costs linear time.
+SCRIPT_REF_RE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh")
+# A heredoc opener (not a <<< here-string): optional "-", optional quote, delimiter word.
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 _DOLLAR_VAR_PREFIX_RE = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9])/")
 _NEWLINE_RE = re.compile(r"\r\n|\r|\n")
 _CODE_CONTEXTS = frozenset({"code", "cmd", "paren"})
@@ -169,6 +173,14 @@ class _LineLexer:
         self.word_start = True
         self.out: list[str] = []
         self.char_count = 0
+        self.line_starts: list[int] = []
+        self.line_numbers: list[int] = []
+        self.out_len = 0
+
+    def _emit(self, text: str) -> None:
+        """Append sanitized text and keep its running length for line mapping."""
+        self.out.append(text)
+        self.out_len += len(text)
 
     def _push(self, context: str, label: str, line_no: int) -> None:
         """Push one nested quote or subshell context within MAX_QUOTE_DEPTH."""
@@ -181,18 +193,18 @@ class _LineLexer:
         self.saw_dollar = False
         if ch == "'":
             self._push("ansi", label, line_no)
-            self.out.append("'")
+            self._emit("'")
             self.word_start = False
         elif ch == "(":
             self._push("cmd", label, line_no)
-            self.out.append("(")
+            self._emit("(")
             self.word_start = True
         elif ch == '"':
             self._push("double", label, line_no)
-            self.out.append('"')
+            self._emit('"')
             self.word_start = False
         else:
-            self.out.append(ch)
+            self._emit(ch)
             self.word_start = ch.isspace() or ch in _WORD_BREAK_CHARS
 
     def _step_plain_code(self, ch: str, label: str, line_no: int) -> None:
@@ -215,7 +227,7 @@ class _LineLexer:
             self.word_start = False
         else:
             self.word_start = ch.isspace() or ch in _WORD_BREAK_CHARS
-        self.out.append(ch)
+        self._emit(ch)
 
     def _step_code(self, ch: str, label: str, line_no: int) -> bool:
         """Advance unquoted code by one character; return True if a comment begins."""
@@ -223,7 +235,7 @@ class _LineLexer:
             self.escaped = False
             self.saw_dollar = False
             self.word_start = False
-            self.out.extend(("\\", ch))
+            self._emit("\\" + ch)
             return False
         if ch == "\\":
             self.escaped = True
@@ -241,7 +253,7 @@ class _LineLexer:
         if self.escaped:
             self.escaped = False
             self.saw_dollar = False
-            self.out.extend(("\\", ch))
+            self._emit("\\" + ch)
             return
         if ch == "\\":
             self.escaped = True
@@ -251,19 +263,19 @@ class _LineLexer:
             if ch == "(":
                 self._push("cmd", label, line_no)
                 self.word_start = True
-                self.out.append("(")
+                self._emit("(")
                 return
             if ch == '"':
                 self.stack.pop()
                 self.word_start = False
-            self.out.append(ch)
+            self._emit(ch)
             return
         if ch == '"':
             self.stack.pop()
             self.word_start = False
         elif ch == "$":
             self.saw_dollar = True
-        self.out.append(ch)
+        self._emit(ch)
 
     def _step_literal_quote(self, ch: str, top: str) -> None:
         """Drop literal characters inside single-quoted or $'...' strings."""
@@ -277,11 +289,13 @@ class _LineLexer:
         if ch == "'":
             self.stack.pop()
             self.word_start = False
-            self.out.append("'")
+            self._emit("'")
 
     def feed_physical_line(self, raw_line: str, label: str, line_no: int) -> bool:
         """Lex one physical line; return True when it ends in an unquoted continuation '\\'."""
         self.char_count += len(raw_line)
+        self.line_starts.append(self.out_len)
+        self.line_numbers.append(line_no)
         if self.char_count > MAX_LINE_CHARS:
             raise CompatError(f"{label}:{line_no}: line length exceeds limit {MAX_LINE_CHARS}")
         for ch in raw_line[:MAX_LINE_CHARS]:
@@ -296,17 +310,27 @@ class _LineLexer:
         if self.escaped and self.stack[-1] != "ansi":
             self.escaped = False
             return True
+        if len(self.stack) > 1:
+            # An open quote or substitution continues on the next physical line.
+            if self.stack[-1] in _CODE_CONTEXTS or self.stack[-1] == "double":
+                self._emit("\n")
+            self.word_start = True
+            return True
         return False
+
+    def line_of(self, offset: int) -> int:
+        """Map an offset in the sanitized logical line to the physical line it came from."""
+        return self.line_numbers[max(bisect.bisect_right(self.line_starts, offset) - 1, 0)]
 
     def finish(self) -> str:
         """Return sanitized logical-line code ready for construct matching."""
         return "".join(self.out)
 
 
-def _scan_logical_line(
-    display_path: str, line_no: int, logical_code: str
-) -> list[Finding]:
-    """Match Bash 4+ constructs in one sanitized logical line."""
+def _scan_logical_line(display_path: str, lexer: _LineLexer) -> list[Finding]:
+    """Match Bash 4+ constructs in one sanitized logical line, each at its physical line."""
+    logical_code = lexer.finish()
+    line_no = lexer.line_numbers[0] if lexer.line_numbers else 0
     if not logical_code.strip():
         return []
     matches = list(
@@ -316,25 +340,52 @@ def _scan_logical_line(
         raise CompatError(
             f"{display_path}:{line_no}: match count exceeds {MAX_MATCHES_PER_LINE}"
         )
-    return [Finding(display_path, line_no, match.group(0)) for match in matches]
+    return [Finding(display_path, lexer.line_of(match.start()), match.group(0)) for match in matches]
+
+
+def _heredoc_ends(raw_logical: str) -> list[tuple[str, bool]]:
+    """Return (delimiter, strip_tabs) for each heredoc opened on one logical line, in order."""
+    return [(m.group(3), m.group(1) == "-") for m in _HEREDOC_RE.finditer(raw_logical)]
+
+
+def _scan_heredoc_bodies(
+    display_path: str, lines: list[str], index: int, ends: list[tuple[str, bool]]
+) -> tuple[list[Finding], int]:
+    """Scan heredoc body lines one physical line at a time, as before; return findings and next index."""
+    findings: list[Finding] = []
+    for delimiter, strip_tabs in ends:
+        while index < len(lines):
+            body = lines[index]
+            index += 1
+            if (body.lstrip("\t") if strip_tabs else body) == delimiter:
+                break
+            lexer = _LineLexer()
+            lexer.feed_physical_line(body, display_path, index)
+            findings.extend(_scan_logical_line(display_path, lexer))
+    return findings, index
 
 
 def scan_text(display_path: str, text: str) -> list[Finding]:
     """Scan file text for Bash 4+ constructs across logical lines."""
-    lines = split_lines(text, display_path)
+    lines = split_lines(text, display_path)[:MAX_FILE_LINES]
     findings: list[Finding] = []
-    start_line = 0
     lexer = _LineLexer()
-    for line_no, raw_line in enumerate(lines[:MAX_FILE_LINES], start=1):
-        if start_line == 0:
-            start_line = line_no
-        if lexer.feed_physical_line(raw_line, display_path, line_no):
+    raw: list[str] = []
+    index = 0
+    while index < len(lines):
+        raw.append(lines[index])
+        index += 1
+        if lexer.feed_physical_line(lines[index - 1], display_path, index):
             continue
-        findings.extend(_scan_logical_line(display_path, start_line, lexer.finish()))
-        start_line = 0
+        findings.extend(_scan_logical_line(display_path, lexer))
+        body_findings, index = _scan_heredoc_bodies(
+            display_path, lines, index, _heredoc_ends("\n".join(raw))
+        )
+        findings.extend(body_findings)
         lexer = _LineLexer()
-    if start_line != 0:
-        findings.extend(_scan_logical_line(display_path, start_line, lexer.finish()))
+        raw = []
+    if raw:
+        findings.extend(_scan_logical_line(display_path, lexer))
     return findings
 
 

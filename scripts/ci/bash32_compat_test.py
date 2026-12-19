@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -158,6 +159,36 @@ class Bash32CompatTest(unittest.TestCase):
         rc, stdout, _err = self.run_cli([str(dq_tricky)])
         self.assertEqual(rc, 1)
         self.assertEqual(stdout, f"{dq_tricky}:1: mapfile\n")
+
+    def test_quote_state_spans_physical_lines(self) -> None:
+        """Verify an open quote continues on the next line and findings keep their physical line."""
+        cases = [
+            ("sq_span.sh", "printf '%s\\n' 'first\nlast'; mapfile -t rows </dev/null\n", 1, "2: mapfile"),
+            ("dq_span.sh", 'echo "a\n${b,,}"\n', 1, "2: ${b,,}"),
+            ("sq_literal.sh", "echo 'a\nmapfile'\n", 0, ""),
+        ]
+        for name, content, want_rc, want in cases:
+            with self.subTest(name=name):
+                planted = self.write_fixture(name, content)
+                rc, stdout, _err = self.run_cli([str(planted)])
+                self.assertEqual(rc, want_rc, f"stdout={stdout!r}")
+                self.assertEqual(stdout, f"{planted}:{want}\n" if want else "")
+
+    def test_heredoc_bodies_scanned_line_by_line(self) -> None:
+        """Verify an apostrophe in a heredoc body does not hide constructs after the heredoc."""
+        script = "cat <<EOF\ndon't stop\nEOF\nmapfile -t x <<<\"$y\"\n"
+        planted = self.write_fixture("heredoc.sh", script)
+        rc, stdout, _err = self.run_cli([str(planted)])
+        self.assertEqual(rc, 1, f"stdout={stdout!r}")
+        self.assertEqual(stdout, f"{planted}:4: mapfile\n")
+
+    def test_reference_scan_linear_on_long_token(self) -> None:
+        """Verify a long token without a script reference is scanned in linear time."""
+        text = "# " + "a" * 200_000 + "\n"
+        started = time.monotonic()
+        refs = bash32_compat._extract_existing_refs(self.temp_root, text, "long.sh")
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(refs, set())
 
     def test_line_lexer_bounds_exit_3(self) -> None:
         """Verify exceeding MAX_QUOTE_DEPTH or MAX_LINE_CHARS fails closed with exit 3."""
