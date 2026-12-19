@@ -92,9 +92,10 @@ emit_modules_from_modfiles() {
 	done
 }
 
+# discover_modules prints every worktree Go module directory in deterministic order.
 discover_modules() {
 	local -a modfiles=()
-	local modfile_list path
+	local modfile_list path modfile_item
 
 	modfile_list="$(mktemp "${TMPDIR:-/tmp}/golusoris-modules.XXXXXX")"
 	if ! git -C "$REPO_ROOT" ls-files --cached --others --exclude-standard -z -- \
@@ -106,7 +107,10 @@ discover_modules() {
 		printf 'failed to discover Go modules\n' >&2
 		return 1
 	fi
-	mapfile -d '' -t modfiles <"$modfile_list"
+	modfiles=()
+	while IFS= read -r -d '' modfile_item || [[ -n "$modfile_item" ]]; do
+		modfiles+=("$modfile_item")
+	done <"$modfile_list"
 	rm -f -- "$modfile_list"
 
 	emit_modules_from_modfiles true "${modfiles[@]}"
@@ -147,15 +151,19 @@ discover_modules_at_ref() {
 	emit_modules_from_modfiles false "${modfiles[@]}"
 }
 
+# select_modules filters discovered modules by GO_MODULE_GROUP and shard index.
 select_modules() {
 	local -a discovered=()
-	local module discovered_output
+	local module discovered_output discovered_line
 	local eligible_index=0
 
 	if ! discovered_output="$(discover_modules)"; then
 		return 1
 	fi
-	mapfile -t discovered <<<"$discovered_output"
+	discovered=()
+	while IFS= read -r discovered_line; do
+		discovered+=("$discovered_line")
+	done <<<"$discovered_output"
 	for module in "${discovered[@]}"; do
 		case "$MODULE_GROUP:$module" in
 			primary:. | primary:core) ;;
@@ -254,11 +262,12 @@ run_module() {
 	esac
 }
 
+# build_module compiles every package in module into a temporary directory and runs go vet.
 build_module() (
 	local module="$1"
 	local temp_root="${TMPDIR:-/tmp}"
 	local build_dir
-	local index package packages_output
+	local index package packages_output package_line
 	local -a packages=()
 
 	build_dir="$(mktemp -d "$temp_root/golusoris-build.XXXXXX")"
@@ -280,7 +289,10 @@ build_module() (
 		printf 'failed to list packages in %s\n' "$module" >&2
 		return 1
 	fi
-	mapfile -t packages <<<"$packages_output"
+	packages=()
+	while IFS= read -r package_line; do
+		packages+=("$package_line")
+	done <<<"$packages_output"
 	if ((${#packages[@]} == 0 || ${#packages[@]} > MAX_PACKAGES_PER_MODULE)); then
 		printf 'discovered %d packages in %s; expected 1..%d\n' \
 			"${#packages[@]}" "$module" "$MAX_PACKAGES_PER_MODULE" >&2
@@ -367,13 +379,16 @@ run_phase() {
 	fi
 }
 
+# filter_scoped_modules narrows modules to those touched according to ci_scope.py.
 filter_scoped_modules() {
-	local scoped_output
+	local scoped_output scoped_line
 	if ! scoped_output="$(python3 "$SCRIPT_DIR/ci_scope.py" modules)"; then
 		return 1
 	fi
 	local -a scoped_modules=() filtered_modules=()
-	mapfile -t scoped_modules <<<"$scoped_output"
+	while IFS= read -r scoped_line; do
+		scoped_modules+=("$scoped_line")
+	done <<<"$scoped_output"
 	local mod scoped_mod matched
 	for mod in "${modules[@]}"; do
 		matched=false
@@ -394,9 +409,10 @@ filter_scoped_modules() {
 	modules=("${filtered_modules[@]}")
 }
 
+# main parses phase arguments, selects target modules, and dispatches phase execution.
 main() {
 	local phase="${1:-}"
-	local modules_output
+	local modules_output selected_line
 	local -a modules=()
 
 	if [[ "$phase" == "list-ref" ]]; then
@@ -416,7 +432,12 @@ main() {
 	if ! modules_output="$(select_modules)"; then
 		return 1
 	fi
-	mapfile -t modules <<<"$modules_output"
+	modules=()
+	if [[ -n "$modules_output" ]]; then
+		while IFS= read -r selected_line; do
+			modules+=("$selected_line")
+		done <<<"$modules_output"
+	fi
 	if ((${#modules[@]} == 0)); then
 		printf 'selector examined no modules (group=%s shard=%s/%s)\n' \
 			"$MODULE_GROUP" "$SHARD_INDEX" "$SHARD_COUNT" >&2
