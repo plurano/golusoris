@@ -351,7 +351,7 @@ def _heredoc_ends(raw_logical: str) -> list[tuple[str, bool]]:
 def _scan_heredoc_bodies(
     display_path: str, lines: list[str], index: int, ends: list[tuple[str, bool]]
 ) -> tuple[list[Finding], int]:
-    """Scan heredoc body lines one physical line at a time, as before; return findings and next index."""
+    """Scan heredoc body lines one physical line at a time; return findings and the next index."""
     findings: list[Finding] = []
     for delimiter, strip_tabs in ends:
         while index < len(lines):
@@ -365,9 +365,29 @@ def _scan_heredoc_bodies(
     return findings, index
 
 
+def _scan_each_line(display_path: str, lines: list[str]) -> list[Finding]:
+    """Scan every physical line with a fresh lexer, so no quote state carries over."""
+    findings: list[Finding] = []
+    for line_no, raw_line in enumerate(lines, start=1):
+        lexer = _LineLexer()
+        lexer.feed_physical_line(raw_line, display_path, line_no)
+        findings.extend(_scan_logical_line(display_path, lexer))
+    return findings
+
+
 def scan_text(display_path: str, text: str) -> list[Finding]:
-    """Scan file text for Bash 4+ constructs across logical lines."""
+    """Scan file text for Bash 4+ constructs; an unclosed quote at the end falls back to per-line scanning."""
     lines = split_lines(text, display_path)[:MAX_FILE_LINES]
+    findings, balanced = _scan_logical_lines(display_path, lines)
+    if balanced:
+        return findings
+    # Why: a quote the lexer misread would otherwise hide the rest of the file.
+    merged = set(findings) | set(_scan_each_line(display_path, lines))
+    return sorted(merged, key=lambda finding: (finding.line, finding.construct))
+
+
+def _scan_logical_lines(display_path: str, lines: list[str]) -> tuple[list[Finding], bool]:
+    """Scan logical lines with quote state carried across them; report whether every quote closed."""
     findings: list[Finding] = []
     lexer = _LineLexer()
     raw: list[str] = []
@@ -386,7 +406,8 @@ def scan_text(display_path: str, text: str) -> list[Finding]:
         raw = []
     if raw:
         findings.extend(_scan_logical_line(display_path, lexer))
-    return findings
+        return findings, False
+    return findings, True
 
 
 def _resolve_root(root: Path) -> Path:

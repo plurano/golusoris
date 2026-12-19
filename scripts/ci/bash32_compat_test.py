@@ -174,6 +174,14 @@ class Bash32CompatTest(unittest.TestCase):
                 self.assertEqual(rc, want_rc, f"stdout={stdout!r}")
                 self.assertEqual(stdout, f"{planted}:{want}\n" if want else "")
 
+    def test_unclosed_quote_falls_back_to_per_line_scan(self) -> None:
+        """Verify a nested quote the lexer misreads cannot hide constructs after it."""
+        script = 'x="${y//"\'"/}"\nmapfile -t a < f\n'
+        planted = self.write_fixture("nested_quote.sh", script)
+        rc, stdout, _err = self.run_cli([str(planted)])
+        self.assertEqual(rc, 1, f"stdout={stdout!r}")
+        self.assertEqual(stdout, f"{planted}:2: mapfile\n")
+
     def test_heredoc_bodies_scanned_line_by_line(self) -> None:
         """Verify an apostrophe in a heredoc body does not hide constructs after the heredoc."""
         script = "cat <<EOF\ndon't stop\nEOF\nmapfile -t x <<<\"$y\"\n"
