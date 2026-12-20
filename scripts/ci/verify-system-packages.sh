@@ -54,7 +54,7 @@ install_packages() {
     -o Acquire::Retries="$apt_retries" \
     -o Acquire::http::Timeout=30 \
     -o Acquire::https::Timeout=30 \
-    "${archive_opts[@]}" \
+    ${archive_opts[@]+"${archive_opts[@]}"} \
     "$@"
   if [[ -n "${APT_ARCHIVE_DIR:-}" ]]; then
     as_root chown -R "$(id -u):$(id -g)" "$APT_ARCHIVE_DIR"

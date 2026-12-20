@@ -170,7 +170,7 @@ run_repo_mode() {
 		printf 'ShellCheck selected no repository shell scripts\n' >&2
 		return 1
 	fi
-	check_suppression_explanations "$root" "${files[@]}"
+	check_suppression_explanations "$root" ${files[@]+"${files[@]}"}
 	(
 		cd "$root"
 		"$shellcheck_bin" \
@@ -178,7 +178,7 @@ run_repo_mode() {
 			--source-path="$root" \
 			--source-path=SCRIPTDIR \
 			--severity=style \
-			"${files[@]}"
+			${files[@]+"${files[@]}"}
 	)
 	printf 'ShellCheck: %d repository shell scripts passed\n' "${#files[@]}"
 }
@@ -225,7 +225,7 @@ run_path_mode() {
 	shellcheck_bin="$(locate_shellcheck)"
 	verify_shellcheck "$root" "$shellcheck_bin"
 	check_idx=0
-	for path in "${selected_files[@]}"; do
+	for path in ${selected_files[@]+"${selected_files[@]}"}; do
 		((check_idx += 1))
 		if (( check_idx > max_shell_files )); then
 			break
@@ -239,7 +239,7 @@ run_path_mode() {
 			--source-path="$root" \
 			--source-path=SCRIPTDIR \
 			--severity=style \
-			"${selected_files[@]}"
+			${selected_files[@]+"${selected_files[@]}"}
 	)
 	printf 'ShellCheck: %d changed shell scripts passed\n' "${#selected_files[@]}"
 }

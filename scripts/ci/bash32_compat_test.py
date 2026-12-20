@@ -64,6 +64,8 @@ class Bash32CompatTest(unittest.TestCase):
             ("pipe_stderr", "#!/usr/bin/env bash\necho hi |& cat\n", 2, "|&"),
             ("append_both", "#!/usr/bin/env bash\nx=1\necho hi &>>\"$log\"\n", 3, "&>>"),
             ("case_test_next", "#!/usr/bin/env bash\ncase $x in\n  a)\n    echo 1 ;;&\nesac\n", 4, ";;&"),
+            ("array_all_quoted", "#!/usr/bin/env bash\nset -u\nfor x in \"${items[@]}\"; do :; done\n", 3, "${items[@]}"),
+            ("array_star_bare", "#!/usr/bin/env bash\necho ${items[*]}\n", 2, "${items[*]}"),
             ("case_fallthrough", "#!/usr/bin/env bash\ncase $x in\n  a)\n    echo 1 ;&\n  *) ;;\nesac\n", 4, ";&"),
         ]
         for slug, content, expected_line, expected_construct in cases:
@@ -229,7 +231,7 @@ class Bash32CompatTest(unittest.TestCase):
             "    items+=(\"$row\")\n"
             "  done <<<\"$mapfile_list\"\n"
             "  case \"${name:-,}\" in\n"
-            "    *) printf '%s\\n' \"${items[@]}\" \"${name/,/x}\" ;;\n"
+            "    *) printf '%s\\n' ${items[@]+\"${items[@]}\"} \"${#items[@]}\" \"${name/,/x}\" ;;\n"
             "  esac\n"
             "  printf 'done\\n' >/dev/null 2>&1 || true\n"
             "}\n"

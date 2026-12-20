@@ -66,7 +66,7 @@ main() {
 		printf 'semgrep: docker is not available, skipping; CI security-scan Semgrep remains authoritative\n' >&2
 		return 0
 	fi
-	bash "$root/scripts/ci/semgrep-registry.sh" --files "${selected[@]}" || return $?
+	bash "$root/scripts/ci/semgrep-registry.sh" --files ${selected[@]+"${selected[@]}"} || return $?
 }
 
 main "$@"

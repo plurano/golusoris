@@ -45,6 +45,8 @@ _TRANSFORM_CONSTRUCT = rf"\$\{{{_PARAM_TARGET}@[A-Za-z]\}}"
 _AMP_APPEND_CONSTRUCT = r"&>>"
 _PIPE_AMP_CONSTRUCT = r"(?<![|\\])\|&(?!&)"
 _CASE_TERM_CONSTRUCT = r";;&|;&"
+# Why: Bash < 4.4 under set -u aborts on an empty array's ${a[@]}; only the ${a[@]+"${a[@]}"} guard is safe.
+_EMPTY_ARRAY_CONSTRUCT = r'(?<!\+)(?<!\+")\$\{[A-Za-z_][A-Za-z0-9_]*\[[@*]\]\}'
 
 CONSTRUCT_RE = re.compile(
     "|".join(
@@ -56,6 +58,7 @@ CONSTRUCT_RE = re.compile(
             _AMP_APPEND_CONSTRUCT,
             _PIPE_AMP_CONSTRUCT,
             _CASE_TERM_CONSTRUCT,
+            _EMPTY_ARRAY_CONSTRUCT,
         )
     )
 )

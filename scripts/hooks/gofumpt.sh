@@ -13,4 +13,4 @@ while IFS= read -r gofumpt_file; do
 done < <(go_files "$@")
 ((${#files[@]} > 0)) || skip "no Go files"
 # One implementation for hook, Make and CI (HISS-19).
-exec bash "$(dirname "$0")/../ci/check-gofumpt.sh" "${files[@]}"
+exec bash "$(dirname "$0")/../ci/check-gofumpt.sh" ${files[@]+"${files[@]}"}

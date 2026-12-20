@@ -66,7 +66,7 @@ emit_modules_from_modfiles() {
 		return 1
 	fi
 
-	for modfile in "${modfiles[@]}"; do
+	for modfile in ${modfiles[@]+"${modfiles[@]}"}; do
 		if [[ "$modfile" != "go.mod" && ! "$modfile" =~ ^[A-Za-z0-9._/-]+/go\.mod$ ]]; then
 			printf 'unsupported Go module path: %q\n' "$modfile" >&2
 			return 1
@@ -85,7 +85,7 @@ emit_modules_from_modfiles() {
 	fi
 	printf '.\n'
 
-	for modfile in "${modfiles[@]}"; do
+	for modfile in ${modfiles[@]+"${modfiles[@]}"}; do
 		[[ "$modfile" == "go.mod" ]] && continue
 		module="$(dirname "$modfile")"
 		printf '%s\n' "$module"
@@ -113,7 +113,7 @@ discover_modules() {
 	done <"$modfile_list"
 	rm -f -- "$modfile_list"
 
-	emit_modules_from_modfiles true "${modfiles[@]}"
+	emit_modules_from_modfiles true ${modfiles[@]+"${modfiles[@]}"}
 }
 
 discover_modules_at_ref() {
@@ -148,7 +148,7 @@ discover_modules_at_ref() {
 		printf 'discovered more than %d Go modules at %s\n' "$MAX_MODULES" "$ref" >&2
 		return 1
 	fi
-	emit_modules_from_modfiles false "${modfiles[@]}"
+	emit_modules_from_modfiles false ${modfiles[@]+"${modfiles[@]}"}
 }
 
 # select_modules filters discovered modules by GO_MODULE_GROUP and shard index.
@@ -164,7 +164,7 @@ select_modules() {
 	while IFS= read -r discovered_line; do
 		discovered+=("$discovered_line")
 	done <<<"$discovered_output"
-	for module in "${discovered[@]}"; do
+	for module in ${discovered[@]+"${discovered[@]}"}; do
 		case "$MODULE_GROUP:$module" in
 			primary:. | primary:core) ;;
 			primary:*) continue ;;
@@ -184,7 +184,7 @@ module_files_sum() {
 	if [[ -f "$1/go.sum" ]]; then
 		files+=("$1/go.sum")
 	fi
-	cat "${files[@]}" | cksum
+	cat ${files[@]+"${files[@]}"} | cksum
 }
 
 # verify_module downloads and verifies the module graph in dir. It fails when the
@@ -234,10 +234,10 @@ run_module() {
 				gosec_args+=(-conf "$REPO_ROOT/.gosec.json")
 			fi
 			if [[ "$module" == "." && -n "${GOSEC_ROOT_SARIF:-}" ]]; then
-				(cd "$REPO_ROOT" && "$REPO_ROOT/tools/gosec-scan.sh" gosec "${gosec_args[@]}" \
+				(cd "$REPO_ROOT" && "$REPO_ROOT/tools/gosec-scan.sh" gosec ${gosec_args[@]+"${gosec_args[@]}"} \
 					-fmt sarif -out "$GOSEC_ROOT_SARIF" -stdout -verbose text ./...)
 			else
-				(cd "$REPO_ROOT/$module" && "$REPO_ROOT/tools/gosec-scan.sh" gosec "${gosec_args[@]}" ./...)
+				(cd "$REPO_ROOT/$module" && "$REPO_ROOT/tools/gosec-scan.sh" gosec ${gosec_args[@]+"${gosec_args[@]}"} ./...)
 			fi
 			;;
 		vuln)
@@ -374,7 +374,7 @@ run_phase() {
 		if ((${#primary_profiles[@]} > 0)); then
 			# The root module requires and replaces core, so their paths share one
 			# resolvable module graph. Independent split-module paths do not.
-			merge_coverage "$coverage_dir" "${primary_profiles[@]}"
+			merge_coverage "$coverage_dir" ${primary_profiles[@]+"${primary_profiles[@]}"}
 		fi
 	fi
 }
@@ -390,9 +390,9 @@ filter_scoped_modules() {
 		scoped_modules+=("$scoped_line")
 	done <<<"$scoped_output"
 	local mod scoped_mod matched
-	for mod in "${modules[@]}"; do
+	for mod in ${modules[@]+"${modules[@]}"}; do
 		matched=false
-		for scoped_mod in "${scoped_modules[@]}"; do
+		for scoped_mod in ${scoped_modules[@]+"${scoped_modules[@]}"}; do
 			if [[ -n "$scoped_mod" && "$mod" == "$scoped_mod" ]]; then
 				matched=true
 				break
@@ -406,7 +406,7 @@ filter_scoped_modules() {
 	if [[ "$MODULE_GROUP" == primary ]] && ((${#filtered_modules[@]} > 0)); then
 		return 0
 	fi
-	modules=("${filtered_modules[@]}")
+	modules=(${filtered_modules[@]+"${filtered_modules[@]}"})
 }
 
 # main parses phase arguments, selects target modules, and dispatches phase execution.
@@ -455,7 +455,7 @@ main() {
 	fi
 
 	if [[ "$phase" == "list" ]]; then
-		printf '%s\n' "${modules[@]}"
+		printf '%s\n' ${modules[@]+"${modules[@]}"}
 		return
 	fi
 	case "$phase" in
@@ -466,7 +466,7 @@ main() {
 			;;
 	esac
 
-	run_phase "$phase" "${modules[@]}"
+	run_phase "$phase" ${modules[@]+"${modules[@]}"}
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -97,9 +97,9 @@ import sys
 
 source = Path(sys.argv[1]).read_text()
 mutations = {
-    "bypass": ('env -u CI_SCOPE_BASE bash "$root/scripts/ci/python-tests.sh" --root "$root" "${suites[@]}" || return $?', 'true'),
+    "bypass": ('env -u CI_SCOPE_BASE bash "$root/scripts/ci/python-tests.sh" --root "$root" ${suites[@]+"${suites[@]}"} || return $?', 'true'),
     "scope": ('env -u CI_SCOPE_BASE bash "$root/scripts/ci/python-tests.sh"', 'bash "$root/scripts/ci/python-tests.sh"'),
-    "suites": ('"${suites[@]}" || return $?', '|| return $?'),
+    "suites": ('${suites[@]+"${suites[@]}"} || return $?', '|| return $?'),
     "dirty": ('if ! git -C "$root" diff --quiet HEAD -- "$path"; then', 'if ! true; then'),
 }
 for name, (marker, replacement) in mutations.items():
