@@ -54,6 +54,7 @@ validate_selector() {
 	fi
 }
 
+# emit_modules_from_modfiles validates go.mod paths and prints the root then each module directory.
 emit_modules_from_modfiles() {
 	local require_files="$1"
 	shift
@@ -116,6 +117,7 @@ discover_modules() {
 	emit_modules_from_modfiles true ${modfiles[@]+"${modfiles[@]}"}
 }
 
+# discover_modules_at_ref prints the Go module directories tracked at a git revision.
 discover_modules_at_ref() {
 	local ref="$1"
 	local commit tree_list path
@@ -207,6 +209,7 @@ go_fix_check() {
 	(cd "$1" && go fix -diff ./...)
 }
 
+# run_module runs one check phase in one module directory.
 run_module() {
 	local phase="$1"
 	local module="$2"

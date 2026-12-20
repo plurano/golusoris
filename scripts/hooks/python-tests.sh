@@ -5,6 +5,7 @@
 
 set -euo pipefail
 
+# main runs the Python policy suites when a push touches Python policy files.
 main() {
 	if [[ "${1:-}" != --pushed ]]; then
 		printf 'usage: %s --pushed [PATH...]\n' "${0##*/}" >&2

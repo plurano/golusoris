@@ -44,6 +44,7 @@ select_pushed_files() {
 	done
 }
 
+# main runs the Semgrep registry scan on the pushed paths it selects.
 main() {
 	if [[ "${1:-}" != --pushed ]]; then
 		printf 'usage: %s --pushed [PATH...]\n' "${0##*/}" >&2

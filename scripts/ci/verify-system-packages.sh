@@ -31,6 +31,7 @@ as_root() {
   sudo -n "$@"
 }
 
+# install_packages installs the named packages with apt-get, keeping downloads in APT_ARCHIVE_DIR when set.
 install_packages() {
   if ! command -v apt-get >/dev/null 2>&1; then
     echo "::error::installing system packages requires a Debian-family runner with apt-get"
