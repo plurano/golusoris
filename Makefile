@@ -123,7 +123,6 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/check-attribution_test.sh
 	@bash scripts/ci/tool-versions_test.sh
 	@bash scripts/ci/export-release-tool-pins_test.sh
-	@bash scripts/ci/release-pr-ci_test.sh
 	@bash scripts/ci/readme-badges_test.sh
 	@bash scripts/ci/require-green-ci_test.sh
 	@bash scripts/ci/install-shellcheck_test.sh
@@ -364,7 +363,7 @@ hiss-coverage: ## praetor HISS-20 enforcement-coverage catalogue (.config/hiss/c
 docs-upstream: ## print the recipe for refreshing a docs/upstream/ snapshot (see docs/upstream/README.md)
 	@echo "docs/upstream refresh recipe (one dependency at a time):"
 	@echo "  1. resolve the new pin: go list -m -f '{{.Version}}' <module>   (run in the module that requires it: . or core/)"
-	@echo "  2. the merge train regenerates module pin strings in the catalogue and snapshots"
+	@echo "  2. the Horistes action regenerates module pin strings in the catalogue and snapshots"
 	@echo "  3. review the tagged upstream docs and edit curated Changes since prose by hand"
 	@echo "  4. run make docs-upstream-verify after regeneration"
 	@echo "Current pins:"

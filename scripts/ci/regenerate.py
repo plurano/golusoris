@@ -2,29 +2,15 @@
 # Ported from plurano/amussis tools/regenerate.py (commit 2c0e2aa).
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
-"""Regenerate generated repository files and write an artifact manifest.
+"""Regenerate repository files in place on a clean checkout.
 
-When dependencies are bumped on renovate branches, modules that replace a bumped
-local module must be tidied so go.mod and go.sum match the updated graph, and
-embedded assets such as the Scalar API reference browser bundle are rebuilt.
-This tool executes go mod tidy across all modules, rebuilds the Scalar bundle,
-regenerates module-backed upstream documentation pins,
-recomputes the Go module sums pinned in tools/tool-versions.env,
-recomputes release asset and image digests annotated in tools/tool-versions.env,
-re-locks the tiny trainer Python requirements whose pins a Renovate branch moved,
-verifies that no unexpected files were modified or deleted, and writes a directory
-containing the regenerated files and a manifest describing them.
+    write       tidy modules to convergence, rebuild Scalar, refresh upstream
+                pins, tool sums and digests, and re-lock stale trainer contexts
+    check       compare the generator table with .github/generated-files
+    selftest    verify refusals and repairs on a fixture repository
 
-    write       run update commands, verify changes, and write artifact to --out
-    check       hold the table below to the declared list .github/generated-files
-    selftest    verify plant refusals and accepted cases on a fixture repository
-
-The merge train of plurano/horistes commits the artifact to the dependency
-update; it reads .github/generated-files from the default branch and commits
-no path missing there, so that file and GENERATED must name the same paths.
-
-Exit status: 0 success or nothing to regenerate, 1 unexpected changes or
-generated file deleted, 2 the tool could not run or command failed.
+The Horistes regenerate action checks changed paths against .github/generated-files
+and packages the files and manifest for the merge train.
 """
 
 from __future__ import annotations
@@ -49,16 +35,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
-SCHEMA = "horistes.generated-files.v1"
 DECLARED = ".github/generated-files"
 MODULE_TIMEOUT_SECONDS = 300
 DEFAULT_TIMEOUT_SECONDS = 60
 SCALAR_TIMEOUT_SECONDS = 600
 GIT_TIMEOUT_SECONDS = 60
 MODULES_DISCOVERY_TIMEOUT_SECONDS = 60
-MAX_STATUS_ENTRIES = 2048
 MAX_MODULES = 64
-MAX_CHANGED_FILES = 256
+MAX_FIXTURE_FILES = 256
 MAX_DECLARED_LINES = 1024
 MAX_UPSTREAM_ROWS = 64
 MAX_UPSTREAM_SNAPSHOT_LINES = 2048
@@ -319,56 +303,6 @@ def git_status_bytes(root: Path, timeout: int = GIT_TIMEOUT_SECONDS) -> bytes:
     return proc.stdout
 
 
-def parse_status_entries(raw: bytes) -> list[tuple[str, str, str | None]]:
-    if not raw:
-        return []
-    tokens = raw.split(b"\0")
-    if tokens and tokens[-1] == b"":
-        tokens.pop()
-    entries: list[tuple[str, str, str | None]] = []
-    idx = 0
-    bound = min(len(tokens), MAX_STATUS_ENTRIES)
-    for _ in range(bound):
-        if idx >= len(tokens):
-            break
-        item = tokens[idx]
-        idx += 1
-        if len(item) < 3:
-            continue
-        code = item[:2].decode("ascii", errors="replace")
-        path = item[3:].decode("utf-8", errors="replace")
-        orig_path = None
-        if ("R" in code or "C" in code) and idx < len(tokens):
-            orig_path = tokens[idx].decode("utf-8", errors="replace")
-            idx += 1
-        entries.append((code, path, orig_path))
-    return entries
-
-
-def evaluate_changes(
-    entries: list[tuple[str, str, str | None]],
-    root: Path,
-    allowed: set[str],
-    pre_existing: set[str],
-) -> tuple[list[str], list[str]]:
-    failures: list[str] = []
-    changed: list[str] = []
-    bound = min(len(entries), MAX_STATUS_ENTRIES)
-    for i in range(bound):
-        code, path, orig = entries[i]
-        if path not in allowed:
-            failures.append(f"unexpected changed path: {path}")
-        if orig is not None and orig not in allowed:
-            failures.append(f"unexpected changed path: {orig}")
-        is_deleted = "D" in code or not (root / path).is_file()
-        if is_deleted:
-            if path in allowed and path in pre_existing:
-                failures.append(f"generated path was deleted: {path}")
-        elif path in allowed:
-            changed.append(path)
-    return failures, sorted(set(changed))
-
-
 def run_update_command(
     cmd: list[str],
     cwd: Path,
@@ -415,9 +349,9 @@ def upstream_rows(text: str) -> list[re.Match[str]]:
     return rows
 
 
-def upstream_graphs(root: Path) -> tuple[dict[str, dict[str, str]], list[list[str]]]:
+def upstream_graphs(root: Path) -> dict[str, dict[str, str]]:
+    """Read the selected versions from both module authorities."""
     graphs: dict[str, dict[str, str]] = {}
-    commands: list[list[str]] = []
     for authority, directory in (("root", "."), ("core", "core")):
         cmd = [
             "go",
@@ -444,8 +378,7 @@ def upstream_graphs(root: Path) -> tuple[dict[str, dict[str, str]], list[list[st
                 )
             graph[fields[0]] = fields[1]
         graphs[authority] = graph
-        commands.append(cmd)
-    return graphs, commands
+    return graphs
 
 
 def upstream_version(
@@ -523,12 +456,13 @@ def read_upstream_file(root: Path, path: str) -> str:
         raise CheckError(f"upstream pins: {path}: could not read: {error}") from error
 
 
-def regenerate_upstream_pins(root: Path) -> list[list[str]]:
+def regenerate_upstream_pins(root: Path) -> None:
+    """Refresh module-backed catalogue and snapshot versions in place."""
     catalogue = root / UPSTREAM_CATALOGUE
     original = read_upstream_file(root, UPSTREAM_CATALOGUE)
     text = original
     rows = upstream_rows(text)
-    graphs, commands = upstream_graphs(root)
+    graphs = upstream_graphs(root)
     pending: dict[Path, str] = {}
     for i in range(min(len(rows), MAX_UPSTREAM_ROWS)):
         row = rows[i]
@@ -554,7 +488,6 @@ def regenerate_upstream_pins(root: Path) -> list[list[str]]:
         pending[catalogue] = text
     for path, updated in list(pending.items())[: MAX_UPSTREAM_ROWS + 1]:
         path.write_text(updated, encoding="utf-8")
-    return commands
 
 
 def tool_version_lines(text: str) -> list[str]:
@@ -620,7 +553,8 @@ def go_module_sum(
     module: str,
     version: str,
     env: dict[str, str] | None = None,
-) -> tuple[str, list[str]]:
+) -> str:
+    """Read the checksum for the exact module version from Go."""
     target = f"{module}@{version}"
     cmd = [
         "bash",
@@ -663,28 +597,25 @@ def go_module_sum(
         raise CheckError(
             f"go mod download {target}: invalid module sum {module_sum!r}"
         )
-    return module_sum, cmd
+    return module_sum
 
 
-def regenerate_module_sums(
-    root: Path, env: dict[str, str] | None = None
-) -> list[list[str]]:
+def regenerate_module_sums(root: Path, env: dict[str, str] | None = None) -> None:
+    """Update tool module checksums for the selected versions."""
     path = root / TOOL_VERSIONS
     if not path.is_file():
-        return []
+        return
     try:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as error:
         raise CheckError(f"{TOOL_VERSIONS}: could not read: {error}") from error
     pins = module_sum_pins(text)
     if not pins:
-        return []
+        return
     lines = tool_version_lines(text)
-    commands: list[list[str]] = []
     for i in range(min(len(pins), MAX_TOOL_VERSION_LINES)):
         module, version, line_idx = pins[i]
-        new_sum, cmd = go_module_sum(root, module, version, env)
-        commands.append(cmd)
+        new_sum = go_module_sum(root, module, version, env)
         match = MODULE_SUM_LINE.fullmatch(lines[line_idx])
         if match is not None and match["sum"] != new_sum:
             name = match["name"]
@@ -692,7 +623,6 @@ def regenerate_module_sums(
     updated = "\n".join(lines)
     if updated != text:
         path.write_bytes(updated.encode("utf-8"))
-    return commands
 
 
 def _https_opener(
@@ -859,54 +789,47 @@ def release_digest_pins(text: str) -> list[ReleaseDigestPin]:
     return pins
 
 
-def _resolve_release_digest(
-    pin: ReleaseDigestPin, hooks: DigestHooks
-) -> tuple[str, list[str]]:
-    """Compute one verified sha256 or OCI digest and its manifest command."""
+def _resolve_release_digest(pin: ReleaseDigestPin, hooks: DigestHooks) -> str:
+    """Compute one verified SHA-256 or OCI digest."""
     if pin.kind == "sha256-of":
         got = hooks.fetch_sha256(pin.source)
         if not isinstance(got, str) or SHA256_VALUE.fullmatch(got) is None:
             msg = f"{TOOL_VERSIONS}:{pin.pin_idx + 1}: invalid sha256 {got!r}"
             raise CheckError(msg)
-        return got, ["sha256-of", pin.source]
+        return got
     got = hooks.image_digest(pin.source)
     if not isinstance(got, str) or IMAGE_DIGEST_VALUE.fullmatch(got) is None:
         msg = f"{TOOL_VERSIONS}:{pin.pin_idx + 1}: invalid image digest {got!r}"
         raise CheckError(msg)
-    return got, _imagetools_command(pin.source)
+    return got
 
 
-def regenerate_release_digests(
-    root: Path, hooks: DigestHooks | None = None
-) -> list[list[str]]:
+def regenerate_release_digests(root: Path, hooks: DigestHooks | None = None) -> None:
     """Recompute annotated release asset and OCI image digests in tool-versions."""
     path = root / TOOL_VERSIONS
     if not path.is_file():
-        return []
+        return
     try:
         text = path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as error:
         raise CheckError(f"{TOOL_VERSIONS}: could not read: {error}") from error
     pins = release_digest_pins(text)
     if not pins:
-        return []
+        return
     active = (
         hooks
         if hooks is not None
         else DigestHooks(fetch_sha256, lambda ref: image_digest(ref, root))
     )
     lines = tool_version_lines(text)
-    commands: list[list[str]] = []
     for i in range(min(len(pins), MAX_TOOL_VERSION_LINES)):
         pin = pins[i]
-        new_value, cmd = _resolve_release_digest(pin, active)
-        commands.append(cmd)
+        new_value = _resolve_release_digest(pin, active)
         if new_value != pin.current:
             lines[pin.pin_idx] = f"{pin.var}={new_value}"
     updated = "\n".join(lines)
     if updated != text:
         path.write_bytes(updated.encode("utf-8"))
-    return commands
 
 
 def fetch_preset(url: str) -> bytes:
@@ -1123,18 +1046,17 @@ def parse_context_row(line: str) -> tuple[str, str, str, str]:
 
 def lock_contexts(
     root: Path, env: dict[str, str] | None
-) -> tuple[list[tuple[str, str, str, str]], list[str]]:
-    """Return parsed trainer lock contexts and the discovery command."""
+) -> list[tuple[str, str, str, str]]:
+    """Return parsed trainer lock contexts."""
     cmd = ["bash", TRAINER_LOCK_SCRIPT, "--contexts"]
     stdout = run_update_command(cmd, root, DEFAULT_TIMEOUT_SECONDS, env)
     lines = [line for line in stdout.splitlines() if line]
     if not lines or len(lines) > MAX_LOCK_CONTEXTS:
         raise CheckError(f"unexpected trainer lock context count: {len(lines)}")
-    rows = [
+    return [
         parse_context_row(lines[i])
         for i in range(min(len(lines), MAX_LOCK_CONTEXTS))
     ]
-    return rows, cmd
 
 
 def read_repo_text(root: Path, rel_path: str) -> str:
@@ -1194,26 +1116,24 @@ def move_cutoffs(text: str, names: list[str], cutoff: str) -> str:
     return text
 
 
-def regenerate_trainer_locks(
-    root: Path, hooks: LockHooks | None = None
-) -> list[list[str]]:
-    """Re-lock stale trainer contexts and return the executed commands."""
+def regenerate_trainer_locks(root: Path, hooks: LockHooks | None = None) -> None:
+    """Re-lock stale trainer contexts at the Renovate age cutoff."""
     script_path = root / TRAINER_LOCK_SCRIPT
     if not script_path.is_file():
-        return []
+        return
     active = (
         hooks
         if hooks is not None
         else LockHooks(datetime.now(UTC), fetch_preset, None)
     )
-    rows, ctx_cmd = lock_contexts(root, active.env)
+    rows = lock_contexts(root, active.env)
     stale = [
         rows[i][0]
         for i in range(min(len(rows), MAX_LOCK_CONTEXTS))
         if context_stale(root, rows[i])
     ]
     if not stale:
-        return [ctx_cmd]
+        return
     age = renovate_min_release_age(root, active.fetch)
     cutoff = (active.now.astimezone(UTC) - age).strftime(CUTOFF_FORMAT)
     try:
@@ -1225,26 +1145,10 @@ def regenerate_trainer_locks(
         script_path.write_bytes(updated.encode("utf-8"))
     write_cmd = ["bash", TRAINER_LOCK_SCRIPT, "--write"]
     run_update_command(write_cmd, root, LOCK_TIMEOUT_SECONDS, active.env)
-    return [ctx_cmd, write_cmd]
-
-
-def format_command(cmd: list[str]) -> list[str]:
-    return ["python3" if arg == sys.executable else arg for arg in cmd]
-
-
-def build_manifest(
-    head: str, files: list[dict[str, Any]], commands: list[list[str]]
-) -> str:
-    manifest = {
-        "commands": [format_command(cmd) for cmd in commands],
-        "files": sorted(files, key=lambda item: item["path"]),
-        "head": head,
-        "schema": SCHEMA,
-    }
-    return json.dumps(manifest, indent=2, sort_keys=True) + "\n"
 
 
 def snapshot(root: Path, paths: set[str]) -> dict[str, bytes]:
+    """Capture generated bytes for the next tidy convergence comparison."""
     return {p: (root / p).read_bytes() for p in sorted(paths) if (root / p).is_file()}
 
 
@@ -1253,7 +1157,7 @@ def tidy_until_stable(
     modules: list[str],
     allowed: set[str],
     after_pass: Callable[[Path], None] | None = None,
-) -> list[list[str]]:
+) -> None:
     """Tidy every module, pass after pass, until a pass changes no generated file."""
     env = os.environ.copy()
     env["GOFLAGS"] = "-mod=mod"
@@ -1266,85 +1170,31 @@ def tidy_until_stable(
             after_pass(root)
         after = snapshot(root, allowed)
         if after == before:
-            return cmds
+            return
         before = after
     raise CheckError(f"go mod tidy did not converge after {MAX_TIDY_PASSES} passes")
 
 
-def copy_changed_files(
-    root: Path, out: Path, changed: list[str]
-) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    bound = min(len(changed), MAX_CHANGED_FILES)
-    for i in range(bound):
-        path_str = changed[i]
-        src = root / path_str
-        dst = out / "files" / path_str
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        data = src.read_bytes()
-        dst.write_bytes(data)
-        records.append(
-            {
-                "bytes": len(data),
-                "path": path_str,
-                "sha256": hashlib.sha256(data).hexdigest(),
-            }
-        )
-    return records
-
-
 def write_regenerated(
-    out: Path,
     root: Path,
-    commands: dict[str, list[str]] | None = None,
     after_pass: Callable[[Path], None] | None = None,
     module_env: dict[str, str] | None = None,
     lock_hooks: LockHooks | None = None,
     digest_hooks: DigestHooks | None = None,
-) -> tuple[list[str], str | None]:
-    """Run regeneration steps, stage artifacts, and return failures or status."""
-    head = run_git(["rev-parse", "HEAD"], root).strip()
-    if len(head) != 40 or not all(c in "0123456789abcdefABCDEF" for c in head):
-        raise CheckError(f"git rev-parse HEAD returned invalid commit: {head!r}")
+) -> None:
+    """Run the repository generators in place, starting from a clean tree."""
     if git_status_bytes(root):
         raise CheckError("working tree is dirty before regeneration")
 
-    executed: list[list[str]] = []
-    if commands is not None:
-        allowed = set(commands.keys())
-        pre_existing = {p for p in allowed if (root / p).is_file()}
-        for cmd in commands.values():
-            run_update_command(cmd, root, DEFAULT_TIMEOUT_SECONDS)
-            executed.append(cmd)
-    else:
-        allowed = set(get_generated_files(root))
-        pre_existing = {p for p in allowed if (root / p).is_file()}
-        executed = tidy_until_stable(root, discover_modules(root), allowed, after_pass)
-        scalar_script = root / "scripts" / "ci" / "scalar-bundle-update.sh"
-        if scalar_script.is_file():
-            scalar_cmd = ["bash", "scripts/ci/scalar-bundle-update.sh", "regenerate"]
-            run_update_command(scalar_cmd, root, SCALAR_TIMEOUT_SECONDS)
-            executed.append(scalar_cmd)
-        executed.extend(regenerate_upstream_pins(root))
-        executed.extend(regenerate_module_sums(root, module_env))
-        executed.extend(regenerate_release_digests(root, digest_hooks))
-        executed.extend(regenerate_trainer_locks(root, lock_hooks))
-
-    raw_status = git_status_bytes(root)
-    if not raw_status:
-        return [], "nothing to regenerate"
-    entries = parse_status_entries(raw_status)
-    failures, changed = evaluate_changes(entries, root, allowed, pre_existing)
-    if failures:
-        return failures, None
-    if not changed:
-        return [], "nothing to regenerate"
-
-    file_records = copy_changed_files(root, out, changed)
-    manifest_text = build_manifest(head, file_records, executed)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "manifest.json").write_text(manifest_text, encoding="utf-8")
-    return [], f"{len(file_records)} files at {head}"
+    allowed = set(get_generated_files(root))
+    tidy_until_stable(root, discover_modules(root), allowed, after_pass)
+    if (root / "scripts/ci/scalar-bundle-update.sh").is_file():
+        scalar_cmd = ["bash", "scripts/ci/scalar-bundle-update.sh", "regenerate"]
+        run_update_command(scalar_cmd, root, SCALAR_TIMEOUT_SECONDS)
+    regenerate_upstream_pins(root)
+    regenerate_module_sums(root, module_env)
+    regenerate_release_digests(root, digest_hooks)
+    regenerate_trainer_locks(root, lock_hooks)
 
 
 FIXTURE_GENERATED = sorted(
@@ -1447,13 +1297,11 @@ def fixture_verify(repo: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def setup_fixture_repo(repo: Path, source_root: Path) -> str:
-    """Build and commit the multi-module fixture repository; return its HEAD commit sha."""
+def setup_fixture_repo(repo: Path, source_root: Path) -> None:
+    """Build and commit the multi-module fixture repository."""
     run_git(["init"], repo)
     run_git(["config", "user.name", "Golusoris Tester"], repo)
     run_git(["config", "user.email", "test@example.com"], repo)
-    (repo / ".gitignore").write_text("target/\n", encoding="utf-8")
-    (repo / "tracked.txt").write_text("tracked fixture\n", encoding="utf-8")
     script = repo / "scripts" / "ci" / "go-modules.sh"
     script.parent.mkdir(parents=True)
     shutil.copy2(source_root / "scripts" / "ci" / "go-modules.sh", script)
@@ -1470,7 +1318,6 @@ def setup_fixture_repo(repo: Path, source_root: Path) -> str:
     (repo / DECLARED).write_text("\n".join(FIXTURE_GENERATED) + "\n", encoding="utf-8")
     run_git(["add", "."], repo)
     run_git(["commit", "-m", "initial fixture"], repo)
-    return run_git(["rev-parse", "HEAD"], repo).strip()
 
 
 def reset_fixture_repo(repo: Path) -> None:
@@ -1478,50 +1325,19 @@ def reset_fixture_repo(repo: Path) -> None:
     run_git(["clean", "-fdx"], repo)
 
 
-def plant_stale_consumer(repo: Path) -> str:
+def plant_stale_consumer(repo: Path) -> None:
+    """Bump a local dependency without tidying its consumer."""
     reset_fixture_repo(repo)
     (repo / "a" / "go.mod").write_text(STALE_A_GO_MOD, encoding="utf-8")
     fixture_tidy(repo / "a")
     run_git(["commit", "-am", "bump a require c v0.1.0"], repo)
-    return run_git(["rev-parse", "HEAD"], repo).strip()
 
 
-def manifest_failures(out: Path, head: str) -> list[str]:
-    manifest_file = out / "manifest.json"
-    if not manifest_file.is_file():
-        return ["case write-repairs manifest.json missing"]
-    text = manifest_file.read_text(encoding="utf-8")
-    data = json.loads(text)
-    failures: list[str] = []
-    if data.get("schema") != SCHEMA:
-        failures.append(f"case write-repairs bad schema: {data.get('schema')}")
-    if data.get("head") != head:
-        failures.append(f"case write-repairs bad head: {data.get('head')} != {head}")
-    entries = data.get("files", [])
-    paths = [entry["path"] for entry in entries]
-    if "b/go.mod" not in paths:
-        failures.append(f"case write-repairs expected b/go.mod in files, got: {paths}")
-    for entry in entries:
-        copied = out / "files" / entry["path"]
-        data_bytes = copied.read_bytes() if copied.is_file() else None
-        if data_bytes is None:
-            failures.append(f"case write-repairs copied file missing: {copied}")
-        elif hashlib.sha256(data_bytes).hexdigest() != entry["sha256"]:
-            failures.append(f"case write-repairs sha256 mismatch for {entry['path']}")
-        elif len(data_bytes) != entry["bytes"]:
-            failures.append(f"case write-repairs bytes mismatch for {entry['path']}")
-    if text != json.dumps(data, indent=2, sort_keys=True) + "\n":
-        failures.append(
-            "case write-repairs manifest JSON not formatted deterministically"
-        )
-    return failures
-
-
-def run_repair_cases(repo: Path, temp_dir: Path) -> tuple[list[str], int, int]:
+def run_repair_cases(repo: Path) -> tuple[list[str], int, int]:
     """A stale consumer fails verify with the workflow off, and passes after write."""
     failures: list[str] = []
     refused = accepted = 0
-    head = plant_stale_consumer(repo)
+    plant_stale_consumer(repo)
     proc = fixture_verify(repo)
     if proc.returncode == 0:
         failures.append(
@@ -1532,96 +1348,27 @@ def run_repair_cases(repo: Path, temp_dir: Path) -> tuple[list[str], int, int]:
     else:
         refused += 1
     run_git(["reset", "--hard", "HEAD"], repo)
-    out = temp_dir / "out-repairs"
-    fails, _msg = write_regenerated(out, repo)
-    failures.extend(f"case write-repairs unexpectedly failed: {f}" for f in fails)
-    failures.extend(manifest_failures(out, head))
+    stale = (repo / "b/go.mod").read_bytes()
+    write_regenerated(repo)
+    if (repo / "b/go.mod").read_bytes() == stale:
+        failures.append("case write-repairs: b/go.mod still stale")
     proc = fixture_verify(repo)
     if proc.returncode != 0:
         failures.append(
             f"case write-repairs: verify failed after tidy: {proc.stderr.strip()}"
         )
-    else:
-        accepted += 1
+    elif not failures:
+        run_git(["commit", "-am", "accept repaired consumer"], repo)
+        write_regenerated(repo)
+        if git_status_bytes(repo):
+            failures.append("case write-repairs: consumer repair not idempotent")
+        else:
+            accepted += 1
     return failures, refused, accepted
 
 
-def run_plant_cases_ab(repo: Path, temp_dir: Path) -> tuple[list[str], int]:
-    failures: list[str] = []
-    refused = 0
-
-    # (a) command edits a non-generated tracked file
-    reset_fixture_repo(repo)
-    out_a = temp_dir / "out-a"
-    cmd_a = {
-        "b/go.mod": [
-            sys.executable,
-            "-c",
-            "import pathlib; pathlib.Path('tracked.txt').write_text('dirty\\n')",
-        ]
-    }
-    fails, _ = write_regenerated(out_a, repo, cmd_a)
-    if not fails or not any("tracked.txt" in f for f in fails):
-        failures.append(f"plant (a) not refused with tracked.txt: {fails}")
-    else:
-        refused += 1
-    if (out_a / "manifest.json").exists():
-        failures.append("plant (a) wrote manifest.json")
-
-    # (b) command creates an untracked non-generated file
-    reset_fixture_repo(repo)
-    out_b = temp_dir / "out-b"
-    cmd_b = {
-        "b/go.mod": [
-            sys.executable,
-            "-c",
-            "import pathlib; pathlib.Path('untracked.txt').write_text('new\\n')",
-        ]
-    }
-    fails, _ = write_regenerated(out_b, repo, cmd_b)
-    if not fails or not any("untracked.txt" in f for f in fails):
-        failures.append(f"plant (b) not refused with untracked.txt: {fails}")
-    else:
-        refused += 1
-    if (out_b / "manifest.json").exists():
-        failures.append("plant (b) wrote manifest.json")
-
-    return failures, refused
-
-
-def run_plant_case_scalar_unlisted(repo: Path, temp_dir: Path) -> tuple[list[str], int]:
-    """Proves an unlisted path is refused when the scalar step writes outside the table."""
-    failures: list[str] = []
-    refused = 0
-
-    reset_fixture_repo(repo)
-    out_scalar = temp_dir / "out-scalar-unlisted"
-    script = repo / "scripts" / "ci" / "scalar-bundle-update.sh"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(
-        "#!/usr/bin/env bash\nprintf 'leak\\n' > outside_scalar.txt\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    run_git(["add", "scripts/ci/scalar-bundle-update.sh"], repo)
-    run_git(["commit", "-m", "plant scalar script"], repo)
-
-    fails, _ = write_regenerated(out_scalar, repo)
-    if not fails or not any("outside_scalar.txt" in f for f in fails):
-        failures.append(
-            f"scalar unlisted plant not refused with outside_scalar.txt: {fails}"
-        )
-    else:
-        refused += 1
-    if (out_scalar / "manifest.json").exists():
-        failures.append("scalar unlisted plant wrote manifest.json")
-
-    run_git(["reset", "--hard", "HEAD~1"], repo)
-    reset_fixture_repo(repo)
-    return failures, refused
-
-
-def run_upstream_repair_case(repo: Path, temp_dir: Path) -> list[str]:
+def run_upstream_repair_case(repo: Path) -> list[str]:
+    """Check exact snapshot repairs, upstream verification and idempotence."""
     reset_fixture_repo(repo)
     original_head = run_git(["rev-parse", "HEAD"], repo).strip()
     paths = ("docs/upstream/README.md", "docs/upstream/c/README.md")
@@ -1631,14 +1378,13 @@ def run_upstream_repair_case(repo: Path, temp_dir: Path) -> list[str]:
         stale = original.replace("v0.0.0", "v0.0.1")
         (repo / path).write_text(stale, encoding="utf-8")
     run_git(["commit", "-am", "plant stale upstream pins"], repo)
-    out = temp_dir / "out-upstream"
-    fails, _ = write_regenerated(out, repo)
-    failures = [f"upstream repair unexpectedly failed: {f}" for f in fails]
+    write_regenerated(repo)
+    failures: list[str] = []
     for path in paths:
-        copied = out / "files" / path
+        updated = repo / path
         if (
-            not copied.is_file()
-            or copied.read_text(encoding="utf-8") != FIXTURE_FILES[path]
+            not updated.is_file()
+            or updated.read_text(encoding="utf-8") != FIXTURE_FILES[path]
         ):
             failures.append(f"upstream repair did not restore exact contents: {path}")
     proc = subprocess.run(
@@ -1654,31 +1400,29 @@ def run_upstream_repair_case(repo: Path, temp_dir: Path) -> list[str]:
         failures.append(f"upstream repair verify failed: {proc.stderr.strip()}")
     if not failures:
         run_git(["commit", "-am", "accept regenerated upstream fixture"], repo)
-        fails, message = write_regenerated(temp_dir / "out-upstream-current", repo)
-        if fails or message != "nothing to regenerate":
-            failures.append(f"upstream repair not idempotent: {fails}, {message}")
+        write_regenerated(repo)
+        if git_status_bytes(repo):
+            failures.append("upstream repair not idempotent")
     run_git(["reset", "--hard", original_head], repo)
     reset_fixture_repo(repo)
     return failures
 
 
-def run_upstream_source_plant(repo: Path, temp_dir: Path) -> list[str]:
+def run_upstream_source_plant(repo: Path) -> list[str]:
+    """Require the pin generator to identify an unexpected Source shape."""
     reset_fixture_repo(repo)
     path = "docs/upstream/c/README.md"
     text = FIXTURE_FILES[path].replace("[tagged source]", "[unexpected source]")
     (repo / path).write_text(text, encoding="utf-8")
     run_git(["commit", "-am", "plant unexpected upstream Source"], repo)
-    out = temp_dir / "out-upstream-source"
     failures: list[str] = []
     try:
-        write_regenerated(out, repo)
+        write_regenerated(repo)
     except CheckError as error:
         if f"{path}: unexpected Source shape" not in str(error):
             failures.append(f"upstream Source plant wrong refusal: {error}")
     else:
         failures.append("upstream Source plant was not refused")
-    if (out / "manifest.json").exists():
-        failures.append("upstream Source plant wrote manifest.json")
     run_git(["reset", "--hard", "HEAD~1"], repo)
     reset_fixture_repo(repo)
     return failures
@@ -1775,16 +1519,18 @@ def strip_module_sum_lines(text: str) -> str:
 
 
 def fixture_h1(prefix: str, files: dict[str, str]) -> str:
+    """Calculate the expected module checksum from the fixture files."""
     by_path = {prefix + name: content for name, content in files.items()}
     lines = [
         f"{hashlib.sha256(by_path[name].encode('utf-8')).hexdigest()}  {name}\n"
-        for name in sorted(by_path)[:MAX_CHANGED_FILES]
+        for name in sorted(by_path)[:MAX_FIXTURE_FILES]
     ]
     summary = hashlib.sha256("".join(lines).encode("utf-8")).digest()
     return "h1:" + base64.b64encode(summary).decode("ascii")
 
 
 def write_fixture_goproxy(proxy_dir: Path) -> dict[str, str]:
+    """Build the offline proxy and return its expected version checksums."""
     at_v = proxy_dir / "example.com" / "tool" / "@v"
     at_v.mkdir(parents=True, exist_ok=True)
     versions = ("v0.1.0", "v0.2.0")
@@ -1803,83 +1549,87 @@ def write_fixture_goproxy(proxy_dir: Path) -> dict[str, str]:
         prefix = f"example.com/tool@{v}/"
         items = list(files.items())
         with zipfile.ZipFile(at_v / f"{v}.zip", "w") as archive:
-            for j in range(min(len(items), MAX_CHANGED_FILES)):
+            for j in range(min(len(items), MAX_FIXTURE_FILES)):
                 name, content = items[j]
                 archive.writestr(prefix + name, content)
         sums[v] = fixture_h1(prefix, files)
     return sums
 
 
-def _module_sum_pin_cases(sample_sum: str) -> tuple[tuple[str, str], ...]:
+def _module_sum_pin_cases(sample_sum: str) -> tuple[tuple[str, str, str], ...]:
+    """Pair each malformed module pin with its refusal reason."""
+    version = "TOOL_MODULE_SUM needs TOOL_VERSION"
+    syntax = "module sum pin must be"
+    control = "line holds a control or line-separator character"
+    continuation = "line holds a backslash"
     go_comment = "# renovate: datasource=go depName=example.com/tool"
-    header = f"{go_comment}\nTOOL_VERSION=v0.1.0\n"
+    assignment = f"TOOL_MODULE_SUM={sample_sum}"
+    version_line = "TOOL_VERSION=v0.1.0"
+    header = f"{go_comment}\n{version_line}\n"
+    pin = header + assignment
+    other = "# renovate: datasource=github-releases depName=x/y"
     return (
-        ("line-1", f"TOOL_MODULE_SUM={sample_sum}\n"),
+        ("line-1", version, f"{assignment}\n"),
         (
             "github-releases-comment",
-            (
-                "# renovate: datasource=github-releases depName=x/y\n"
-                f"TOOL_VERSION=v0.1.0\nTOOL_MODULE_SUM={sample_sum}\n"
-            ),
+            version,
+            f"{other}\n{version_line}\n{assignment}\n",
         ),
         (
             "missing-version-line",
-            f"{go_comment}\n# missing version\nTOOL_MODULE_SUM={sample_sum}\n",
+            version,
+            f"{go_comment}\n# missing version\n{assignment}\n",
         ),
-        ("trailing-comment", f"{header}TOOL_MODULE_SUM={sample_sum} # checksum\n"),
-        ("trailing-space", f"{header}TOOL_MODULE_SUM={sample_sum} \n"),
-        ("crlf-sum", header + f"TOOL_MODULE_SUM={sample_sum}\r\n"),
-        (
-            "line-separator-after-sum",
-            header + f"TOOL_MODULE_SUM={sample_sum}{chr(0x2028)}EXTRA=1\n",
-        ),
+        ("trailing-comment", syntax, f"{pin} # checksum\n"),
+        ("trailing-space", syntax, f"{pin} \n"),
+        ("crlf-sum", control, f"{pin}\r\n"),
+        ("line-separator-after-sum", control, f"{pin}{chr(0x2028)}EXTRA=1\n"),
         (
             "cr-separated-header",
-            (
-                f"# c\r{go_comment}\r"
-                f"TOOL_VERSION=v0.1.0\rTOOL_MODULE_SUM={sample_sum}\n"
-            ),
+            control,
+            f"# c\r{go_comment}\r{version_line}\r{assignment}\n",
         ),
-        ("indented-pin", header + f"  TOOL_MODULE_SUM={sample_sum}\n"),
-        ("export-pin", header + f"export TOOL_MODULE_SUM={sample_sum}\n"),
-        ("hash-after-sum", header + f"TOOL_MODULE_SUM={sample_sum}#c\n"),
-        ("quoted-sum", header + f'TOOL_MODULE_SUM="{sample_sum}"\n'),
-        ("short-sum", header + "TOOL_MODULE_SUM=h1:abc=\n"),
-        (
-            "version-hash",
-            f"{go_comment}\nTOOL_VERSION=v0.1.0#c\nTOOL_MODULE_SUM={sample_sum}\n",
-        ),
+        ("indented-pin", syntax, f"{header}  {assignment}\n"),
+        ("export-pin", syntax, f"{header}export {assignment}\n"),
+        ("hash-after-sum", syntax, f"{pin}#c\n"),
+        ("quoted-sum", syntax, f'{header}TOOL_MODULE_SUM="{sample_sum}"\n'),
+        ("short-sum", syntax, f"{header}TOOL_MODULE_SUM=h1:abc=\n"),
+        ("version-hash", version, f"{go_comment}\n{version_line}#c\n{assignment}\n"),
         (
             "comment-continuation",
-            (
-                f"{go_comment} {chr(92)}\n"
-                f"TOOL_VERSION=v0.1.0\nTOOL_MODULE_SUM={sample_sum}\n"
-            ),
+            continuation,
+            f"{go_comment} {chr(92)}\n{version_line}\n{assignment}\n",
         ),
         (
             "name-continuation",
-            header + f"TOOL_MODULE_{chr(92)}\nSUM={sample_sum}\n",
+            continuation,
+            f"{header}TOOL_MODULE_{chr(92)}\nSUM={sample_sum}\n",
         ),
         (
             "hidden-after-continuation",
-            header + f": a{chr(92)}\n#; TOOL_MODULE_SUM={sample_sum}\n",
+            continuation,
+            f"{header}: a{chr(92)}\n#; {assignment}\n",
         ),
-        ("lower-case-sum", header + f"tool_module_sum={sample_sum}\n"),
+        ("lower-case-sum", syntax, f"{header}tool_module_sum={sample_sum}\n"),
     )
 
 
 def run_module_sum_refusal_cases(
-    repo: Path, temp_dir: Path, env: dict[str, str], sample_sum: str
+    repo: Path, env: dict[str, str], sample_sum: str
 ) -> tuple[list[str], int]:
+    """Check malformed pins and refused Go module resolutions."""
     pin_cases = _module_sum_pin_cases(sample_sum)
     failures: list[str] = []
     refused = 0
     for i in range(min(len(pin_cases), MAX_TOOL_VERSION_LINES)):
-        label, bad_text = pin_cases[i]
+        label, reason, bad_text = pin_cases[i]
         try:
             module_sum_pins(bad_text)
-        except CheckError:
-            refused += 1
+        except CheckError as error:
+            if reason in str(error):
+                refused += 1
+            else:
+                failures.append(f"module_sum_pins {label} wrong refusal: {error}")
         else:
             failures.append(f"module_sum_pins {label} was not refused")
 
@@ -1887,18 +1637,16 @@ def run_module_sum_refusal_cases(
         (
             "v0.3.0",
             "plant missing module version v0.3.0",
-            "out-modsum-missing",
             ("example.com/tool@v0.3.0",),
         ),
         (
             "v0.2",
             "plant module version query v0.2",
-            "out-modsum-query",
             ("resolved", "v0.2.0"),
         ),
     )
     for i in range(min(len(write_cases), MAX_TOOL_VERSION_LINES)):
-        version, commit_msg, out_name, expected_parts = write_cases[i]
+        version, commit_msg, expected_parts = write_cases[i]
         reset_fixture_repo(repo)
         original_head = run_git(["rev-parse", "HEAD"], repo).strip()
         pin = (
@@ -1908,7 +1656,7 @@ def run_module_sum_refusal_cases(
         (repo / TOOL_VERSIONS).write_text(pin, encoding="utf-8")
         run_git(["commit", "-am", commit_msg], repo)
         try:
-            write_regenerated(temp_dir / out_name, repo, module_env=env)
+            write_regenerated(repo, module_env=env)
         except CheckError as error:
             error_text = str(error)
             if all(part in error_text for part in expected_parts):
@@ -1923,6 +1671,7 @@ def run_module_sum_refusal_cases(
 
 
 def run_module_sum_cases(repo: Path, temp_dir: Path) -> tuple[list[str], int, int]:
+    """Repair a pinned checksum using only the fixture Go proxy."""
     sums = write_fixture_goproxy(temp_dir / "goproxy")
     env = {
         **offline_env(),
@@ -1943,27 +1692,24 @@ def run_module_sum_cases(repo: Path, temp_dir: Path) -> tuple[list[str], int, in
         f"{header}TOOL_MODULE_SUM={sums['v0.1.0']}\n", encoding="utf-8"
     )
     run_git(["commit", "-am", "plant stale module sum"], repo)
-    out = temp_dir / "out-modsum"
-    fails, _ = write_regenerated(out, repo, module_env=env)
-    failures = [f"module sum repair unexpectedly failed: {f}" for f in fails]
-    copied = out / "files" / TOOL_VERSIONS
+    write_regenerated(repo, module_env=env)
+    failures: list[str] = []
+    updated = repo / TOOL_VERSIONS
     expected = f"{header}TOOL_MODULE_SUM={sums['v0.2.0']}\n"
-    if not copied.is_file() or copied.read_text(encoding="utf-8") != expected:
+    if not updated.is_file() or updated.read_text(encoding="utf-8") != expected:
         failures.append("module sum repair did not write expected tool-versions.env")
     accepted = 0
     if not failures:
         run_git(["commit", "-am", "accept regenerated module sum"], repo)
-        fails2, message = write_regenerated(
-            temp_dir / "out-modsum-current", repo, module_env=env
-        )
-        if fails2 or message != "nothing to regenerate":
-            failures.append(f"module sum repair not idempotent: {fails2}, {message}")
+        write_regenerated(repo, module_env=env)
+        if git_status_bytes(repo):
+            failures.append("module sum repair not idempotent")
         else:
             accepted = 1
     run_git(["reset", "--hard", original_head], repo)
     reset_fixture_repo(repo)
     ref_failures, refused = run_module_sum_refusal_cases(
-        repo, temp_dir, env, sums["v0.1.0"]
+        repo, env, sums["v0.1.0"]
     )
     failures.extend(ref_failures)
     return failures, refused, accepted
@@ -1984,29 +1730,10 @@ def _fail_digest_hook(target: str) -> str:
     raise CheckError(f"unexpected digest lookup: {target}")
 
 
-def _verify_release_digest_manifest(
-    out: Path, expected_url: str, expected_ref: str
-) -> list[str]:
-    """Verify manifest.json records both release digest update commands."""
-    manifest_file = out / "manifest.json"
-    if not manifest_file.is_file():
-        return ["release digest repair did not write manifest.json"]
-    manifest = load_json_object(
-        manifest_file.read_text(encoding="utf-8"), "manifest.json"
-    )
-    cmds = manifest.get("commands", [])
-    failures: list[str] = []
-    if ["sha256-of", expected_url] not in cmds:
-        failures.append("release digest manifest missing sha256-of command")
-    if _imagetools_command(expected_ref) not in cmds:
-        failures.append("release digest manifest missing imagetools command")
-    return failures
-
-
 def _run_release_digest_positive(
-    repo: Path, temp_dir: Path, hooks: DigestHooks
+    repo: Path, hooks: DigestHooks
 ) -> tuple[list[str], int]:
-    """Verify write_regenerated repairs stale sha256-of and digest-of pins."""
+    """Check each digest lookup and the resulting pins across two writes."""
     reset_fixture_repo(repo)
     original_head = run_git(["rev-parse", "HEAD"], repo).strip()
     url_comment = (
@@ -2026,28 +1753,34 @@ def _run_release_digest_positive(
         f"{url_comment}TOOL_SHA256={hooks.fetch_sha256(expected_url)}\n"
         f"{ref_comment}TOOL_IMAGE_DIGEST={hooks.image_digest(expected_ref)}\n"
     )
+
+    lookups: list[str] = []
+
+    def record(target: str, resolve: Callable[[str], str]) -> str:
+        """Capture each lookup before returning its offline digest."""
+        lookups.append(target)
+        return resolve(target)
+
+    observed = DigestHooks(
+        lambda url: record(url, hooks.fetch_sha256),
+        lambda ref: record(ref, hooks.image_digest),
+    )
     try:
         (repo / TOOL_VERSIONS).write_text(stale_text, encoding="utf-8")
         run_git(["commit", "-am", "plant stale release digests"], repo)
-        out = temp_dir / "out-release-digests"
-        fails, _ = write_regenerated(out, repo, digest_hooks=hooks)
-        failures = [f"release digest repair failed: {f}" for f in fails]
-        copied = out / "files" / TOOL_VERSIONS
-        if not copied.is_file() or copied.read_text(encoding="utf-8") != expected_text:
-            failures.append(
-                "release digest repair did not write expected tool-versions.env"
-            )
-        failures.extend(
-            _verify_release_digest_manifest(out, expected_url, expected_ref)
-        )
-        if failures:
-            return failures, 0
+        write_regenerated(repo, digest_hooks=observed)
+        if lookups != [expected_url, expected_ref]:
+            return [f"unexpected release digest lookups: {lookups}"], 0
+        updated = repo / TOOL_VERSIONS
+        if (
+            not updated.is_file()
+            or updated.read_text(encoding="utf-8") != expected_text
+        ):
+            return ["release digest repair did not write expected tool-versions.env"], 0
         run_git(["commit", "-am", "accept regenerated release digests"], repo)
-        fails2, msg = write_regenerated(
-            temp_dir / "out-release-digests-current", repo, digest_hooks=hooks
-        )
-        if fails2 or msg != "nothing to regenerate":
-            return [f"release digest repair not idempotent: {fails2}, {msg}"], 0
+        write_regenerated(repo, digest_hooks=hooks)
+        if git_status_bytes(repo):
+            return ["release digest repair not idempotent"], 0
         return [], 1
     finally:
         run_git(["reset", "--hard", original_head], repo)
@@ -2174,9 +1907,9 @@ def _run_release_digest_boundary_cases(
     pin_path = uncommented_dir / TOOL_VERSIONS
     pin_path.write_bytes(raw_pin)
     fail_hooks = DigestHooks(_fail_digest_hook, _fail_digest_hook)
-    cmds = regenerate_release_digests(uncommented_dir, fail_hooks)
-    if cmds or pin_path.read_bytes() != raw_pin:
-        failures.append("case uncommented-sha256: file or command list changed")
+    regenerate_release_digests(uncommented_dir, fail_hooks)
+    if pin_path.read_bytes() != raw_pin:
+        failures.append("case uncommented-sha256: file changed")
     else:
         accepted += 1
 
@@ -2203,8 +1936,11 @@ def _run_release_digest_boundary_cases(
         accepted += 1
     try:
         sha256_stream(io.BytesIO(b"a" * (limit + 1)), limit)
-    except CheckError:
-        refused += 1
+    except CheckError as error:
+        if f"release asset exceeds {limit} bytes" in str(error):
+            refused += 1
+        else:
+            failures.append(f"case sha256-stream-over-limit: wrong refusal: {error}")
     else:
         failures.append("case sha256-stream-over-limit: expected CheckError")
     return failures, refused, accepted
@@ -2215,7 +1951,7 @@ def run_release_digest_cases(
 ) -> tuple[list[str], int, int]:
     """Return failures, refusals, and acceptances for release digest regeneration."""
     hooks = _stub_digest_hooks()
-    pos_failures, pos_accepted = _run_release_digest_positive(repo, temp_dir, hooks)
+    pos_failures, pos_accepted = _run_release_digest_positive(repo, hooks)
     ref_cases = _release_digest_refusal_cases(hooks)
     ref_failures: list[str] = []
     refused = sum(
@@ -2328,10 +2064,10 @@ def setup_trainer_lock_fixture(
     return [], hooks
 
 
-def _verify_gemma_regen_scope(out: Path, case_name: str) -> list[str]:
+def _verify_gemma_regen_scope(repo: Path, case_name: str) -> list[str]:
     """Verify gemma cutoff moved and litert, sidecar, and audit locks stayed clean."""
     failures: list[str] = []
-    copied_script = out / "files" / TRAINER_LOCK_SCRIPT
+    script = repo / TRAINER_LOCK_SCRIPT
     expected_cutoffs = (
         "GEMMA_LOCK_EXCLUDE_NEWER=2026-06-07T12:00:00Z",
         "LITERT_LOCK_EXCLUDE_NEWER=2026-01-15T00:00:00Z",
@@ -2339,8 +2075,8 @@ def _verify_gemma_regen_scope(out: Path, case_name: str) -> list[str]:
         "AUDIT_LOCK_EXCLUDE_NEWER=2026-01-15T00:00:00Z",
     )
     script_lines = (
-        set(copied_script.read_text(encoding="utf-8").splitlines())
-        if copied_script.is_file()
+        set(script.read_text(encoding="utf-8").splitlines())
+        if script.is_file()
         else set()
     )
     if not all(
@@ -2353,18 +2089,16 @@ def _verify_gemma_regen_scope(out: Path, case_name: str) -> list[str]:
         "ai/tiny/serve/tflite/sidecar/requirements.lock",
         "scripts/ci/tiny-trainer-pip-audit.lock",
     )
-    failures.extend(
-        f"case {case_name}: unchanged lock written: {unchanged[i]}"
-        for i in range(min(len(unchanged), MAX_LOCK_CONTEXTS))
-        if (out / "files" / unchanged[i]).exists()
-    )
+    changes = run_git(["status", "--porcelain=v1", "--", *unchanged], repo)
+    if changes:
+        failures.append(f"case {case_name}: unexpected lock changes: {changes}")
     return failures
 
 
-def verify_renovate_shape_files(out: Path) -> list[str]:
-    """Return verification failures for regenerated Renovate-bump artifacts."""
-    failures = _verify_gemma_regen_scope(out, "renovate-shape")
-    gemma_lock = out / "files" / "ai/tiny/trainers/gemma/requirements.lock"
+def verify_renovate_shape_files(repo: Path) -> list[str]:
+    """Return verification failures for regenerated Renovate-bump files."""
+    failures = _verify_gemma_regen_scope(repo, "renovate-shape")
+    gemma_lock = repo / "ai/tiny/trainers/gemma/requirements.lock"
     gemma_lines = (
         set(gemma_lock.read_text(encoding="utf-8").splitlines())
         if gemma_lock.is_file()
@@ -2375,9 +2109,9 @@ def verify_renovate_shape_files(out: Path) -> list[str]:
     return failures
 
 
-def verify_young_transitive(out: Path) -> tuple[list[str], int]:
+def verify_young_transitive(repo: Path) -> tuple[list[str], int]:
     """Return failures and accepted count for transitive release-age filtering."""
-    gemma_lock = out / "files" / "ai/tiny/trainers/gemma/requirements.lock"
+    gemma_lock = repo / "ai/tiny/trainers/gemma/requirements.lock"
     lines = (
         set(gemma_lock.read_text(encoding="utf-8").splitlines())
         if gemma_lock.is_file()
@@ -2404,20 +2138,15 @@ def run_trainer_lock_repo_cases(
             "pkg-a==2.0\npkg-c[extra]==1.0\n", encoding="utf-8"
         )
         run_git(["commit", "-am", "bump gemma pkg-a to 2.0"], repo)
-        out = temp_dir / "out-trainer"
-        fails, _ = write_regenerated(out, repo, lock_hooks=hooks)
-        shape_failures = [f"case renovate-shape failed: {f}" for f in fails]
-        shape_failures.extend(verify_renovate_shape_files(out))
-        young_failures, young_accepted = verify_young_transitive(out)
+        write_regenerated(repo, lock_hooks=hooks)
+        shape_failures = verify_renovate_shape_files(repo)
+        young_failures, young_accepted = verify_young_transitive(repo)
         accepted += young_accepted
         if not shape_failures:
             run_git(["commit", "-am", "accept regenerated trainer lock"], repo)
-            fails2, message = write_regenerated(
-                temp_dir / "out-trainer-current", repo, lock_hooks=hooks
-            )
-            if fails2 or message != "nothing to regenerate":
-                msg = f"case renovate-shape not idempotent: {fails2}, {message}"
-                shape_failures.append(msg)
+            write_regenerated(repo, lock_hooks=hooks)
+            if git_status_bytes(repo):
+                shape_failures.append("case renovate-shape not idempotent")
             else:
                 accepted += 1
         return [*shape_failures, *young_failures], accepted
@@ -2426,14 +2155,17 @@ def run_trainer_lock_repo_cases(
         reset_fixture_repo(repo)
 
 
+AgeCase = tuple[str, dict[str, Any] | None, Callable[[str], bytes], str]
+
+
 def refuse_release_age_case(
     temp_dir: Path,
     index: int,
-    case: tuple[str, dict[str, Any] | None, Callable[[str], bytes]],
+    case: AgeCase,
     failures: list[str],
 ) -> int:
     """Write one Renovate fixture and return 1 when release-age validation fails."""
-    label, payload, fetch_fn = case
+    label, payload, fetch_fn, reason = case
     scratch = temp_dir / f"renovate-refuse-{index}"
     scratch.mkdir(parents=True, exist_ok=True)
     if payload is not None:
@@ -2442,14 +2174,17 @@ def refuse_release_age_case(
         )
     try:
         renovate_min_release_age(scratch, fetch_fn)
-    except CheckError:
-        return 1
-    failures.append(f"case {label}: expected CheckError")
+    except CheckError as error:
+        if reason in str(error):
+            return 1
+        failures.append(f"case {label}: wrong refusal: {error}")
+        return 0
+    failures.append(f"case {label}: expected {reason}")
     return 0
 
 
-def run_release_age_refusal_cases(temp_dir: Path) -> tuple[list[str], int]:
-    """Return failures and refused count for invalid release-age inputs."""
+def _release_age_refusals() -> tuple[AgeCase, ...]:
+    """Pair invalid release-age configurations with the expected diagnostics."""
 
     def fail_fetch(url: str) -> bytes:
         """Refuse every preset fetch attempt with CheckError."""
@@ -2482,19 +2217,30 @@ def run_release_age_refusal_cases(temp_dir: Path) -> tuple[list[str], int]:
     ab_cfg = {"extends": ["github>example/a", "github>example/b"]}
     non_obj_cfg = {"minimumReleaseAge": "3 days", "packageRules": ["not-a-dict"]}
     max_cfg = {"extends": [f"github>example/p{i}" for i in range(MAX_EXTENDS)]}
-    cases: tuple[tuple[str, dict[str, Any] | None, Callable[[str], bytes]], ...] = (
-        ("missing-renovate-json", None, fail_fetch),
-        ("null-release-age", {"minimumReleaseAge": None}, fail_fetch),
-        ("bad-release-age-unit", {"minimumReleaseAge": "3 dayz"}, fail_fetch),
-        ("preset-fetch-error", {"extends": ["github>example/preset"]}, fail_fetch),
-        ("preset-missing-key", {"extends": ["github>example/preset"]}, empty_fetch),
-        ("pypi-override-differs", diff_cfg, fail_fetch),
-        ("unreadable-preset-ref", bad_ref_cfg, empty_fetch),
-        ("top-level-age-preset-pypi-override", top_cfg, pypi_override_fetch),
-        ("earlier-preset-pypi-override", ab_cfg, earlier_preset_fetch),
-        ("non-object-package-rule", non_obj_cfg, fail_fetch),
-        ("last-of-max-presets-pypi-override", max_cfg, last_preset_fetch),
+    preset = {"extends": ["github>example/preset"]}
+    null_age = {"minimumReleaseAge": None}
+    bad_unit = {"minimumReleaseAge": "3 dayz"}
+    override = "packageRule minimumReleaseAge differs for pypi"
+    bad_ref = "unsupported github preset reference"
+    bad_rule = "packageRule is not a JSON object"
+    return (
+        ("missing-renovate-json", None, fail_fetch, "renovate.json: could not read"),
+        ("null-release-age", null_age, fail_fetch, "minimumReleaseAge None"),
+        ("bad-release-age-unit", bad_unit, fail_fetch, "minimumReleaseAge '3 dayz'"),
+        ("preset-fetch-error", preset, fail_fetch, "fetch failed:"),
+        ("preset-missing-key", preset, empty_fetch, "no minimumReleaseAge"),
+        ("pypi-override-differs", diff_cfg, fail_fetch, override),
+        ("unreadable-preset-ref", bad_ref_cfg, empty_fetch, bad_ref),
+        ("top-level-age-preset-pypi-override", top_cfg, pypi_override_fetch, override),
+        ("earlier-preset-pypi-override", ab_cfg, earlier_preset_fetch, override),
+        ("non-object-package-rule", non_obj_cfg, fail_fetch, bad_rule),
+        ("last-of-max-presets-pypi-override", max_cfg, last_preset_fetch, override),
     )
+
+
+def run_release_age_refusal_cases(temp_dir: Path) -> tuple[list[str], int]:
+    """Return failures and refused count for invalid release-age inputs."""
+    cases = _release_age_refusals()
     failures: list[str] = []
     refused = sum(
         refuse_release_age_case(temp_dir, i, cases[i], failures)
@@ -2502,8 +2248,11 @@ def run_release_age_refusal_cases(temp_dir: Path) -> tuple[list[str], int]:
     )
     try:
         direct_pins("pkg-a>=1.0\n", "x")
-    except CheckError:
-        refused += 1
+    except CheckError as error:
+        if "only name==version pins can be re-locked" in str(error):
+            refused += 1
+        else:
+            failures.append(f"case direct-pins-non-exact: wrong refusal: {error}")
     else:
         failures.append("case direct-pins-non-exact: expected CheckError")
     return failures, refused
@@ -2585,17 +2334,20 @@ def run_preset_scheme_cases(temp_dir: Path) -> tuple[list[str], int]:
     refused = sum(_refuse_opener_scheme(url, failures) for url in urls)
     try:
         fetch_preset(http_url)
-    except CheckError:
-        refused += 1
+    except CheckError as error:
+        if f"unexpected Renovate preset URL: {http_url}" in str(error):
+            refused += 1
+        else:
+            failures.append(f"fetch_preset wrong refusal: {error}")
     else:
         failures.append(f"fetch_preset did not refuse {http_url}")
     return failures, refused
 
 
-def _verify_removed_requirement_files(out: Path) -> list[str]:
+def _verify_removed_requirement_files(repo: Path) -> list[str]:
     """Return verification failures when a removed direct requirement stays locked."""
-    failures = _verify_gemma_regen_scope(out, "removed-requirement")
-    gemma_lock = out / "files" / "ai/tiny/trainers/gemma/requirements.lock"
+    failures = _verify_gemma_regen_scope(repo, "removed-requirement")
+    gemma_lock = repo / "ai/tiny/trainers/gemma/requirements.lock"
     lines = (
         gemma_lock.read_text(encoding="utf-8").splitlines()
         if gemma_lock.is_file()
@@ -2650,13 +2402,8 @@ def run_removed_requirement_case(
             "pkg-c[extra]==1.0\n", encoding="utf-8"
         )
         run_git(["commit", "-am", "remove gemma pkg-a"], repo)
-        out = case_dir / "out-removed"
-        fails, _ = write_regenerated(out, repo, lock_hooks=hooks)
-        repo_failures = [
-            f"case removed-requirement failed: {fails[i]}"
-            for i in range(min(len(fails), MAX_CHANGED_FILES))
-        ]
-        repo_failures.extend(_verify_removed_requirement_files(out))
+        write_regenerated(repo, lock_hooks=hooks)
+        repo_failures = _verify_removed_requirement_files(repo)
         repo_accepted = 0 if repo_failures else 1
         return [*unit_failures, *repo_failures], unit_accepted + repo_accepted
     finally:
@@ -2681,12 +2428,13 @@ def run_datasource_pattern_cases(
         return json.dumps(_rule_age_config(["!npm"])).encode("utf-8")
 
     bad: tuple[list[Any], ...] = (["*"], ["/^pypi$/"], ["!docker"], ["py*"], [1])
-    cases: list[tuple[str, dict[str, Any] | None, Callable[[str], bytes]]] = [
-        (f"datasource-pattern-{i}", _rule_age_config(bad[i]), preset_fetch)
+    reason = "is not a plain datasource name"
+    cases: list[AgeCase] = [
+        (f"datasource-pattern-{i}", _rule_age_config(bad[i]), preset_fetch, reason)
         for i in range(min(len(bad), MAX_DATASOURCES))
     ]
     preset_cfg: dict[str, Any] = {"extends": ["github>example/preset"]}
-    cases.append(("preset-negated-datasource", preset_cfg, preset_fetch))
+    cases.append(("preset-negated-datasource", preset_cfg, preset_fetch, reason))
     failures: list[str] = []
     refused = sum(
         refuse_release_age_case(pattern_dir, i, cases[i], failures)
@@ -2763,75 +2511,10 @@ def run_trainer_lock_cases(
     return failures, total_refused, total_accepted
 
 
-def run_plant_case_c(repo: Path, temp_dir: Path) -> tuple[list[str], int]:
-    failures: list[str] = []
-    refused = 0
-
-    # (c) command deletes a generated file
-    reset_fixture_repo(repo)
-    out_c = temp_dir / "out-c"
-    cmd_c = {
-        "b/go.mod": [
-            sys.executable,
-            "-c",
-            "import pathlib; pathlib.Path('b/go.mod').unlink()",
-        ]
-    }
-    fails, _ = write_regenerated(out_c, repo, cmd_c)
-    if not fails or not any("b/go.mod" in f for f in fails):
-        failures.append(f"plant (c) not refused with deleted generated file: {fails}")
-    else:
-        refused += 1
-    if (out_c / "manifest.json").exists():
-        failures.append("plant (c) wrote manifest.json")
-
-    return failures, refused
-
-
-def run_plant_cases_de(repo: Path, temp_dir: Path) -> tuple[list[str], int]:
-    failures: list[str] = []
-    refused = 0
-
-    # (d) command exits 1
-    reset_fixture_repo(repo)
-    out_d = temp_dir / "out-d"
-    cmd_d = {"b/go.mod": [sys.executable, "-c", "import sys; sys.exit(1)"]}
-    refused_d = False
-    try:
-        write_regenerated(out_d, repo, cmd_d)
-    except CheckError as error:
-        if "sys.exit(1)" in str(error):
-            refused_d = True
-        else:
-            failures.append(f"plant (d) error did not name command: {error}")
-    if not refused_d:
-        failures.append("plant (d) command exit 1 was not refused")
-    else:
-        refused += 1
-    if (out_d / "manifest.json").exists():
-        failures.append("plant (d) wrote manifest.json")
-
-    # (e) tree dirty before run
-    reset_fixture_repo(repo)
-    (repo / "dirty_pre.txt").write_text("pre-existing dirty file\n", encoding="utf-8")
-    out_e = temp_dir / "out-e"
-    cmd_e = {"b/go.mod": [sys.executable, "-c", ""]}
-    refused_e = False
-    try:
-        write_regenerated(out_e, repo, cmd_e)
-    except CheckError as error:
-        if "dirty" in str(error):
-            refused_e = True
-        else:
-            failures.append(f"plant (e) error did not mention dirty: {error}")
-    if not refused_e:
-        failures.append("plant (e) dirty tree was not refused")
-    else:
-        refused += 1
-    if (out_e / "manifest.json").exists():
-        failures.append("plant (e) wrote manifest.json")
-
-    return failures, refused
+def fail_command(root: Path) -> None:
+    """Plant a failing generator after tidy."""
+    cmd = [sys.executable, "-c", "import sys; sys.exit(1)"]
+    run_update_command(cmd, root, DEFAULT_TIMEOUT_SECONDS)
 
 
 def append_comment(root: Path) -> None:
@@ -2840,96 +2523,57 @@ def append_comment(root: Path) -> None:
         handle.write("// pass\n")
 
 
-def run_plant_case_f_convergence(repo: Path, temp_dir: Path) -> tuple[list[str], int]:
+def run_write_refusals(repo: Path) -> tuple[list[str], int]:
+    """Require the exact generator, convergence and dirty-tree refusals."""
     failures: list[str] = []
     refused = 0
-
-    # (f) non-converging update command
-    reset_fixture_repo(repo)
-    out_f = temp_dir / "out-f"
-    refused_f = False
-    try:
-        write_regenerated(out_f, repo, after_pass=append_comment)
-    except CheckError as error:
-        if "converge" in str(error):
-            refused_f = True
+    convergence = f"go mod tidy did not converge after {MAX_TIDY_PASSES} passes"
+    cases = (
+        (fail_command, "sys.exit(1) exited 1"),
+        (append_comment, convergence),
+        (None, "working tree is dirty before regeneration"),
+    )
+    for hook, reason in cases:
+        reset_fixture_repo(repo)
+        if hook is None:
+            dirty = repo / "dirty_pre.txt"
+            dirty.write_text("pre-existing dirty file\n", encoding="utf-8")
+        try:
+            write_regenerated(repo, after_pass=hook)
+        except CheckError as error:
+            if reason in str(error):
+                refused += 1
+            else:
+                failures.append(f"write expected {reason!r}, got {error}")
         else:
-            failures.append(f"plant (f) error did not mention converge: {error}")
-    if not refused_f:
-        failures.append("plant (f) non-convergence was not refused")
-    else:
-        refused += 1
-    if (out_f / "manifest.json").exists():
-        failures.append("plant (f) wrote manifest.json")
-
+            failures.append(f"write did not refuse: {reason}")
     return failures, refused
 
 
-def run_accepted_cases_gh(repo: Path, temp_dir: Path) -> tuple[list[str], int]:
-    failures: list[str] = []
-    accepted = 0
-
-    # (g) command writes nothing
-    reset_fixture_repo(repo)
-    out_g = temp_dir / "out-g"
-    cmd_g = {"b/go.mod": [sys.executable, "-c", ""]}
-    fails, msg = write_regenerated(out_g, repo, cmd_g)
-    if fails:
-        failures.append(f"case (g) unexpectedly failed: {fails}")
-    elif msg != "nothing to regenerate":
-        failures.append(f"case (g) expected 'nothing to regenerate', got {msg!r}")
-    else:
-        accepted += 1
-    if (out_g / "manifest.json").exists() or (out_g / "files").exists():
-        failures.append("case (g) wrote output to DIR")
-
-    # (h) command writes under ignored target/
-    reset_fixture_repo(repo)
-    out_h = temp_dir / "out-h"
-    cmd_h = {
-        "b/go.mod": [
-            sys.executable,
-            "-c",
-            (
-                "import pathlib; p = pathlib.Path('target/t.txt'); "
-                "p.parent.mkdir(parents=True, exist_ok=True); p.write_text('build\\n')"
-            ),
-        ]
-    }
-    fails, msg = write_regenerated(out_h, repo, cmd_h)
-    if fails:
-        failures.append(f"case (h) unexpectedly failed: {fails}")
-    elif msg != "nothing to regenerate":
-        failures.append(f"case (h) expected 'nothing to regenerate', got {msg!r}")
-    else:
-        accepted += 1
-    if (out_h / "manifest.json").exists() or (out_h / "files").exists():
-        failures.append("case (h) wrote output to DIR")
-
-    return failures, accepted
-
-
 def run_declared_cases(repo: Path, generated: list[str]) -> tuple[list[str], int, int]:
+    """Verify valid declarations and the reason for each mismatched list."""
     failures: list[str] = []
     refused = 0
     accepted = 0
 
+    complete = "\n".join(generated) + "\n"
+    without_scalar = "\n".join(p for p in generated if p not in SCALAR_PATHS) + "\n"
     cases = (
-        ("# comment\n\n" + "\n".join(generated) + "\n", False),
-        ("\n".join(generated[:-1]) + "\n", True),
-        ("\n".join(generated) + "\ntracked.txt\n", True),
-        ("\n".join([*generated, generated[0]]) + "\n", True),
-        ("\n".join(p for p in generated if p not in SCALAR_PATHS) + "\n", True),
+        ("# comment\n\n" + complete, ""),
+        ("\n".join(generated[:-1]) + "\n", f"missing: {[generated[-1]]}"),
+        (complete + "tracked.txt\n", "unexpected: ['tracked.txt']"),
+        (complete + generated[0] + "\n", f"duplicate entries: {[generated[0]]}"),
+        (without_scalar, f"missing: {sorted(SCALAR_PATHS)}"),
     )
-    for text, should_refuse in cases:
+    for text, reason in cases:
         (repo / ".github").mkdir(parents=True, exist_ok=True)
         (repo / DECLARED).write_text(text, encoding="utf-8")
         found = check_declared(repo, generated)
-        if bool(found) != should_refuse:
-            failures.append(
-                f"declared list {text!r}: refused={bool(found)}, expected {should_refuse}"
-            )
-        elif should_refuse:
+        mismatch = f"{DECLARED} differs from generated table ({reason})"
+        expected = [mismatch] if reason else []
+        if found != expected:
+            failures.append(f"declared list {text!r}: got {found}, expected {expected}")
+        elif reason:
             refused += 1
         else:
             accepted += 1
@@ -2964,10 +2608,10 @@ def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
         setup_fixture_repo(repo, root)
         generated = list(FIXTURE_GENERATED)
 
-        failures, refused_rep, accepted_rep = run_repair_cases(repo, temp_dir)
+        failures, refused_rep, accepted_rep = run_repair_cases(repo)
         _stage_upstream_fixture(repo, root)
-        upstream_repair = run_upstream_repair_case(repo, temp_dir)
-        upstream_source = run_upstream_source_plant(repo, temp_dir)
+        upstream_repair = run_upstream_repair_case(repo)
+        upstream_source = run_upstream_source_plant(repo)
         failures.extend([*upstream_repair, *upstream_source])
         upstream_validation, refused_upstream = run_upstream_validation_cases()
         failures.extend(upstream_validation)
@@ -2979,25 +2623,15 @@ def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
             repo, temp_dir, root
         )
         failures.extend(fails_tl)
-        fails_ab, refused_ab = run_plant_cases_ab(repo, temp_dir)
-        failures.extend(fails_ab)
-        fails_sc, refused_sc = run_plant_case_scalar_unlisted(repo, temp_dir)
-        failures.extend(fails_sc)
-        fails_c, refused_c = run_plant_case_c(repo, temp_dir)
-        failures.extend(fails_c)
-        fails_de, refused_de = run_plant_cases_de(repo, temp_dir)
-        failures.extend(fails_de)
-        fails_f, refused_f = run_plant_case_f_convergence(repo, temp_dir)
-        failures.extend(fails_f)
-        fails_gh, accepted_gh = run_accepted_cases_gh(repo, temp_dir)
-        failures.extend(fails_gh)
+        write_failures, refused_write = run_write_refusals(repo)
+        failures.extend(write_failures)
         fails_decl, refused_decl, accepted_decl = run_declared_cases(repo, generated)
         failures.extend(fails_decl)
 
-        total_refused = refused_rep + refused_ab + refused_sc + refused_c + refused_de
-        total_refused += refused_f + refused_decl + int(not upstream_source)
+        total_refused = refused_rep + refused_write + refused_decl
+        total_refused += int(not upstream_source)
         total_refused += refused_upstream + refused_ms + refused_rd + refused_tl
-        total_accepted = accepted_rep + accepted_gh + accepted_decl + accepted_ms
+        total_accepted = accepted_rep + accepted_decl + accepted_ms
         total_accepted += int(not upstream_repair) + accepted_rd + accepted_tl
         return failures, total_refused, total_accepted
 
@@ -3024,25 +2658,18 @@ def run_check(root: Path) -> int:
     return 0
 
 
-def run_write(root: Path, out_arg: Path | None) -> int:
-    if not out_arg:
-        raise CheckError("--out DIR is required for write")
+def run_write(root: Path) -> int:
+    """Validate the declared table before running any generator."""
     if report(check_declared(root)):
         return 1
-    failures, message = write_regenerated(out_arg.resolve(), root)
-    if report(failures):
-        return 1
-    if message == "nothing to regenerate":
-        print("PASS: nothing to regenerate")
-    else:
-        print(f"PASS: regenerate write ({message})")
+    write_regenerated(root)
     return 0
 
 
 def main() -> int:
+    """Dispatch a repository check, in-place write or fixture selftest."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("command", choices=("write", "check", "selftest"))
-    parser.add_argument("--out", type=Path, default=None)
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[2]
     )
@@ -3053,7 +2680,7 @@ def main() -> int:
             return run_selftest(root)
         if args.command == "check":
             return run_check(root)
-        return run_write(root, args.out)
+        return run_write(root)
     except CheckError as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 2
