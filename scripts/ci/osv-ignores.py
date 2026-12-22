@@ -9,7 +9,8 @@ of truth for exceptions is .trivy/openvex.json.
 
     write       generate/update osv-scanner.toml files and delete obsolete ones
     check       refuse drift (missing, extra, differing content, expired VEX)
-    pip-ignores print tab-separated lock paths and validated pip-audit IDs
+    pip-ignores print tab-separated lock, normalized package, version and advisory
+    pip-verdict match indexed pip-audit JSON reports against validated waivers
     selftest    verify plant refusals and accepted cases on a fixture repository
 
 Exit status: 0 success or no drift, 1 drift or check failure, 3 tool error.
@@ -355,9 +356,13 @@ def check_vex_expiry(root: Path, today: datetime.date) -> list[str]:
     return failures
 
 
-def read_lock_pins(root: Path, locks: list[str]) -> dict[tuple[str, str], set[str]]:
+LockPins = dict[tuple[str, str], set[str]]
+Waivers = dict[str, dict[tuple[str, str, str], None]]
+
+
+def read_lock_pins(root: Path, locks: list[str]) -> LockPins:
     """Map each exact pin to the original lock arguments that contain it."""
-    pins: dict[tuple[str, str], set[str]] = {}
+    pins: LockPins = {}
     for lock in locks:
         if re.search(r"[\t\r\n]", lock):
             raise CheckError(f"invalid lock path: {lock!r}")
@@ -373,19 +378,19 @@ def read_lock_pins(root: Path, locks: list[str]) -> dict[tuple[str, str], set[st
     return pins
 
 
-def matching_locks(name: str, purl: str, pins: dict[tuple[str, str], set[str]]) -> set[str]:
+def pinned_product(name: str, purl: str, pins: LockPins) -> tuple[str, str]:
     """Require each product to match at least one audited lock."""
     match = PYPI_PRODUCT.fullmatch(purl.removeprefix(PYPI_PREFIX))
     if not match:
         raise CheckError(f"VEX statement {name} requires an exact version: {purl}")
     package, version = normalize_name(match[1]), match[2]
-    if not (matches := pins.get((package, version))):
+    if (package, version) not in pins:
         raise CheckError(f"stale VEX statement {name}: no lock pins {package}=={version}")
-    return matches
+    return package, version
 
 
 def pip_advisory_id(stmt: dict[str, Any], today: datetime.date) -> str:
-    """Only dated primary IDs may become pip-audit arguments."""
+    """Only dated primary IDs may waive pip-audit findings."""
     name = stmt["vulnerability"]["name"]
     if not re.fullmatch(r"(GHSA|CVE|PYSEC)-[A-Za-z0-9-]+", name):
         raise CheckError(f"invalid advisory ID: {name!r}")
@@ -394,26 +399,126 @@ def pip_advisory_id(stmt: dict[str, Any], today: datetime.date) -> str:
     return name
 
 
-def run_pip_ignores(root: Path, locks: list[str], today: datetime.date) -> int:
-    """Emit primary IDs in lock and statement order after validating every product."""
-    statements = read_statements(root)
-    pins = read_lock_pins(root, locks)
-    ids: dict[str, list[str]] = {lock: [] for lock in locks}
+def pip_waivers(
+    statements: list[dict[str, Any]], locks: list[str], pins: LockPins, today: datetime.date
+) -> Waivers:
+    """Preserve lock, statement and product order while merging duplicate rows."""
+    waivers: Waivers = {lock: {} for lock in locks}
     for stmt in statements:
         if stmt["status"] != "not_affected":
             continue
         products = [p["@id"] for p in stmt["products"] if p["@id"].startswith(PYPI_PREFIX)]
         if not products:
             continue
-        name = pip_advisory_id(stmt, today)
-        matches: set[str] = set()
+        advisory = pip_advisory_id(stmt, today)
         for purl in products:
-            matches.update(matching_locks(name, purl, pins))
-        for lock in matches:
-            ids[lock].append(name)
-    for lock, names in ids.items():
-        for name in names:
-            print(f"{lock}\t{name}")
+            pin = pinned_product(advisory, purl, pins)
+            for lock in pins[pin]:
+                waivers[lock][(*pin, advisory)] = None
+    return waivers
+
+
+def report_token(value: Any) -> bool:
+    """Require a single nonempty field for each version and advisory ID."""
+    return isinstance(value, str) and re.fullmatch(r"\S+", value) is not None
+
+
+def report_tokens(values: Any) -> bool:
+    """Reject strings and objects where pip-audit emits arrays of strings."""
+    return isinstance(values, list) and all(report_token(value) for value in values)
+
+
+def finding_ids(vuln: Any) -> list[str]:
+    """Keep the original ID first when matching a finding through its aliases."""
+    if (
+        not isinstance(vuln, dict)
+        or not report_token(vuln.get("id"))
+        or not report_tokens(vuln.get("aliases"))
+        or not report_tokens(vuln.get("fix_versions"))
+        or not isinstance(vuln.get("description"), str)
+    ):
+        raise CheckError("invalid pip-audit vulnerability")
+    return [vuln["id"], *vuln["aliases"]]
+
+
+def resolved_pin(dep: Any) -> tuple[str, str]:
+    """Refuse skipped or incomplete dependencies even alongside a valid pin."""
+    if not isinstance(dep, dict) or "skip_reason" in dep:
+        raise CheckError("invalid or skipped pip-audit dependency")
+    name = dep.get("name")
+    if (
+        not isinstance(name, str)
+        or not re.fullmatch(PYPI_NAME, name)
+        or not report_token(dep.get("version"))
+        or not isinstance(dep.get("vulns"), list)
+    ):
+        raise CheckError("invalid pip-audit dependency")
+    return normalize_name(name), dep["version"]
+
+
+def report_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Prevent a repeated JSON field from replacing earlier findings."""
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise CheckError("duplicate pip-audit report field")
+    return fields
+
+
+def read_pip_report(path: Path, lock: str, pins: LockPins) -> list[tuple[str, str, list[str]]]:
+    """Require evidence of the indexed lock without discarding findings on other pins."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=report_object)
+        if not isinstance(data, dict) or data.get("fixes") != []:
+            raise CheckError("invalid pip-audit report")
+        if not isinstance(data.get("dependencies"), list):
+            raise CheckError("invalid pip-audit dependencies")
+        matched = False
+        findings = []
+        for dep in data["dependencies"]:
+            pin = resolved_pin(dep)
+            if lock in pins.get(pin, ()):
+                matched = True
+            findings.extend((*pin, finding_ids(vuln)) for vuln in dep["vulns"])
+        if not matched:
+            raise CheckError("no dependency matches a lock pin")
+    except (OSError, ValueError, RecursionError, CheckError) as error:
+        raise CheckError(f"{path} for {lock}: {error}") from error
+    return findings
+
+
+def pip_verdict(reports: Path, locks: list[str], pins: LockPins, waivers: Waivers) -> int:
+    """Validate all reports before emitting a verdict so tool failures take precedence."""
+    lines: list[str] = []
+    flagged: dict[str, None] = {}
+    for index, lock in enumerate(locks):
+        findings = read_pip_report(reports / f"{index}.json", lock, pins)
+        for package, version, ids in findings:
+            row = f"{lock}\t{package}\t{version}\t{ids[0]}"
+            if any((package, version, advisory) in waivers[lock] for advisory in ids):
+                lines.append(f"excused\t{row}")
+            else:
+                lines.append(row)
+                flagged[lock] = None
+    for line in lines:
+        print(line)
+    if flagged:
+        print(f"pip-audit failed for lock(s): {' '.join(flagged)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def run_pip(root: Path, args: argparse.Namespace) -> int:
+    """Use the same validated waiver rows for the preview and the final verdict."""
+    if args.command == "pip-verdict" and (not args.lock or args.reports is None):
+        raise CheckError("pip-verdict requires --lock and --reports")
+    statements = read_statements(root)
+    pins = read_lock_pins(root, args.lock)
+    waivers = pip_waivers(statements, args.lock, pins, args.today)
+    if args.command == "pip-verdict":
+        return pip_verdict(args.reports, args.lock, pins, waivers)
+    for lock, rows in waivers.items():
+        for row in rows:
+            print(lock, *row, sep="\t")
     return 0
 
 
@@ -680,20 +785,21 @@ def run_selftest_plant_symlinks(
     return failures, refused
 
 
-def check_cli_case(repo: Path, args: list[str], expected: str = "", error: str = "") -> list[str]:
+def check_cli_case(
+    repo: Path, args: list[str], expected: str = "", error: str = "", *, flagged: str = ""
+) -> list[str]:
     """Check the CLI status, exact output and refusal reason together."""
     cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--root", str(repo), *args]
     proc = subprocess.run(  # noqa: S603 - fixed CLI and fixture paths.
         cmd, capture_output=True, text=True, timeout=DEFAULT_TIMEOUT_SECONDS, check=False
     )
-    if (
-        proc.stdout != expected
-        or proc.returncode != (3 if error else 0)
-        or error not in proc.stderr
-    ):
+    status = 3 if error else int(bool(flagged))
+    summary = f"pip-audit failed for lock(s): {flagged}\n" if flagged else ""
+    stderr_ok = error in proc.stderr if error else proc.stderr == summary
+    if proc.stdout != expected or proc.returncode != status or not stderr_ok:
         return [
             (
-                f"{args!r} expected {expected!r}, error {error!r}, got "
+                f"{args!r} expected rc={status} {expected!r}, error {error or summary!r}, got "
                 f"rc={proc.returncode} stdout={proc.stdout!r} stderr={proc.stderr!r}"
             )
         ]
@@ -767,8 +873,9 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     )
     vex.write_text(json.dumps(data), encoding="utf-8")
     expected = (
-        "./first.lock\tCVE-first\n./first.lock\tPYSEC-second\n"
-        "second.lock\tGHSA-fixture\nsecond.lock\tPYSEC-second\n"
+        "./first.lock\tfoo-bar\t1.20\tCVE-first\n./first.lock\ta\t1\tPYSEC-second\n"
+        "second.lock\tfoo-bar\t1.2.3\tGHSA-fixture\nsecond.lock\tb\t2\tPYSEC-second\n"
+        "second.lock\tc\t3\tPYSEC-second\nsecond.lock\td\t4\tPYSEC-second\n"
     )
     failures.extend(check_pip_case(repo, expected, lock="./first.lock"))
     failures.extend(check_drift(repo, today=test_today))
@@ -792,6 +899,90 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     failures.extend(check_pip_case(repo, error="OpenVEX file not found"))
     vex.write_text(original, encoding="utf-8")
     return failures, len(cases) + 9, 3
+
+
+def pip_report_plants(dep: dict[str, Any], vuln: dict[str, Any]) -> list[str]:
+    """Keep a valid pin alongside damaged entries to catch partial acceptance."""
+    changes = [
+        {"id": ""},
+        {"aliases": "GHSA-shared"},
+        {"aliases": [1]},
+        {"fix_versions": None},
+        {"description": False},
+    ]
+    invalid = [
+        None,
+        {"name": "skipped", "skip_reason": "unavailable"},
+        dep | {"skip_reason": ""},
+        dep | {"name": ""},
+        dep | {"version": 1},
+        dep | {"vulns": {}},
+        dep | {"vulns": [None]},
+        *(dep | {"vulns": [vuln | change]} for change in changes),
+    ]
+    return [
+        "{",
+        "[]",
+        "{}",
+        '{"dependencies":{},"fixes":[]}',
+        '{"dependencies":[{"name":"pillow","version":"13.0.0","vulns":[{}],"vulns":[]}],"fixes":[]}',
+        json.dumps({"dependencies": [dep], "fixes": {}}),
+        json.dumps({"dependencies": [], "fixes": []}),
+        json.dumps({"dependencies": [dep | {"version": "13.0.1"}], "fixes": []}),
+        *(json.dumps({"dependencies": [dep, bad], "fixes": []}) for bad in invalid),
+    ]
+
+
+def write_pip_report(path: Path, *deps: dict[str, Any]) -> None:
+    """Write one complete no-fix report for a fixture lock."""
+    path.write_text(json.dumps({"dependencies": deps, "fixes": []}), encoding="utf-8")
+
+
+def selftest_pip_verdict(repo: Path) -> tuple[list[str], int, int]:
+    """Exercise exact waiver scope, aliases, report order and error precedence."""
+    stmt = {
+        "status": "not_affected",
+        "products": [{"@id": "pkg:pypi/Pillow@13.0.0"}],
+        "vulnerability": {"name": "GHSA-shared"},
+        "status_notes": "expires: 2099-12-31",
+    }
+    (repo / VEX_PATH).write_text(json.dumps({"statements": [stmt]}), encoding="utf-8")
+    (repo / "a.lock").write_text("Pillow==13.0.0\nnumpy==1.25.0\n", encoding="utf-8")
+    (repo / "b.lock").write_text("other==2\n", encoding="utf-8")
+    args = ["pip-verdict", "--lock", "a.lock", "--reports", str(repo)]
+    both = [*args, "--lock", "b.lock"]
+    first, second = repo / "0.json", repo / "1.json"
+    vuln = {"id": "GHSA-shared", "aliases": [], "fix_versions": [], "description": ""}
+    pillow = {"name": "PILLOW", "version": "13.0.0", "vulns": [vuln]}
+    numpy = {"name": "numpy", "version": "1.25.0", "vulns": [vuln]}
+    excused = "excused\ta.lock\tpillow\t13.0.0\tGHSA-shared\n"
+    failed = "a.lock\tnumpy\t1.25.0\tGHSA-shared\n"
+    failures = check_cli_case(repo, args, error="0.json")
+    plants = pip_report_plants(pillow, vuln)
+    for plant in plants:
+        first.write_text(plant, encoding="utf-8")
+        failures.extend(check_cli_case(repo, args, error="0.json"))
+    write_pip_report(first, pillow, numpy)
+    failures.extend(check_cli_case(repo, args, excused + failed, flagged="a.lock"))
+    failures.extend(check_cli_case(repo, both, error="1.json"))
+    other = {"name": "other", "version": "2", "vulns": []}
+    write_pip_report(second, other, pillow)
+    output = excused + failed + "b.lock\tpillow\t13.0.0\tGHSA-shared\n"
+    failures.extend(check_cli_case(repo, both, output, flagged="a.lock b.lock"))
+    alias = vuln | {"id": "PYSEC-alias", "aliases": ["CVE-other", "GHSA-shared"]}
+    pillow["vulns"] = [alias]
+    numpy["vulns"] = []
+    write_pip_report(first, pillow, numpy)
+    failures.extend(check_cli_case(repo, args, excused.replace("GHSA-shared", "PYSEC-alias")))
+    pillow["version"] = "13.0.1"
+    write_pip_report(first, pillow, numpy)
+    failures.extend(check_cli_case(repo, args, "a.lock\tpillow\t13.0.1\tPYSEC-alias\n", flagged="a.lock"))
+    failures.extend(check_cli_case(repo, [*args, "--today", "2100-01-01"], error="expired"))
+    failures.extend(check_cli_case(repo, args[:3], error="--reports"))
+    failures.extend(check_cli_case(repo, ["pip-verdict", "--reports", "."], error="--lock"))
+    write_pip_report(first, numpy)
+    failures.extend(check_cli_case(repo, args))
+    return failures, len(plants) + 8, 2
 
 
 def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
@@ -841,7 +1032,8 @@ def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
             total_refused += 1
         else:
             failures.append("plant 7 (malformed go.mod) was accepted")
-        return failures, total_refused, accepted
+        verdict_failures, refused, passed = selftest_pip_verdict(repo)
+        return failures + verdict_failures, total_refused + refused, accepted + passed
 
 
 def report(failures: list[str]) -> bool:
@@ -900,7 +1092,10 @@ def parse_today(value: str) -> datetime.date:
 def parse_args() -> argparse.Namespace:
     """Preserve each lock argument verbatim for the audit consumer."""
     parser = ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("command", choices=("write", "check", "pip-ignores", "selftest"))
+    parser.add_argument(
+        "command", choices=("write", "check", "pip-ignores", "pip-verdict", "selftest")
+    )
+    parser.add_argument("--reports", type=Path, help="Directory of numbered pip-audit reports")
     parser.add_argument(
         "--lock", action="append", default=[], help="Lock relative to root (repeatable)"
     )
@@ -922,8 +1117,8 @@ def main() -> int:
             return run_selftest(root)
         if args.command == "check":
             return run_check(root, args.today)
-        if args.command == "pip-ignores":
-            return run_pip_ignores(root, args.lock, args.today)
+        if args.command in ("pip-ignores", "pip-verdict"):
+            return run_pip(root, args)
         return run_write(root)
     except (CheckError, repo_git.GitError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"ERROR: {error}", file=sys.stderr)

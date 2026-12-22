@@ -87,27 +87,17 @@ materialize_lock() {
 	fi
 }
 
-# Install pip-audit once, audit every lock, and fail at the end naming each flagged lock.
-audit_locks() {
-	local root="$1"
-	local audit_home="$tiny_trainer_lock_tmp/audit"
-	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock)
-	local target lock ignores
-	for target in "${LOCK_TARGETS[@]}"; do
-		locks+=("$target/requirements.lock")
-	done
-	local -a lock_args=()
-	for lock in "${locks[@]}"; do
-		lock_args+=(--lock "$lock")
-	done
-	ignores="$(python3 -B "$(dirname "${BASH_SOURCE[0]}")/osv-ignores.py" pip-ignores \
-		--root "$root" "${lock_args[@]}")" || return 1
-	if [[ -n "$ignores" ]]; then
-		printf 'pip-audit ignores: %s\n' "${ignores//$'\n'/, }"
-	fi
-	mkdir -p "$audit_home" || return 1
+# Scan every lock before reporting tool failures, including exit 1 without a report.
+run_audit_container() {
+	local root="$1" audit_home="$2" uid gid
+	shift 2
+	uid="$(id -u)" || return 3
+	gid="$(id -g)" || return 3
+	mkdir -p "$audit_home" || return 3
+	# A reused report could make a fatal scanner exit look like a finding.
+	mkdir "$audit_home/reports" || return 3
 	docker run --rm \
-		--user "$(id -u):$(id -g)" \
+		--user "$uid:$gid" \
 		--env HOME=/audit \
 		--env AUDIT_HOME=/audit \
 		--env AUDIT_SRC=/src \
@@ -117,31 +107,51 @@ audit_locks() {
 		--mount "type=bind,src=$audit_home,dst=/audit" \
 		--mount "type=bind,src=$root,dst=/src,readonly" \
 		"$UV_IMAGE" sh -eu -c '
-			uv venv --python "$AUDIT_PYTHON_VERSION" "$AUDIT_HOME/venv"
+			uv venv --python "$AUDIT_PYTHON_VERSION" "$AUDIT_HOME/venv" || exit 3
 			uv pip install --python "$AUDIT_HOME/venv/bin/python" --require-hashes \
-				--no-deps --no-build --requirement /src/scripts/ci/tiny-trainer-pip-audit.lock
-			ignores=$1
-			shift
-			tab=$(printf "\t")
-			flagged=""
+				--no-deps --no-build --requirement /src/scripts/ci/tiny-trainer-pip-audit.lock || exit 3
+			index=0
+			status=0
 			for lock in "$@"; do
-				set -- --strict --require-hashes --disable-pip --progress-spinner off
-				while IFS="$tab" read -r path id; do
-					if [ "$path" = "$lock" ]; then
-						set -- "$@" --ignore-vuln "$id"
-					fi
-				done <<-IGNORES
-					$ignores
-				IGNORES
-				if ! "$AUDIT_HOME/venv/bin/pip-audit" "$@" --requirement "$AUDIT_SRC/$lock" </dev/null; then
-					flagged="${flagged:+$flagged }$lock"
+				report="$AUDIT_HOME/reports/$index.json"
+				rc=0
+				"$AUDIT_HOME/venv/bin/pip-audit" --strict --require-hashes --disable-pip \
+					--progress-spinner off --format json --output "$report" \
+					--requirement "$AUDIT_SRC/$lock" </dev/null || rc=$?
+				if [ "$rc" -gt 1 ] || [ ! -s "$report" ]; then
+					printf "pip-audit tool error for %s (exit %s, expected %s)\n" "$lock" "$rc" "$report" >&2
+					status=3
 				fi
+				index=$((index + 1))
 			done
-			if [ -n "$flagged" ]; then
-				printf "pip-audit failed for lock(s): %s\n" "$flagged" >&2
-				exit 1
-			fi
-		' audit-locks "$ignores" "${locks[@]}"
+			exit "$status"
+		' audit-locks "$@" || return 3
+}
+
+# Validate before Docker, then apply waivers only to individual reported findings.
+audit_locks() {
+	local root="$1" audit_home="$tiny_trainer_lock_tmp/audit"
+	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock)
+	local -a lock_args=()
+	local target lock ignores scripts status=0
+	for target in "${LOCK_TARGETS[@]}"; do
+		locks+=("$target/requirements.lock")
+	done
+	for lock in "${locks[@]}"; do
+		lock_args+=(--lock "$lock")
+	done
+	scripts="$(dirname "${BASH_SOURCE[0]}")" || return 3
+	local -a helper=(python3 -B "$scripts/osv-ignores.py" --root "$root" "${lock_args[@]}")
+	ignores="$("${helper[@]}" pip-ignores)" || return 3
+	if [[ -n "$ignores" ]]; then
+		printf 'pip-audit ignores: %s\n' "${ignores//$'\n'/, }" || return 3
+	fi
+	run_audit_container "$root" "$audit_home" "${locks[@]}" || return 3
+	"${helper[@]}" pip-verdict --reports "$audit_home/reports" || status=$?
+	case "$status" in
+		0 | 1) return "$status" ;;
+		*) return 3 ;;
+	esac
 }
 
 extract_dockerfile_python_version() {
@@ -223,13 +233,24 @@ main() {
 		print_lock_contexts
 		return
 	fi
-	local root index target python_version cutoff work version name
-	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-	tiny_trainer_lock_tmp="$(mktemp -d "${TMPDIR:-/tmp}/tiny-trainer-locks.XXXXXX")"
+	local root scripts failure=1
+	if [[ "$mode" == --audit ]]; then
+		failure=3
+	fi
+	scripts="$(dirname "${BASH_SOURCE[0]}")" || return "$failure"
+	root="$(cd "$scripts/../.." && pwd)" || return "$failure"
+	tiny_trainer_lock_tmp="$(mktemp -d "${TMPDIR:-/tmp}/tiny-trainer-locks.XXXXXX")" || return "$failure"
+	process_locks "$mode" "$root" "$failure"
+}
+
+# Validate the target list and Dockerfiles before running the selected mode.
+process_locks() {
+	local mode="$1" root="$2" failure="$3"
+	local index target python_version cutoff work version name
 	local -a targets=("${LOCK_TARGETS[@]}")
 	local -a versions=()
 	for target in "${targets[@]}"; do
-		version="$(extract_dockerfile_python_version "$root/$target/Dockerfile")"
+		version="$(extract_dockerfile_python_version "$root/$target/Dockerfile")" || return "$failure"
 		versions+=("$version")
 	done
 	local -a cutoffs=()
@@ -239,12 +260,12 @@ main() {
 	done
 	if ((${#targets[@]} != MAX_LOCK_TARGETS || ${#versions[@]} != MAX_LOCK_TARGETS || ${#cutoffs[@]} != MAX_LOCK_TARGETS)); then
 		printf 'lock authority must contain exactly %d target entries\n' "$MAX_LOCK_TARGETS" >&2
-		return 1
+		return "$failure"
 	fi
 	if [[ "$mode" == --audit ]]; then
-		audit_locks "$root" || return 1
-		printf 'tiny trainer locks: audit (%d contexts)\n' "$MAX_LOCK_CONTEXTS"
-		return
+		audit_locks "$root" || return $?
+		printf 'tiny trainer locks: audit (%d contexts)\n' "$MAX_LOCK_CONTEXTS" || return 3
+		return 0
 	fi
 	for index in "${!targets[@]}"; do
 		target="${targets[$index]}"
