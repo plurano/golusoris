@@ -16,7 +16,7 @@ on:
 
 # Praetor engine that local hooks and Make targets run; .config/lefthook/engine.sh reads this pin.
 env:
-  PRAETOR_REF: 8ccfdb312a986eb6c6b18f35ef65fc0e3845e98d
+  PRAETOR_REF: d2072cacfdef079cf4d5168ddb07eeac7d4d5cec
 
 permissions:
   contents: read
@@ -136,7 +136,7 @@ jobs:
       # A fork pull request gets no security-events write token; every other run must upload.
       - name: Upload SARIF
         if: always() && github.event.pull_request.draft != true && github.event.pull_request.head.repo.fork != true
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: gosec.sarif
 
@@ -1047,7 +1047,7 @@ jobs:
         uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Dependency Review
-        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
           # Block copyleft licences that would impose obligations on adopters.

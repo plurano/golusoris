@@ -15,6 +15,16 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.22.9](https://github.com/plurano/golusoris/compare/v0.22.8...v0.22.9) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update goenvoy modules ([#1720](https://github.com/plurano/golusoris/issues/1720)) ([1f64b48](https://github.com/plurano/golusoris/commit/1f64b48360e12bf77c5de76f464f09e62129999f))
+* **migrate:** bound lock waits and repair interrupted concurrent index builds ([#1705](https://github.com/plurano/golusoris/issues/1705)) ([e2c2235](https://github.com/plurano/golusoris/commit/e2c2235329bcd535caac111be1f63850538a7a38))
+* **release:** tag root-only release PRs ([#1708](https://github.com/plurano/golusoris/issues/1708)) ([#1708](https://github.com/plurano/golusoris/issues/1708)) ([d62b1e9](https://github.com/plurano/golusoris/commit/d62b1e92a3fff647e919e2cb5023d66d1ebefc0c))
+* **renovate:** clear the three Mend lookup warnings ([#1702](https://github.com/plurano/golusoris/issues/1702)) ([#1702](https://github.com/plurano/golusoris/issues/1702)) ([cdeaaff](https://github.com/plurano/golusoris/commit/cdeaaffec98de0c6ec606aec66ea72b759484af2))
+
 ## [0.22.8](https://github.com/plurano/golusoris/compare/v0.22.7...v0.22.8) (2026-12-17)
 
 

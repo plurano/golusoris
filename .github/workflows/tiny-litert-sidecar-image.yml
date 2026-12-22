@@ -43,9 +43,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.8'
+          version: '0.14.0'
 
       - name: Run positive, negative, and boundary sidecar contracts
         shell: bash
@@ -54,7 +54,10 @@ jobs:
           PYTHONPATH="" uv run --python 3.14 --with-requirements ai/tiny/serve/tflite/sidecar/requirements.lock \
             --with pytest python -B -m pytest -q -p no:cacheprovider ai/tiny/serve/tflite/sidecar/test_sidecar.py
 
-      # tiny-trainer-images.yml contracts checks and audits the sidecar lock with the trainer locks.
+      # A dated waiver may have expired since merge.
+      - name: Audit hash-locked dependencies
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit
 
   build-smoke:
     name: Build and smoke (litert sidecar)
@@ -71,9 +74,9 @@ jobs:
       - uses: ./.github/actions/setup-go
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.8'
+          version: '0.14.0'
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
@@ -160,9 +163,9 @@ jobs:
       - uses: ./.github/actions/setup-go
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.8'
+          version: '0.14.0'
 
       - name: Configure Docker Hub mirror
         uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
@@ -221,12 +224,12 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install pinned cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v${{ env.COSIGN_VERSION }}
 
       - name: Install pinned Syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v${{ env.SYFT_VERSION }}
 
@@ -265,6 +268,11 @@ jobs:
             cat "$error_file" >&2
             exit 1
           fi
+
+      # Approval can take days, so a dated waiver may expire after the contracts job.
+      - name: Audit hash-locked dependencies before publishing
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit
 
       - name: Build and push multi-arch candidate by digest
         id: push
