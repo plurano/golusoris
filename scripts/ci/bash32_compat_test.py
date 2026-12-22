@@ -153,6 +153,7 @@ class Bash32CompatTest(unittest.TestCase):
             '+"${items[@]}"',
             '${present[@]+"${items[@]}"}',
             '${items2[*]:+prefix"${items[@]}"}',
+            '${items[@]:+"${items[@]}"}',
             '${items[@]-"${items[@]}"}',
             '${items[@]+"${items[@]}"} +${items[@]}',
             r'\${items[@]+"${items[@]}"}',
@@ -167,12 +168,59 @@ class Bash32CompatTest(unittest.TestCase):
                     [bash32_compat.Finding("bad.sh", 1, "${items[@]}")],
                 )
 
+    def test_colon_plus_does_not_preserve_empty_elements(self) -> None:
+        """Report each expansion relying on a colon-plus guard, including nested guards."""
+        cases = (
+            ('${items[*]:+prefix"${items[@]}" ${items[*]}}', ["${items[@]}", "${items[*]}"]),
+            ('${other[@]+${items[@]:+"${items[*]}"}}', ["${items[*]}"]),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    bash32_compat.scan_text("bad.sh", text),
+                    [bash32_compat.Finding("bad.sh", 1, value) for value in expected],
+                )
+
+    def test_literal_array_openers_do_not_guard_later_expansions(self) -> None:
+        """Reject literal openers in quotes, after a PID dollar or behind backquote escapes."""
+        cases = (
+            """x='${a[@]+'; for i in "${a[@]}"; do :; done; y='}'""",
+            """echo '${a[@]+' "${a[@]}" '}'""",
+            """echo $'${a[@]+' "${a[@]}" '}'""",
+            r"""echo '${a[@]+\' "${a[@]}" '}'""",
+            """${a[@]+${b[*]+'x'}"${a[@]}"}""",
+            """${a[@]+'x'${a[@]+ok}"${a[@]}"}""",
+            'echo $${a[@]+ "${a[@]}" }',
+            r'echo `echo \\${a[@]+ "${a[@]}" }`',
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    bash32_compat.scan_text("bad.sh", text),
+                    [bash32_compat.Finding("bad.sh", 1, "${a[@]}")],
+                )
+
+    def test_comment_openers_cannot_guard_a_continued_line(self) -> None:
+        """Check each physical comment boundary, including those next to shell operators."""
+        for separator in " \t;&|()<>`":
+            with self.subTest(separator=separator):
+                text = "echo hi" + separator + '# ${a[@]+\\\necho "${a[@]}"; y=}'
+                self.assertEqual(
+                    bash32_compat.scan_text("bad.sh", text),
+                    [bash32_compat.Finding("bad.sh", 2, "${a[@]}")],
+                )
+
     def test_array_guard_accepts_prefixes_and_nesting(self) -> None:
         """Verify guard lookup includes outer scopes and preserves repeated names."""
         cases = (
             '${items[@]+prefix"${items[@]}"}',
-            '${items[*]:+prefix"${items[@]}" ${items[*]}}',
-            '${other[@]+${items[@]:+"${items[*]}"}}',
+            '${items[*]+prefix"${items[@]}" ${items[*]}}',
+            '${other[@]+${items[@]+"${items[*]}"}}',
+            'echo "${x#y}" ${#a[@]} ${a[@]+"${a[@]}"}',
+            """echo 'ok' ${a[@]+"${a[@]}"} # note""",
+            """${a[@]+'x'${a[@]+"${a[@]}"}}""",
+            'echo $$${a[@]+"${a[@]}"}',
+            'echo `echo ${a[@]+"${a[@]}"}`',
             '${items[@]+${other[@]+prefix"${items[@]}"}}',
             '${items[@]+${items[*]+ok}${other:-ok}"${items[@]}"}',
             r'\\${items[@]+prefix"${items[@]}"}',
@@ -195,7 +243,12 @@ class Bash32CompatTest(unittest.TestCase):
         guarded = '${items[@]+\\\n"${items[@]}"}'
         cases = (
             (guarded, []),
-            ('${items[*]:+pre\\\nfix"${items[@]}"\\\n}', []),
+            ('${items[*]+pre\\\nfix"${items[@]}"\\\n}', []),
+            ('${items[*]:+pre\\\nfix"${items[@]}"\\\n}', [(2, "${items[@]}")]),
+            ("echo hi;# " + guarded, [(2, "${items[@]}")]),
+            ("echo hi;# note\\\n" + guarded, []),
+            ('echo hi # ${items[@]+"${items[@]}"}', [(1, "${items[@]}")]),
+            ('echo hi # ${items[\\\n@]+"${items[@]}"}', [(2, "${items[@]}")]),
             (guarded + " mapfile +${items[@]} |& cat", [(2, "mapfile"), (2, "${items[@]}"), (2, "|&")]),
             ('${other[@]+\\\n"${items[@]}"}', [(2, "${items[@]}")]),
             ("  \t# " + guarded, [(2, "${items[@]}")]),
@@ -215,6 +268,15 @@ class Bash32CompatTest(unittest.TestCase):
         text = "${items[@]+" + "${other[*]+" * depth + "${items[@]}" * depth + "}" * (depth + 1)
         started = time.monotonic()
         findings = bash32_compat.scan_text("long.sh", text + " +${items[@]}")
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(findings, [bash32_compat.Finding("long.sh", 1, "${items[@]}")])
+
+    def test_array_guard_scan_linear_across_single_quotes(self) -> None:
+        """Invalidate deep stacks repeatedly without walking every enclosing parameter per quote."""
+        depth = 20_000
+        text = "${items[@]+" * depth + "''" * depth + "${items[@]}" + "}" * depth
+        started = time.monotonic()
+        findings = bash32_compat.scan_text("long.sh", text)
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual(findings, [bash32_compat.Finding("long.sh", 1, "${items[@]}")])
 

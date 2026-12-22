@@ -3,9 +3,11 @@
 
 """Refuse a named set of Bash 4+ constructs in shell scripts reachable from git hooks.
 
-Every line is scanned raw, comments and heredoc bodies included, so quoting
-can never hide a construct. A line that names a construct as plain text carries
-a trailing "# bash32-compat: allow <reason>" marker.
+Every line is scanned raw, including comments and heredoc bodies. Only array
+expansions depend on enclosing text. A balanced same-array + guard protects
+them until a single quote or physical comment interrupts it. Spans containing
+both backticks and backslashes get no guard exemption. A line naming a construct
+as plain text carries a trailing "# bash32-compat: allow <reason>" marker.
 """
 
 from __future__ import annotations
@@ -50,8 +52,9 @@ _CASE_TERM_CONSTRUCT = r";;&|;&"
 _ARRAY_TARGET = r"(?P<array>[A-Za-z_][A-Za-z0-9_]*)\[[@*]\]"
 _EMPTY_ARRAY_CONSTRUCT = rf"\$\{{{_ARRAY_TARGET}\}}"
 _EMPTY_ARRAY_RE = re.compile(_EMPTY_ARRAY_CONSTRUCT)
-# Why: consuming escape pairs keeps escaped dollars from opening parameters and escaped braces from closing them.
-_PARAMETER_RE = re.compile(rf"\\.|\$\{{(?:{_ARRAY_TARGET}(?P<operator>:?\+|\}}))?|\}}")
+# Why: escape pairs and the PID parameter consume dollars that cannot open guards.
+_PARAMETER_RE = re.compile(rf"\\.|\$\$|'|\$\{{(?:{_ARRAY_TARGET}(?P<operator>\+|\}}))?|\}}")
+_COMMENT_RE = re.compile(r"(?:^|(?<=[ \t;&|()<>`]))#")
 
 CONSTRUCT_RE = re.compile(
     "|".join(
@@ -179,16 +182,34 @@ def _ends_in_continuation(line: str) -> bool:
     return (len(line) - len(stripped)) % 2 == 1
 
 
+def _close_parameter(stack: list[str | None], active: dict[str, int]) -> None:
+    """Pop one brace without reviving a guard invalidated by a quote."""
+    if stack:
+        closed = stack.pop()
+        if closed is not None and active.get(closed):
+            active[closed] -= 1
+
+
+def _parameter_tokens(text: str, start: int, end: int) -> Iterator[re.Match[str]]:
+    """Yield guard tokens only where a single pass can account for escapes."""
+    # Why: backquote substitution can remove an escape before the inner shell parses a dollar.
+    if text.find("`", start, end) >= 0 and text.find("\\", start, end) >= 0:
+        return
+    yield from _PARAMETER_RE.finditer(text, start, end)
+
+
 def _guarded_in_span(text: str, start: int, end: int) -> set[int]:
     """Find protected expansion offsets in a bounded span of the joined line."""
     stack: list[str | None] = []
     active: dict[str, int] = {}
     guarded: set[int] = set()
-    for token in _PARAMETER_RE.finditer(text, start, end):
+    for token in _parameter_tokens(text, start, end):
         name = token["array"]
-        if token[0] == "}":
-            if stack and (closed := stack.pop()) is not None:
-                active[closed] -= 1
+        if token[0].endswith("'"):
+            # Why: even a backslash can be literal inside single quotes, so keep only brace ownership.
+            active.clear()
+        elif token[0] == "}":
+            _close_parameter(stack, active)
         elif token["operator"] == "}":
             if active.get(name, 0):
                 guarded.add(token.start())
@@ -208,10 +229,10 @@ def _guarded_offsets(logical: str, physical: list[tuple[int, str]], starts: list
     guarded: set[int] = set()
     start = 0
     for index, (_, text) in enumerate(physical):
-        if index + 1 < len(physical) and text.lstrip(" \t").startswith("#"):
-            end = starts[index + 1]
-            guarded.update(_guarded_in_span(logical, start, end))
-            start = end
+        if comment := _COMMENT_RE.search(text):
+            # Why: Bash ignores a backslash in a comment, so the next physical line starts fresh.
+            guarded.update(_guarded_in_span(logical, start, starts[index] + comment.start()))
+            start = starts[index + 1] if index + 1 < len(physical) else len(logical)
     guarded.update(_guarded_in_span(logical, start, len(logical)))
     return guarded
 
