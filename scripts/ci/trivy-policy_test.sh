@@ -47,6 +47,26 @@ check_go_package_exception() {
 	check_expiry "$vex" "$product" "$package" "$today"
 }
 
+# The Pillow exception relies on tracked Python code never referencing ImageMath.
+check_pillow_exception() {
+	local vex="$1" root="$2" ids files status=0
+	ids="$(jq -er '
+		[.statements[] | select(.status == "not_affected" and
+			any(.products[]; .["@id"] | test("^pkg:pypi/pillow(@|$)"; "i")))
+			| .vulnerability.name // error("OpenVEX Pillow statement has no advisory ID")] | join(", ")
+	' "$vex")" || return 1
+	if [[ -z "$ids" ]]; then
+		return 0
+	fi
+	files="$(git -C "$root" grep -l -w -F -e ImageMath -e _imagingmath -- '*.py' '*.pyi')" || status=$?
+	case "$status" in
+		0) printf 'OpenVEX %s exception is stale: %s references ImageMath or _imagingmath\n' "$ids" "$files" >&2 ;;
+		1) return 0 ;;
+		*) printf 'OpenVEX %s git grep failed (exit %d)\n' "$ids" "$status" >&2 ;;
+	esac
+	return 1
+}
+
 expect_refusal() {
 	local want="$1" check="$2" output
 	shift 2
@@ -86,6 +106,44 @@ jq --arg id "$openpgp_product" 'del(.statements[] | select(any(.products[]; .["@
 	"$vex_file" >"$fixture_dir/no-openpgp-vex.json"
 expect_refusal 'no statement for' check_go_package_exception \
 	"$fixture_dir/no-openpgp-vex.json" "$openpgp_product" "$openpgp_package" "$graph_dependencies" "$policy_date"
+
+check_pillow_exception "$vex_file" "$repo_root"
+(
+	# Keep the fixture independent of the calling hook's index and Git configuration.
+	for git_var in "${!GIT_@}"; do unset "$git_var"; done
+	export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+	readonly tree="$fixture_dir/python" pillow_vex="$fixture_dir/pillow-vex.json"
+	git init -q "$tree"
+	cat >"$pillow_vex" <<'JSON'
+{"statements": [{
+  "vulnerability": {"name": "GHSA-fixture"},
+  "products": [{"@id": "pkg:pypi/pillow@13.0.0"}],
+  "status": "not_affected"
+}]}
+JSON
+	printf 'class MyImageMathHelper: pass\n' >"$tree/helper.py"
+	printf 'ImageMath\n' >"$tree/notes.txt"
+	printf 'from PIL import ImageMath\n' >"$tree/example.py"
+	git -C "$tree" add helper.py notes.txt
+	check_pillow_exception "$pillow_vex" "$tree"
+	git -C "$tree" add example.py
+	expect_refusal 'GHSA-fixture exception is stale: example.py' check_pillow_exception "$pillow_vex" "$tree"
+
+	jq '.statements[0].products[0]["@id"] = "pkg:pypi/pillow-helper@1"' "$pillow_vex" >"$fixture_dir/no-pillow.json"
+	check_pillow_exception "$fixture_dir/no-pillow.json" "$tree"
+	jq '.statements[0].status = "affected"' "$pillow_vex" >"$fixture_dir/affected.json"
+	check_pillow_exception "$fixture_dir/affected.json" "$tree"
+
+	printf 'from PIL import Image\n' >"$tree/example.py"
+	printf 'from PIL import _imagingmath\n' >"$tree/types.pyi"
+	git -C "$tree" add types.pyi
+	expect_refusal 'GHSA-fixture exception is stale: types.pyi' check_pillow_exception "$pillow_vex" "$tree"
+
+	# Stop Git discovering a parent repository when TMPDIR is inside a worktree.
+	printf 'gitdir: missing\n' >"$fixture_dir/.git"
+	expect_refusal 'git grep failed' check_pillow_exception "$pillow_vex" "$fixture_dir"
+)
 
 write_fake() {
 	local body="$1"
