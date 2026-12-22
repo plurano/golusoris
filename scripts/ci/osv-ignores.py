@@ -486,12 +486,23 @@ def read_pip_report(path: Path, lock: str, pins: LockPins) -> list[tuple[str, st
     return findings
 
 
+def check_pip_status(path: Path, lock: str, found: bool) -> None:
+    """Refuse a scanner status that disagrees with its report; pip-audit exits 1 for faults too."""
+    try:
+        status = path.read_text(encoding="utf-8").strip()
+    except (OSError, ValueError) as error:
+        raise CheckError(f"{path} for {lock}: {error}") from error
+    if status != ("1" if found else "0"):
+        raise CheckError(f"{path} for {lock}: exit {status!r} contradicts the report")
+
+
 def pip_verdict(reports: Path, locks: list[str], pins: LockPins, waivers: Waivers) -> int:
     """Validate all reports before emitting a verdict so tool failures take precedence."""
     lines: list[str] = []
     flagged: dict[str, None] = {}
     for index, lock in enumerate(locks):
         findings = read_pip_report(reports / f"{index}.json", lock, pins)
+        check_pip_status(reports / f"{index}.rc", lock, bool(findings))
         for package, version, ids in findings:
             row = f"{lock}\t{package}\t{version}\t{ids[0]}"
             if any((package, version, advisory) in waivers[lock] for advisory in ids):
@@ -934,8 +945,25 @@ def pip_report_plants(dep: dict[str, Any], vuln: dict[str, Any]) -> list[str]:
 
 
 def write_pip_report(path: Path, *deps: dict[str, Any]) -> None:
-    """Write one complete no-fix report for a fixture lock."""
+    """Write one complete no-fix report and its scanner status for a fixture lock."""
     path.write_text(json.dumps({"dependencies": deps, "fixes": []}), encoding="utf-8")
+    found = any(dep["vulns"] for dep in deps)
+    path.with_suffix(".rc").write_text(f"{int(found)}\n", encoding="utf-8")
+
+
+def selftest_pip_status(repo: Path, args: list[str], *reports: dict[str, Any]) -> tuple[list[str], int]:
+    """Plant statuses that contradict a waived finding and a clean report."""
+    failures: list[str] = []
+    first, status = repo / "0.json", repo / "0.rc"
+    plants = ("0", "2", "", "1 1", None), ("1", "2", "", None)
+    for report, values in zip(reports, plants, strict=True):
+        write_pip_report(first, report)
+        for value in values:
+            status.unlink(missing_ok=True)
+            if value is not None:
+                status.write_text(value, encoding="utf-8")
+            failures.extend(check_cli_case(repo, args, error="0.rc"))
+    return failures, sum(len(values) for values in plants)
 
 
 def selftest_pip_verdict(repo: Path) -> tuple[list[str], int, int]:
@@ -980,9 +1008,12 @@ def selftest_pip_verdict(repo: Path) -> tuple[list[str], int, int]:
     failures.extend(check_cli_case(repo, [*args, "--today", "2100-01-01"], error="expired"))
     failures.extend(check_cli_case(repo, args[:3], error="--reports"))
     failures.extend(check_cli_case(repo, ["pip-verdict", "--reports", "."], error="--lock"))
+    waived = {"name": "pillow", "version": "13.0.0", "vulns": [vuln]}
+    status_failures, refused = selftest_pip_status(repo, args, waived, numpy)
+    failures.extend(status_failures)
     write_pip_report(first, numpy)
     failures.extend(check_cli_case(repo, args))
-    return failures, len(plants) + 8, 2
+    return failures, len(plants) + refused + 8, 2
 
 
 def selftest(root: Path | None = None) -> tuple[list[str], int, int]:

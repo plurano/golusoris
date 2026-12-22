@@ -118,6 +118,7 @@ run_audit_container() {
 				"$AUDIT_HOME/venv/bin/pip-audit" --strict --require-hashes --disable-pip \
 					--progress-spinner off --format json --output "$report" \
 					--requirement "$AUDIT_SRC/$lock" </dev/null || rc=$?
+				printf "%s\n" "$rc" >"$AUDIT_HOME/reports/$index.rc" || exit 3
 				if [ "$rc" -gt 1 ] || [ ! -s "$report" ]; then
 					printf "pip-audit tool error for %s (exit %s, expected %s)\n" "$lock" "$rc" "$report" >&2
 					status=3

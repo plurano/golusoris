@@ -269,6 +269,11 @@ jobs:
             exit 1
           fi
 
+      # Approval can take days, so a dated waiver may expire after the contracts job.
+      - name: Audit hash-locked dependencies before publishing
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit
+
       - name: Build and push multi-arch candidate by digest
         id: push
         if: steps.existing.outputs.exists != 'true'

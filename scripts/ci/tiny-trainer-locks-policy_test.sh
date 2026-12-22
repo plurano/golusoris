@@ -165,9 +165,14 @@ for line in Path(os.environ["STUB_FLAGGED_FILE"]).read_text(encoding="utf-8").sp
     if req == Path(os.environ["AUDIT_SRC"]) / lock:
         dep = deps[package[0]] if package else next(iter(deps.values()))
         dep["vulns"].append({"id": advisory, "aliases": [], "fix_versions": [], "description": ""})
+if fault == "unflagged":
+    next(iter(deps.values()))["vulns"].append(
+        {"id": "CVE-unflagged", "aliases": [], "fix_versions": [], "description": ""}
+    )
 data = {"dependencies": list(deps.values()), "fixes": []}
 output.write_text("{" if fault == "invalid" else json.dumps(data), encoding="utf-8")
-sys.exit(2 if fault == "unexpected" else int(any(dep["vulns"] for dep in deps.values())))
+status = int(any(dep["vulns"] for dep in deps.values()))
+sys.exit({"unexpected": 2, "unreported": 1, "unflagged": 0}.get(fault, status))
 EOF
 chmod 0755 "$stub_bin/pip-audit"
 
@@ -265,13 +270,13 @@ run_audit_case() {
 }
 
 # Every tool failure takes precedence over a finding in a later lock.
-for fault in stale fatal empty unexpected invalid docker venv pip mkdir; do
+for fault in stale fatal empty unexpected unreported unflagged invalid docker venv pip mkdir; do
 	stub_failure="$fault" run_audit_case "$sidecar_lock"$'\tCVE-sidecar'
 	if ((audit_status != 3)); then
 		fail_audit_case "$fault" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
 	fi
 	case "$fault" in
-		fatal | empty | unexpected | invalid) assert_four_audited_locks "$fault" ;;
+		fatal | empty | unexpected | unreported | unflagged | invalid) assert_four_audited_locks "$fault" ;;
 		*) [[ ! -s "$stub_call_log" ]] || fail_audit_case "$fault" "unexpected scan" ;;
 	esac
 done
