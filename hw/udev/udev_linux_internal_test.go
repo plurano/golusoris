@@ -260,6 +260,39 @@ func TestForwardEventsDrainsBurstAfterCancel(t *testing.T) {
 	}
 }
 
+// go-udev can keep sending long after cancellation while a burst is in progress.
+func TestDrainDevicesOutlastsSlowBurst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const burstSize = 1025
+		ctx, cancel := context.WithCancel(t.Context())
+		devices := make(chan *udevlib.Device)
+		done := make(chan struct{})
+		sent := 0
+		go func() {
+			defer close(done)
+			defer close(devices)
+			var dev udevlib.Device
+			for range burstSize {
+				time.Sleep(time.Second)
+				select {
+				case devices <- &dev:
+					sent++
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+
+		drainDevices(devices, nil)
+		cancel()
+		<-done
+		if sent != burstSize {
+			t.Fatalf("drainDevices returned after %d of %d sends", sent, burstSize)
+		}
+	})
+}
+
 // Counting receives alone cannot bound a wait on silent channels.
 func TestDrainDevicesStopsWhenProducerStalls(t *testing.T) {
 	t.Parallel()
