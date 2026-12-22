@@ -293,6 +293,43 @@ func TestDrainDevicesOutlastsSlowBurst(t *testing.T) {
 	})
 }
 
+// An error proves that go-udev is still running, so it restarts the idle limit like a device.
+func TestDrainDevicesErrorRestartsIdleLimit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const gap = drainTimeout * 3 / 4
+		ctx, cancel := context.WithCancel(t.Context())
+		devices := make(chan *udevlib.Device)
+		errs := make(chan error)
+		done := make(chan struct{})
+		received := false
+		go func() {
+			defer close(done)
+			defer close(devices)
+			time.Sleep(gap)
+			select {
+			case errs <- errEpoll:
+			case <-ctx.Done():
+				return
+			}
+			time.Sleep(gap)
+			var dev udevlib.Device
+			select {
+			case devices <- &dev:
+				received = true
+			case <-ctx.Done():
+			}
+		}()
+
+		drainDevices(devices, errs)
+		cancel()
+		<-done
+		if !received {
+			t.Fatal("drainDevices returned before the device that followed an error")
+		}
+	})
+}
+
 // Counting receives alone cannot bound a wait on silent channels.
 func TestDrainDevicesStopsWhenProducerStalls(t *testing.T) {
 	t.Parallel()
