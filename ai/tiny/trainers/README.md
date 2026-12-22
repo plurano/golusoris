@@ -112,9 +112,11 @@ signature, provenance, and SBOM against the exact workflow, source tag, and
 source SHA.
 
 Dependency locks include hashes for every Python distribution. CI regenerates
-them and audits both complete locks with a pinned `pip-audit`; findings fail
-closed. Renovate owns the Dockerfile frontend, base image, audit tool, and
-direct Python pins.
+the four locks for the Gemma and LiteRT trainers, the TFLite serving sidecar,
+and `pip-audit` itself. A pinned version of `pip-audit` checks all four locks.
+Findings fail CI unless a dated, unexpired `not_affected` statement in
+`.trivy/openvex.json` covers them. Renovate owns the Dockerfile frontend,
+base image, audit tool, and direct Python pins.
 
 ## Upstream authority
 

@@ -100,53 +100,88 @@ for target in ai/tiny/trainers/gemma ai/tiny/trainers/litert ai/tiny/serve/tflit
 	extract_dockerfile_python_version "$repo_root/$target/Dockerfile" >/dev/null
 done
 
-tiny_trainer_lock_tmp="$suite_root/lock-tmp"
-stub_audit_home="$suite_root/audit-home"
 stub_audit_src="$suite_root/src"
 stub_bin="$suite_root/stub-bin"
 stub_call_log="$suite_root/pip-audit-calls.log"
+stub_ignore_log="$suite_root/pip-audit-ignores.log"
 stub_flagged_file="$suite_root/flagged-locks.txt"
 stub_docker_args="$suite_root/docker-args.txt"
 audit_err="$suite_root/audit.err"
-mkdir -p "$tiny_trainer_lock_tmp" "$stub_audit_home/venv/bin" "$stub_audit_src" "$stub_bin"
+audit_out="$suite_root/audit.out"
+stub_vex="$stub_audit_src/.trivy/openvex.json"
+sidecar_lock=ai/tiny/serve/tflite/sidecar/requirements.lock
+mkdir -p "$stub_audit_src/.trivy" "$stub_bin"
+mkdir -p "$stub_audit_src/scripts/ci"
+printf 'pip-audit==1\n' >"$stub_audit_src/scripts/ci/tiny-trainer-pip-audit.lock"
+for target in "${LOCK_TARGETS[@]}"; do
+	mkdir -p "$stub_audit_src/$target"
+	printf 'fixture==1\n' >"$stub_audit_src/$target/requirements.lock"
+done
+printf '{"statements":[]}\n' >"$stub_vex"
 
 cat >"$stub_bin/uv" <<'EOF'
 #!/usr/bin/env bash
-exit 0
+set -eu
+if [[ "$STUB_FAILURE" == "$1" ]]; then
+	exit 9
+fi
+if [[ "$1" == pip ]]; then
+	mkdir -p "$AUDIT_HOME/venv/bin"
+	cp "$STUB_BIN/pip-audit" "$AUDIT_HOME/venv/bin/pip-audit"
+fi
 EOF
 chmod 0755 "$stub_bin/uv"
 
-cat >"$stub_audit_home/venv/bin/pip-audit" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-req=""
-for ((i = 0; i < 32 && $# > 0; i++)); do
-	if [[ "$1" == --requirement ]]; then
-		req="${2:?missing --requirement value}"
-		break
-	fi
-	shift
-done
-if [[ -z "$req" ]]; then
-	printf 'stub pip-audit: missing --requirement\n' >&2
-	exit 2
-fi
-printf '%s\n' "$req" >>"$STUB_CALL_LOG"
-line_no=0
-while IFS= read -r flagged_lock || [[ -n "$flagged_lock" ]]; do
-	((line_no += 1))
-	((line_no <= 32)) || break
-	if [[ -n "$flagged_lock" && "$req" == *"/$flagged_lock" ]]; then
-		exit 1
-	fi
-done <"$STUB_FLAGGED_FILE"
-exit 0
+cat >"$stub_bin/pip-audit" <<'EOF'
+#!/usr/bin/env python3
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+req = Path(args[args.index("--requirement") + 1])
+with Path(os.environ["STUB_CALL_LOG"]).open("a", encoding="utf-8") as log:
+    print(req, file=log)
+if any(arg.split("=")[0] == "--ignore-vuln" for arg in args):
+    Path(os.environ["STUB_IGNORE_LOG"]).write_text(str(args), encoding="utf-8")
+    sys.exit(2)
+if not {"--strict", "--disable-pip", "--require-hashes"} <= set(args):
+    sys.exit(2)
+if args[args.index("--format") + 1] != "json":
+    sys.exit(2)
+output = Path(args[args.index("--output") + 1])
+fault = os.environ["STUB_FAILURE"] if req.name == "tiny-trainer-pip-audit.lock" else ""
+if fault in ("fatal", "stale"):
+    sys.exit(1)
+if fault == "empty":
+    output.touch()
+    sys.exit(0)
+pins = re.findall(r"^([\w.-]+)==([^\s;\\]+)", req.read_text(encoding="utf-8"), re.M)
+deps = {name.lower(): {"name": name, "version": version, "vulns": []} for name, version in pins}
+for line in Path(os.environ["STUB_FLAGGED_FILE"]).read_text(encoding="utf-8").splitlines():
+    lock, advisory, *package = line.split("\t")
+    if req == Path(os.environ["AUDIT_SRC"]) / lock:
+        dep = deps[package[0]] if package else next(iter(deps.values()))
+        dep["vulns"].append({"id": advisory, "aliases": [], "fix_versions": [], "description": ""})
+if fault == "unflagged":
+    next(iter(deps.values()))["vulns"].append(
+        {"id": "CVE-unflagged", "aliases": [], "fix_versions": [], "description": ""}
+    )
+data = {"dependencies": list(deps.values()), "fixes": []}
+output.write_text("{" if fault == "invalid" else json.dumps(data), encoding="utf-8")
+status = int(any(dep["vulns"] for dep in deps.values()))
+sys.exit({"unexpected": 2, "unreported": 1, "unflagged": 0}.get(fault, status))
 EOF
-chmod 0755 "$stub_audit_home/venv/bin/pip-audit"
+chmod 0755 "$stub_bin/pip-audit"
 
 # Run the container sh -c script locally against the stubbed audit environment.
 docker() {
-	printf '%s\n' "$@" >"$stub_docker_args"
+	printf '%s\n' "$@" >>"$stub_docker_args"
+	if [[ "${stub_failure:-}" == docker ]]; then
+		return 125
+	fi
 	local step=0
 	for ((step = 0; step < 64 && $# > 0; step++)); do
 		if [[ "$1" == -c ]]; then
@@ -161,10 +196,13 @@ docker() {
 	fi
 	local script="$1"
 	shift
-	AUDIT_HOME="$stub_audit_home" \
+	AUDIT_HOME="$tiny_trainer_lock_tmp/audit" \
+		STUB_BIN="$stub_bin" \
+		STUB_FAILURE="${stub_failure:-}" \
 		AUDIT_SRC="$stub_audit_src" \
 		AUDIT_PYTHON_VERSION="$AUDIT_PYTHON_VERSION" \
 		STUB_CALL_LOG="$stub_call_log" \
+		STUB_IGNORE_LOG="$stub_ignore_log" \
 		STUB_FLAGGED_FILE="$stub_flagged_file" \
 		PATH="$stub_bin:$PATH" \
 		sh -eu -c "$script" "$@"
@@ -209,69 +247,230 @@ assert_single_stderr_line() {
 
 # Reset the call log and flagged list, then run audit_locks capturing status and stderr.
 run_audit_case() {
+	tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
 	: >"$stub_call_log"
+	: >"$stub_ignore_log"
+	: >"$stub_docker_args"
 	: >"$stub_flagged_file"
 	if (($# > 0)); then
 		printf '%s\n' "$@" >"$stub_flagged_file"
 	fi
 	audit_status=0
-	audit_locks "$stub_audit_src" 2>"$audit_err" || audit_status=$?
+	if [[ "${stub_failure:-}" == mkdir ]]; then
+		tiny_trainer_lock_tmp="$stub_flagged_file"
+	elif [[ "${stub_failure:-}" == stale ]]; then
+		mkdir -p "$tiny_trainer_lock_tmp/audit/reports"
+		printf '%s\n' '{"dependencies":[{"name":"pip-audit","version":"1","vulns":[]}],"fixes":[]}' \
+			>"$tiny_trainer_lock_tmp/audit/reports/0.json"
+	fi
+	audit_locks "$stub_audit_src" >"$audit_out" 2>"$audit_err" || audit_status=$?
+	if [[ -s "$stub_ignore_log" ]]; then
+		fail_audit_case "arguments" "unexpected --ignore-vuln: $(cat "$stub_ignore_log")"
+	fi
 }
 
-# positive: no lock flagged -> exit 0 and 4 audited locks
+# Every tool failure takes precedence over a finding in a later lock.
+for fault in stale fatal empty unexpected unreported unflagged invalid docker venv pip mkdir; do
+	stub_failure="$fault" run_audit_case "$sidecar_lock"$'\tCVE-sidecar'
+	if ((audit_status != 3)); then
+		fail_audit_case "$fault" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
+	fi
+	case "$fault" in
+		fatal | empty | unexpected | unreported | unflagged | invalid) assert_four_audited_locks "$fault" ;;
+		*) [[ ! -s "$stub_call_log" ]] || fail_audit_case "$fault" "unexpected scan" ;;
+	esac
+done
+
+# Use the repository locks because main resolves the source root from its own script.
+assert_main_status() {
+	local stub_audit_src="$repo_root" stub_failure="$1" expected="$2" status=0
+	: >"$stub_docker_args"
+	: >"$stub_call_log"
+	: >"$stub_flagged_file"
+	if [[ "$stub_failure" == finding ]]; then
+		printf '%s\tCVE-first\n' "$audit_lock" >"$stub_flagged_file"
+	fi
+	TMPDIR="$suite_root" main --audit >"$audit_out" 2>"$audit_err" || status=$?
+	if ((status != expected)) || [[ ! -s "$stub_docker_args" || -s "$stub_ignore_log" ]]; then
+		fail_audit_case "main $stub_failure" "expected $expected, got $status ($(cat "$audit_err"))"
+	fi
+	if [[ "$stub_failure" != docker ]]; then
+		assert_four_audited_locks "main $stub_failure"
+	fi
+}
+
+audit_lock=scripts/ci/tiny-trainer-pip-audit.lock
+assert_main_status docker 3
+assert_main_status finding 1
+assert_main_status clean 0
+
 run_audit_case
-if ((audit_status != 0)); then
-	fail_audit_case "positive" "expected exit 0, got $audit_status ($(cat "$audit_err"))"
+if ((audit_status != 0)) || [[ -s "$audit_err" ]]; then
+	fail_audit_case "positive" "expected clean exit, got $audit_status ($(cat "$audit_err"))"
 fi
-if [[ -s "$audit_err" ]]; then
-	fail_audit_case "positive" "expected empty stderr, got: $(cat "$audit_err")"
-fi
-if ! grep -Fxq 'AUDIT_HOME=/audit' "$stub_docker_args" || ! grep -Fxq 'AUDIT_SRC=/src' "$stub_docker_args"; then
-	fail_audit_case "positive" "missing AUDIT_HOME or AUDIT_SRC docker --env flag"
-fi
+for arg in AUDIT_HOME=/audit AUDIT_SRC=/src "$(id -u):$(id -g)" \
+	"type=bind,src=$stub_audit_src,dst=/src,readonly" "type=bind,src=$tiny_trainer_lock_tmp/audit,dst=/audit"; do
+	grep -Fxq -- "$arg" "$stub_docker_args" || fail_audit_case "positive" "missing $arg"
+done
 assert_four_audited_locks "positive"
 
-# negative (planted second flagged lock): gemma and sidecar flagged -> non-zero, stderr names both, 4 audited locks
-run_audit_case \
-	"ai/tiny/trainers/gemma/requirements.lock" \
-	"ai/tiny/serve/tflite/sidecar/requirements.lock"
-if ((audit_status == 0)); then
-	fail_audit_case "negative" "expected non-zero exit, got 0"
-fi
+# Exact summaries catch extra clean locks and changes in lock order.
+gemma_lock=ai/tiny/trainers/gemma/requirements.lock
+run_audit_case "$gemma_lock"$'\tCVE-gemma' "$sidecar_lock"$'\tCVE-sidecar'
 assert_four_audited_locks "negative"
 assert_single_stderr_line "negative"
-for expected_lock in \
-	ai/tiny/trainers/gemma/requirements.lock \
-	ai/tiny/serve/tflite/sidecar/requirements.lock; do
-	if ! grep -Fq -- "$expected_lock" "$audit_err"; then
-		fail_audit_case "negative" "stderr missing $expected_lock: $(cat "$audit_err")"
-	fi
-done
-for clean_lock in \
-	scripts/ci/tiny-trainer-pip-audit.lock \
-	ai/tiny/trainers/litert/requirements.lock; do
-	if grep -Fq -- "$clean_lock" "$audit_err"; then
-		fail_audit_case "negative" "stderr unexpectedly named $clean_lock: $(cat "$audit_err")"
-	fi
-done
-
-# boundary: only the first lock flagged -> non-zero, stderr names only it, 4 audited locks
-run_audit_case "scripts/ci/tiny-trainer-pip-audit.lock"
-if ((audit_status == 0)); then
-	fail_audit_case "boundary" "expected non-zero exit, got 0"
+if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $gemma_lock $sidecar_lock" ]]; then
+	fail_audit_case "negative" "expected both findings, got $audit_status ($(cat "$audit_err"))"
 fi
+
+run_audit_case "$audit_lock"$'\tCVE-first'
 assert_four_audited_locks "boundary"
 assert_single_stderr_line "boundary"
-if ! grep -Fq -- "scripts/ci/tiny-trainer-pip-audit.lock" "$audit_err"; then
-	fail_audit_case "boundary" "stderr missing audit lock: $(cat "$audit_err")"
+if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $audit_lock" ]]; then
+	fail_audit_case "boundary" "expected only the first lock, got $audit_status ($(cat "$audit_err"))"
 fi
-for clean_lock in \
-	ai/tiny/trainers/gemma/requirements.lock \
-	ai/tiny/trainers/litert/requirements.lock \
-	ai/tiny/serve/tflite/sidecar/requirements.lock; do
-	if grep -Fq -- "$clean_lock" "$audit_err"; then
-		fail_audit_case "boundary" "stderr unexpectedly named $clean_lock: $(cat "$audit_err")"
+
+# Write a VEX file whose only statement covers pillow 13.0.0 and expires on $1.
+write_pillow_vex() {
+	cat >"$stub_vex" <<EOF
+{"statements":[{
+  "vulnerability":{"name":"GHSA-rr9w-vmjp-9cg9","aliases":["CVE-2026-137940"]},
+  "products":[{"@id":"pkg:pypi/pillow@13.0.0"}],
+  "status":"not_affected",
+  "status_notes":"expires: $1"
+}]}
+EOF
+}
+
+# Expect the audit to refuse with reason $1 and never start docker.
+assert_vex_refused() {
+	local reason="$1"
+	run_audit_case
+	if ((audit_status != 3)) || [[ -s "$stub_docker_args" ]] || ! grep -Fq -- "$reason" "$audit_err"; then
+		fail_audit_case "$reason" "expected refusal before Docker, got $audit_status ($(cat "$audit_err"))"
 	fi
+}
+
+printf 'Pillow==13.0.0 \\\n' >"$stub_audit_src/$sidecar_lock"
+other_lock=ai/tiny/trainers/litert/requirements.lock
+printf 'Pillow==12.0.0\n' >"$stub_audit_src/$other_lock"
+write_pillow_vex 2099-12-31
+finding="$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9'
+printf 'numpy==1.25.0\n' >>"$stub_audit_src/$sidecar_lock"
+run_audit_case "$finding" "$finding"$'\tnumpy'
+assert_four_audited_locks "second package"
+if ((audit_status != 1)) || ! grep -Fxq "$sidecar_lock"$'\tnumpy\t1.25.0\tGHSA-rr9w-vmjp-9cg9' "$audit_out"; then
+	fail_audit_case "second package" "expected NumPy failure, got $audit_status ($(cat "$audit_out"))"
+fi
+
+run_audit_case "$finding" "$other_lock"$'\tGHSA-rr9w-vmjp-9cg9'
+assert_four_audited_locks "same advisory"
+if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $other_lock" ]]; then
+	fail_audit_case "same advisory" "expected only $other_lock to fail, got $audit_status ($(cat "$audit_err"))"
+fi
+
+run_audit_case "$finding"
+if ((audit_status != 0)); then
+	fail_audit_case "valid VEX" "expected exit 0, got $audit_status ($(cat "$audit_err"))"
+fi
+assert_four_audited_locks "valid VEX"
+row="$sidecar_lock"$'\tpillow\t13.0.0\tGHSA-rr9w-vmjp-9cg9'
+if [[ "$(cat "$audit_out")" != "pip-audit ignores: $row"$'\nexcused\t'"$row" ]]; then
+	fail_audit_case "valid VEX" "unexpected stdout: $(cat "$audit_out")"
+fi
+
+run_audit_case "$finding" "$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9-extra'
+if ((audit_status != 1)) || ! grep -Fq -- "$sidecar_lock" "$audit_err"; then
+	fail_audit_case "second advisory" "expected sidecar failure, got $audit_status ($(cat "$audit_err"))"
+fi
+assert_four_audited_locks "second advisory"
+
+write_pillow_vex 2000-01-01
+assert_vex_refused "GHSA-rr9w-vmjp-9cg9 expired on 2000-01-01"
+write_pillow_vex 2099-12-31
+printf 'pillow==13.1.0\n' >"$stub_audit_src/$sidecar_lock"
+assert_vex_refused "no lock pins pillow==13.0.0"
+rm "$stub_vex"
+assert_vex_refused "OpenVEX file not found"
+
+# Print the text of one job of a workflow.
+workflow_job() {
+	awk -v job="  $2:" '/^  [^ #]/ { on = ($0 == job) } on' "$1"
+}
+
+audit_run=$'        shell: bash\n        run: bash scripts/ci/tiny-trainer-locks.sh --audit\n\n'
+contracts_audit=$'      - name: Audit hash-locked dependencies\n'"$audit_run"
+publish_audit=$'      - name: Audit hash-locked dependencies before publishing\n'"$audit_run"
+publish_build=$'      - name: Build and push multi-arch candidate by digest\n'
+
+# Matching the whole step leaves no room for a condition or an ignored failure.
+check_workflow_audits() {
+	local contracts publish
+	# The sentinel keeps the blank line that ends the job.
+	contracts="$(workflow_job "$1" contracts && printf x)"
+	publish="$(workflow_job "$1" publish && printf x)"
+	if [[ "$contracts" != *"$contracts_audit"* ]]; then
+		printf 'contracts must run the plain audit step\n'
+	elif [[ "$publish" != *"$publish_audit$publish_build"* ]]; then
+		printf 'publish must run the plain audit step directly before the push\n'
+	elif [[ "${publish%%"$publish_audit"*}" == *'uses: docker/build-push-action@'* ]]; then
+		printf 'publish must not push before the audit\n'
+	elif grep -Eq '^    continue-on-error:' <<<"$contracts$publish"; then
+		printf 'contracts and publish must not ignore failures\n'
+	elif grep -Eq '^    if:' <<<"$contracts"; then
+		printf 'contracts must not be conditional\n'
+	elif ! grep -Eq '^    needs: \[contracts,' <<<"$publish"; then
+		printf 'publish must need contracts\n'
+	fi
+}
+
+# Replace the single occurrence of $2 in workflow $1 with $3, then expect message $4.
+assert_workflow_refused() {
+	local mutated="$suite_root/mutated.yml" got
+	python3 - "$@" "$mutated" <<'EOF'
+import sys
+from pathlib import Path
+
+source, old, new, _, target = sys.argv[1:]
+text = Path(source).read_text(encoding="utf-8")
+if text.count(old) != 1:
+    sys.exit(f"{source}: expected one occurrence of {old!r}, got {text.count(old)}")
+Path(target).write_text(text.replace(old, new), encoding="utf-8")
+EOF
+	got="$(check_workflow_audits "$mutated")"
+	if [[ "$got" != "$4" ]]; then
+		printf '%s: expected "%s", got "%s"\n' "$1" "$4" "$got" >&2
+		exit 1
+	fi
+}
+
+for name in tiny-litert-sidecar-image tiny-trainer-images; do
+	workflow="$repo_root/.github/workflows/$name.yml"
+	refusal="$(check_workflow_audits "$workflow")"
+	if [[ -n "$refusal" ]]; then
+		printf '%s: %s\n' "$workflow" "$refusal" >&2
+		exit 1
+	fi
+	refusal='publish must run the plain audit step directly before the push'
+	step="${publish_audit%$'\n'}"
+	assert_workflow_refused "$workflow" "$publish_audit" '' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit$publish_build" "$publish_build$publish_audit" "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        continue-on-error: true\n' "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        if: false\n' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit" \
+		$'      - uses: docker/build-push-action@v0\n\n'"$publish_audit" 'publish must not push before the audit'
+	step="${contracts_audit%$'\n'}"
+	refusal='contracts must run the plain audit step'
+	assert_workflow_refused "$workflow" "$contracts_audit" '' "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        if: false\n' "$refusal"
+	assert_workflow_refused "$workflow" $'\n  contracts:\n' $'\n  contracts:\n    if: false\n' \
+		'contracts must not be conditional'
+	for job in contracts publish; do
+		assert_workflow_refused "$workflow" $'\n  '"$job"$':\n' \
+			$'\n  '"$job"$':\n    continue-on-error: true\n' 'contracts and publish must not ignore failures'
+	done
+	assert_workflow_refused "$workflow" 'needs: [contracts, publish-policy]' 'needs: [publish-policy]' \
+		'publish must need contracts'
 done
 
 printf 'tiny trainer locks policy tests passed\n'

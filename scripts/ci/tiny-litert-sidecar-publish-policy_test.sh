@@ -76,6 +76,21 @@ check_manifest_identity() {
 	fi
 }
 
+# A waiver can expire between merge and publication.
+check_contracts_audit() {
+	local path="$1"
+	if ! awk '
+		/^  [a-z0-9_-]+:/ { contracts = ($0 == "  contracts:"); audit = 0 }
+		contracts && /^      - / { audit = ($0 == "      - name: Audit hash-locked dependencies") }
+		audit && /^        (if|continue-on-error):/ { guarded = 1 }
+		audit && $0 == "        run: bash scripts/ci/tiny-trainer-locks.sh --audit" { runs++ }
+		END { exit (runs != 1 || guarded) }
+	' "$path"; then
+		printf '%s contracts must audit hash-locked dependencies unconditionally\n' "$path" >&2
+		return 1
+	fi
+}
+
 # Publish job without load: true and push step without tags:, so nothing is loaded or tagged before validation.
 check_publish_job_shape() {
 	local path="$1"
@@ -85,6 +100,10 @@ check_publish_job_shape() {
 		active && /^  [a-z0-9_-]+:/ { exit }
 		active { print }
 	' "$path")"
+	if ! grep -Fxq '    needs: [contracts, publish-policy]' <<<"$publish_job"; then
+		printf '%s publish must need contracts and publish-policy\n' "$path" >&2
+		return 1
+	fi
 	if grep -Eq '^[[:space:]]+load:[[:space:]]*true' <<<"$publish_job"; then
 		printf '%s publish job must not retain load: true\n' "$path" >&2
 		return 1
@@ -101,7 +120,7 @@ check_publish_job_shape() {
 }
 
 # Workflow policy check so release pipelines cannot bypass required supply-chain controls.
-check_workflow() {
+check_workflow_literals() {
 	local path="$1"
 	local literal
 	# shellcheck disable=SC2016 # Match the literal workflow expression; it must not expand here.
@@ -135,7 +154,22 @@ check_workflow() {
 			return 1
 		fi
 	done
+	if grep -Fq 'cosign attach sbom' "$path"; then
+		printf '%s uses deprecated Cosign SBOM attachments\n' "$path" >&2
+		return 1
+	fi
+	if grep -Eq 'ghcr\.io/[A-Za-z0-9]' "$path"; then
+		printf '%s must derive repository dynamically instead of hardcoding namespace\n' "$path" >&2
+		return 1
+	fi
+}
+
+# Refuse a sidecar workflow that drops, reorders or conditions an audit, verification or signing step.
+check_workflow() {
+	local path="$1" step
+	check_workflow_literals "$path" || return 1
 	check_publish_job_shape "$path" || return 1
+	check_contracts_audit "$path" || return 1
 	check_step_order "$path" \
 		"Select candidate digest" "Smoke exact publish candidate" \
 		"Verify release identity of every platform" "Tag verified candidate" \
@@ -149,14 +183,6 @@ check_workflow() {
 			return 1
 		fi
 	done
-	if grep -Fq 'cosign attach sbom' "$path"; then
-		printf '%s uses deprecated Cosign SBOM attachments\n' "$path" >&2
-		return 1
-	fi
-	if grep -Eq 'ghcr\.io/[A-Za-z0-9]' "$path"; then
-		printf '%s must derive repository dynamically instead of hardcoding namespace\n' "$path" >&2
-		return 1
-	fi
 }
 
 mkdir -p "$suite_root/bin"
@@ -227,6 +253,18 @@ workflow="$repo_root/.github/workflows/tiny-litert-sidecar-image.yml"
 check_workflow "$workflow"
 
 # Planted negatives on mutated workflow copies
+without_contracts="$suite_root/without-contracts.yml"
+sed 's/needs: \[contracts, publish-policy\]/needs: [publish-policy]/' "$workflow" >"$without_contracts"
+expect_failure_msg 'publish must need contracts' check_workflow "$without_contracts"
+
+without_audit="$suite_root/without-audit.yml"
+sed '/tiny-trainer-locks.sh --audit/d' "$workflow" >"$without_audit"
+expect_failure_msg 'contracts must audit' check_workflow "$without_audit"
+
+conditional_audit="$suite_root/conditional-audit.yml"
+sed '/name: Audit hash-locked dependencies/a\        if: false' "$workflow" >"$conditional_audit"
+expect_failure_msg 'contracts must audit' check_workflow "$conditional_audit"
+
 without_environment="$suite_root/without-environment.yml"
 sed '/environment: tiny-litert-sidecar-publish/d' "$workflow" >"$without_environment"
 expect_failure check_workflow "$without_environment"
