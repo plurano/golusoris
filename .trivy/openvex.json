@@ -34,7 +34,7 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "The advisory covers a crash in ImageMath integer division and modulo in Pillow through 13.0.0. No fixed release is available. The TFLite sidecar uses only Image.open, convert and resize for image preprocessing. No repository code references ImageMath or _imagingmath. Of the nine wheels locked for the sidecar, only Pillow itself contains either name. Category A. Remove this statement with the Pillow 13.1.0 update.",
+      "impact_statement": "The advisory covers a crash in ImageMath integer division and modulo in Pillow through 13.0.0. No fixed release is available. The TFLite sidecar uses only Image.open, load, convert and resize for image preprocessing, and refuses anything but PNG and JPEG before decoding. No repository code references ImageMath or _imagingmath. Of the nine wheels locked for the sidecar, only Pillow itself contains either name. Category A. Remove this statement when the lock moves to a Pillow release that fixes the advisory.",
       "status_notes": "expires: 2027-01-16"
     }
   ]
