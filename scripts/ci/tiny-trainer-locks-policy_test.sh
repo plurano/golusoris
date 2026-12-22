@@ -105,10 +105,21 @@ stub_audit_home="$suite_root/audit-home"
 stub_audit_src="$suite_root/src"
 stub_bin="$suite_root/stub-bin"
 stub_call_log="$suite_root/pip-audit-calls.log"
+stub_ignore_log="$suite_root/pip-audit-ignores.log"
 stub_flagged_file="$suite_root/flagged-locks.txt"
 stub_docker_args="$suite_root/docker-args.txt"
 audit_err="$suite_root/audit.err"
-mkdir -p "$tiny_trainer_lock_tmp" "$stub_audit_home/venv/bin" "$stub_audit_src" "$stub_bin"
+audit_out="$suite_root/audit.out"
+stub_vex="$stub_audit_src/.trivy/openvex.json"
+sidecar_lock=ai/tiny/serve/tflite/sidecar/requirements.lock
+mkdir -p "$tiny_trainer_lock_tmp" "$stub_audit_home/venv/bin" "$stub_audit_src/.trivy" "$stub_bin"
+mkdir -p "$stub_audit_src/scripts/ci"
+printf 'pip-audit==1\n' >"$stub_audit_src/scripts/ci/tiny-trainer-pip-audit.lock"
+for target in "${LOCK_TARGETS[@]}"; do
+	mkdir -p "$stub_audit_src/$target"
+	printf 'fixture==1\n' >"$stub_audit_src/$target/requirements.lock"
+done
+printf '{"statements":[]}\n' >"$stub_vex"
 
 cat >"$stub_bin/uv" <<'EOF'
 #!/usr/bin/env bash
@@ -120,11 +131,18 @@ cat >"$stub_audit_home/venv/bin/pip-audit" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 req=""
+ignored=""
 for ((i = 0; i < 32 && $# > 0; i++)); do
-	if [[ "$1" == --requirement ]]; then
-		req="${2:?missing --requirement value}"
-		break
-	fi
+	case "$1" in
+		--requirement)
+			req="${2:?missing --requirement value}"
+			shift
+			;;
+		--ignore-vuln)
+			ignored+=$'\t'"${2:?missing --ignore-vuln value}"
+			shift
+			;;
+	esac
 	shift
 done
 if [[ -z "$req" ]]; then
@@ -132,11 +150,12 @@ if [[ -z "$req" ]]; then
 	exit 2
 fi
 printf '%s\n' "$req" >>"$STUB_CALL_LOG"
+printf '%s%s\n' "$req" "$ignored" >>"$STUB_IGNORE_LOG"
 line_no=0
-while IFS= read -r flagged_lock || [[ -n "$flagged_lock" ]]; do
+while IFS=$'\t' read -r flagged_lock advisory; do
 	((line_no += 1))
-	((line_no <= 32)) || break
-	if [[ -n "$flagged_lock" && "$req" == *"/$flagged_lock" ]]; then
+	((line_no <= 32)) || exit 2
+	if [[ "$req" == "$AUDIT_SRC/$flagged_lock" && "$ignored"$'\t' != *$'\t'"$advisory"$'\t'* ]]; then
 		exit 1
 	fi
 done <"$STUB_FLAGGED_FILE"
@@ -165,6 +184,7 @@ docker() {
 		AUDIT_SRC="$stub_audit_src" \
 		AUDIT_PYTHON_VERSION="$AUDIT_PYTHON_VERSION" \
 		STUB_CALL_LOG="$stub_call_log" \
+		STUB_IGNORE_LOG="$stub_ignore_log" \
 		STUB_FLAGGED_FILE="$stub_flagged_file" \
 		PATH="$stub_bin:$PATH" \
 		sh -eu -c "$script" "$@"
@@ -210,12 +230,14 @@ assert_single_stderr_line() {
 # Reset the call log and flagged list, then run audit_locks capturing status and stderr.
 run_audit_case() {
 	: >"$stub_call_log"
+	: >"$stub_ignore_log"
+	: >"$stub_docker_args"
 	: >"$stub_flagged_file"
 	if (($# > 0)); then
 		printf '%s\n' "$@" >"$stub_flagged_file"
 	fi
 	audit_status=0
-	audit_locks "$stub_audit_src" 2>"$audit_err" || audit_status=$?
+	audit_locks "$stub_audit_src" >"$audit_out" 2>"$audit_err" || audit_status=$?
 }
 
 # positive: no lock flagged -> exit 0 and 4 audited locks
@@ -233,8 +255,8 @@ assert_four_audited_locks "positive"
 
 # negative (planted second flagged lock): gemma and sidecar flagged -> non-zero, stderr names both, 4 audited locks
 run_audit_case \
-	"ai/tiny/trainers/gemma/requirements.lock" \
-	"ai/tiny/serve/tflite/sidecar/requirements.lock"
+	$'ai/tiny/trainers/gemma/requirements.lock\tCVE-gemma' \
+	$'ai/tiny/serve/tflite/sidecar/requirements.lock\tCVE-sidecar'
 if ((audit_status == 0)); then
 	fail_audit_case "negative" "expected non-zero exit, got 0"
 fi
@@ -256,7 +278,7 @@ for clean_lock in \
 done
 
 # boundary: only the first lock flagged -> non-zero, stderr names only it, 4 audited locks
-run_audit_case "scripts/ci/tiny-trainer-pip-audit.lock"
+run_audit_case $'scripts/ci/tiny-trainer-pip-audit.lock\tCVE-first'
 if ((audit_status == 0)); then
 	fail_audit_case "boundary" "expected non-zero exit, got 0"
 fi
@@ -273,5 +295,56 @@ for clean_lock in \
 		fail_audit_case "boundary" "stderr unexpectedly named $clean_lock: $(cat "$audit_err")"
 	fi
 done
+
+# Write a VEX file whose only statement covers pillow 13.0.0 and expires on $1.
+write_pillow_vex() {
+	cat >"$stub_vex" <<EOF
+{"statements":[{
+  "vulnerability":{"name":"GHSA-rr9w-vmjp-9cg9","aliases":["CVE-2026-137940"]},
+  "products":[{"@id":"pkg:pypi/pillow@13.0.0"}],
+  "status":"not_affected",
+  "status_notes":"expires: $1"
+}]}
+EOF
+}
+
+# Expect the audit to refuse with reason $1 and never start docker.
+assert_vex_refused() {
+	local reason="$1"
+	run_audit_case
+	if ((audit_status == 0)) || [[ -s "$stub_docker_args" ]] || ! grep -Fq -- "$reason" "$audit_err"; then
+		fail_audit_case "$reason" "expected refusal before Docker, got $audit_status ($(cat "$audit_err"))"
+	fi
+}
+
+printf 'Pillow==13.0.0 \\\n' >"$stub_audit_src/$sidecar_lock"
+write_pillow_vex 2099-12-31
+finding="$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9'
+run_audit_case "$finding"
+if ((audit_status != 0)); then
+	fail_audit_case "valid VEX" "expected exit 0, got $audit_status ($(cat "$audit_err"))"
+fi
+assert_four_audited_locks "valid VEX"
+awk '{print $0 "\tGHSA-rr9w-vmjp-9cg9"}' "$stub_call_log" >"$suite_root/expected-ignores.txt"
+if ! cmp -s "$suite_root/expected-ignores.txt" "$stub_ignore_log"; then
+	fail_audit_case "valid VEX" "unexpected ignores: $(cat "$stub_ignore_log")"
+fi
+if [[ "$(cat "$audit_out")" != "pip-audit ignores: GHSA-rr9w-vmjp-9cg9" ]]; then
+	fail_audit_case "valid VEX" "unexpected stdout: $(cat "$audit_out")"
+fi
+
+run_audit_case "$finding" "$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9-extra'
+if ((audit_status == 0)) || ! grep -Fq -- "$sidecar_lock" "$audit_err"; then
+	fail_audit_case "second advisory" "expected sidecar failure, got $audit_status ($(cat "$audit_err"))"
+fi
+assert_four_audited_locks "second advisory"
+
+write_pillow_vex 2000-01-01
+assert_vex_refused "GHSA-rr9w-vmjp-9cg9 expired on 2000-01-01"
+write_pillow_vex 2099-12-31
+printf 'pillow==13.1.0\n' >"$stub_audit_src/$sidecar_lock"
+assert_vex_refused "no lock pins pillow==13.0.0"
+rm "$stub_vex"
+assert_vex_refused "OpenVEX file not found"
 
 printf 'tiny trainer locks policy tests passed\n'

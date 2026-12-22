@@ -9,6 +9,7 @@ of truth for exceptions is .trivy/openvex.json.
 
     write       generate/update osv-scanner.toml files and delete obsolete ones
     check       refuse drift (missing, extra, differing content, expired VEX)
+    pip-ignores print validated pip-audit IDs for the supplied --lock paths
     selftest    verify plant refusals and accepted cases on a fixture repository
 
 Exit status: 0 success or no drift, 1 drift or check failure, 2 tool error.
@@ -28,6 +29,7 @@ from typing import Any
 
 import gomod
 import repo_git
+from regenerate import normalize_name
 
 VEX_PATH = Path(".trivy/openvex.json")
 DEFAULT_TIMEOUT_SECONDS = 60
@@ -35,6 +37,10 @@ GIT_TIMEOUT_SECONDS = 60
 IGNORED_FIXTURE_TEXT = "# ignored fixture\n"
 MODULES_DISCOVERY_TIMEOUT_SECONDS = 60
 MAX_MODULES = 64
+PYPI_PREFIX = "pkg:pypi/"
+PYPI_NAME = r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?"
+PYPI_PRODUCT = re.compile(rf"({PYPI_NAME})@([vV]?(?:[0-9]+!)?[0-9][A-Za-z0-9.+_-]*)")
+LOCK_PIN = re.compile(rf"^({PYPI_NAME})==([^\\;\s]+)(?=[ \\;]|$)", re.MULTILINE)
 
 
 class CheckError(Exception):
@@ -234,6 +240,8 @@ def resolve_product_dirs(
     if purl.startswith("pkg:npm/"):
         pkg_name = parse_npm_package_name(purl)
         return target_dirs_for_npm(root, pkg_name, locks)
+    if purl.startswith(PYPI_PREFIX):
+        return []  # Only pip-audit consumes the Python locks.
     raise CheckError(f"unsupported product purl: {purl}")
 
 
@@ -273,21 +281,45 @@ def add_statement_entries(
                 record_dir_entry(existing, vuln_id, expiry.isoformat(), impact)
 
 
-def build_expected_files(root: Path) -> dict[str, str]:
-    """Build mapping of relative path to expected osv-scanner.toml content."""
+def validate_products(products: Any) -> None:
+    """Require product IDs before filtering by ecosystem."""
+    if not isinstance(products, list) or not products:
+        raise CheckError("malformed OpenVEX products")
+    for product in products:
+        product_id = product.get("@id") if isinstance(product, dict) else None
+        if not isinstance(product_id, str) or not product_id.strip():
+            raise CheckError("malformed OpenVEX product")
+
+
+def read_statements(root: Path) -> list[dict[str, Any]]:
+    """Read the OpenVEX document without treating invalid input as an empty list."""
     vex_file = root / VEX_PATH
     if not vex_file.is_file():
         raise CheckError(f"OpenVEX file not found: {vex_file}")
     try:
         vex_data = json.loads(vex_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         raise CheckError(f"could not read {vex_file}: {error}") from error
+    if not isinstance(vex_data, dict) or not isinstance(vex_data.get("statements"), list):
+        raise CheckError(f"malformed OpenVEX statements in {vex_file}")
+    for stmt in vex_data["statements"]:
+        if not isinstance(stmt, dict) or not isinstance(stmt.get("status"), str):
+            raise CheckError("malformed OpenVEX statement")
+        vuln = stmt.get("vulnerability")
+        if not isinstance(vuln, dict) or not isinstance(vuln.get("name"), str):
+            raise CheckError("malformed OpenVEX vulnerability")
+        validate_products(stmt.get("products"))
+    return vex_data["statements"]
 
+
+def build_expected_files(root: Path) -> dict[str, str]:
+    """Build mapping of relative path to expected osv-scanner.toml content."""
+    statements = read_statements(root)
     modules = discover_modules(root)
     locks = find_tracked_package_locks(root)
     dir_entries: dict[str, list[dict[str, Any]]] = {}
 
-    for stmt in vex_data.get("statements", []):
+    for stmt in statements:
         add_statement_entries(dir_entries, root, stmt, modules, locks)
 
     expected: dict[str, str] = {}
@@ -298,27 +330,78 @@ def build_expected_files(root: Path) -> dict[str, str]:
     return expected
 
 
+def expiry_failure(
+    stmt: dict[str, Any], today: datetime.date, *, required: bool
+) -> str | None:
+    """Keep an exception valid through its expiry day."""
+    name = stmt["vulnerability"]["name"]
+    notes = stmt.get("status_notes")
+    expiry = parse_expiry(notes) if isinstance(notes, str) else None
+    if expiry is None:
+        return f"VEX statement {name} has no parseable expiry" if required else None
+    if expiry < today:
+        return f"VEX statement {name} expired on {expiry} (today {today})"
+    return None
+
+
 def check_vex_expiry(root: Path, today: datetime.date) -> list[str]:
     """Verify that no VEX statement with expiry has expired before today."""
-    vex_file = root / VEX_PATH
-    if not vex_file.is_file():
-        return [f"OpenVEX file not found: {vex_file}"]
-    try:
-        vex_data = json.loads(vex_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        return [f"could not read {vex_file}: {error}"]
-
     failures: list[str] = []
-    for stmt in vex_data.get("statements", []):
+    for stmt in read_statements(root):
         if stmt.get("status") != "not_affected":
             continue
-        expiry = parse_expiry(stmt.get("status_notes"))
-        if expiry is not None and expiry < today:
-            vuln_name = stmt.get("vulnerability", {}).get("name", "unknown")
-            failures.append(
-                f"VEX statement {vuln_name} expired on {expiry} (today {today})"
-            )
+        if failure := expiry_failure(stmt, today, required=False):
+            failures.append(failure)
     return failures
+
+
+def read_lock_pins(root: Path, locks: list[Path]) -> set[tuple[str, str]]:
+    """Collect exact pins across the audited locks without collapsing versions."""
+    pins: set[tuple[str, str]] = set()
+    for lock in locks:
+        path = root / lock
+        try:
+            if lock.is_absolute() or not path.resolve().is_relative_to(root):
+                raise CheckError(f"lock must be relative to root: {lock}")
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as error:
+            raise CheckError(f"could not read lock {lock}: {error}") from error
+        pins.update((normalize_name(name), version) for name, version in LOCK_PIN.findall(text))
+    return pins
+
+
+def check_pypi_pin(name: str, purl: str, pins: set[tuple[str, str]]) -> None:
+    """Refuse an unversioned product or an exception left behind by a lock update."""
+    match = PYPI_PRODUCT.fullmatch(purl.removeprefix(PYPI_PREFIX))
+    if not match:
+        raise CheckError(f"VEX statement {name} requires an exact version: {purl}")
+    package, version = normalize_name(match[1]), match[2]
+    if (package, version) not in pins:
+        raise CheckError(f"stale VEX statement {name}: no lock pins {package}=={version}")
+
+
+def run_pip_ignores(root: Path, locks: list[Path], today: datetime.date) -> int:
+    """Emit only primary advisory IDs, after validating all applicable products."""
+    statements = read_statements(root)
+    pins = read_lock_pins(root, locks)
+    ids: list[str] = []
+    for stmt in statements:
+        if stmt["status"] != "not_affected":
+            continue
+        products = [p["@id"] for p in stmt["products"] if p["@id"].startswith(PYPI_PREFIX)]
+        if not products:
+            continue
+        name = stmt["vulnerability"]["name"]
+        if not re.fullmatch(r"(GHSA|CVE|PYSEC)-[A-Za-z0-9-]+", name):
+            raise CheckError(f"invalid advisory ID: {name!r}")
+        if failure := expiry_failure(stmt, today, required=True):
+            raise CheckError(failure)
+        for purl in products:
+            check_pypi_pin(name, purl, pins)
+        ids.append(name)
+    for name in ids:
+        print(name)
+    return 0
 
 
 def check_drift(root: Path, today: datetime.date | None = None) -> list[str]:
@@ -584,6 +667,96 @@ def run_selftest_plant_symlinks(
     return failures, refused
 
 
+def check_pip_case(
+    repo: Path, expected: str = "", error: str = "", lock: str = "first.lock"
+) -> list[str]:
+    """Check the CLI status, exact output and refusal reason together."""
+    args = [sys.executable, "-B", str(Path(__file__).resolve()), "pip-ignores"]
+    args.extend(["--root", str(repo), "--today", "2099-12-31"])
+    args.extend(["--lock", lock, "--lock", "second.lock"])
+    proc = subprocess.run(  # noqa: S603 - fixed CLI and fixture paths.
+        args, capture_output=True, text=True, timeout=DEFAULT_TIMEOUT_SECONDS, check=False
+    )
+    if (
+        proc.stdout != expected
+        or bool(proc.returncode) != bool(error)
+        or error not in proc.stderr
+    ):
+        return [
+            (
+                f"pip-ignores expected {expected!r}, error {error!r}, got "
+                f"rc={proc.returncode} stdout={proc.stdout!r} stderr={proc.stderr!r}"
+            )
+        ]
+    return []
+
+
+def pip_refusal_cases(stmt: dict[str, Any]) -> list[tuple[str, str]]:
+    """Plant a bad statement after a good one to detect partial output."""
+    plants = [
+        ({"status_notes": None}, "no parseable expiry"),
+        ({"status_notes": "expires: 2099-02-30"}, "no parseable expiry"),
+        ({"status_notes": "expires: 2000-01-01"}, "GHSA-fixture expired on 2000-01-01"),
+        ({"products": [{"@id": "pkg:pypi/foo-bar"}]}, "exact version"),
+        ({"products": [{"@id": "pkg:pypi/foo-bar@1.*"}]}, "exact version"),
+        ({"products": [{"@id": "pkg:pypi/foo-bar@1.2"}]}, "no lock pins foo-bar==1.2"),
+        ({"products": [*stmt["products"], {"@id": "pkg:pypi/c@4"}]}, "no lock pins c==4"),
+        ({"vulnerability": {"name": "GHSA-fake --flag"}}, "invalid advisory ID"),
+        ({"products": [{"@id": ""}]}, "malformed OpenVEX product"),
+        ({"products": [{}]}, "malformed OpenVEX"),
+        ({"products": []}, "malformed OpenVEX"),
+        ({"vulnerability": None}, "malformed OpenVEX"),
+    ]
+    cases = [
+        (json.dumps({"statements": [stmt, stmt | change]}), reason)
+        for change, reason in plants
+    ]
+    return [
+        *cases,
+        ("{", "could not read"),
+        ("{}", "malformed OpenVEX"),
+        ('{"statements":[null]}', "malformed OpenVEX"),
+    ]
+
+
+def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[str], int, int]:
+    """Exercise exact pins, expiry boundaries, empty output and OSV independence."""
+    vex = repo / VEX_PATH
+    original = vex.read_text(encoding="utf-8")
+    (repo / "first.lock").write_text("foo-bar==1.20\na==1\n", encoding="utf-8")
+    (repo / "second.lock").write_text(
+        "Foo_..Bar==1.2.3; marker\nb==2\\\nc==3 # pin\nd==4\n", encoding="utf-8"
+    )
+    stmt = {
+        "status": "not_affected",
+        "products": [{"@id": "pkg:pypi/foo-bar@1.2.3"}],
+        "vulnerability": {"name": "GHSA-fixture", "aliases": ["CVE-alias"]},
+        "status_notes": "expires: 2099-12-31",
+    }
+    data = json.loads(original)
+    data["statements"].append(stmt | {"status": "affected"})
+    vex.write_text(json.dumps(data), encoding="utf-8")
+    failures = check_pip_case(repo)
+    data["statements"].append(stmt)
+    other_products = [{"@id": f"pkg:pypi/{pin}"} for pin in ("a@1", "b@2", "c@3", "d@4")]
+    data["statements"].append(
+        stmt | {"products": other_products, "vulnerability": {"name": "PYSEC-second"}}
+    )
+    vex.write_text(json.dumps(data), encoding="utf-8")
+    failures.extend(check_pip_case(repo, "GHSA-fixture\nPYSEC-second\n"))
+    failures.extend(check_drift(repo, today=test_today))
+    failures.extend(check_pip_case(repo, error="could not read lock", lock="missing.lock"))
+    failures.extend(check_pip_case(repo, error="relative to root", lock="../outside.lock"))
+    cases = pip_refusal_cases(stmt)
+    for document, reason in cases:
+        vex.write_text(document, encoding="utf-8")
+        failures.extend(check_pip_case(repo, error=reason))
+    vex.unlink()
+    failures.extend(check_pip_case(repo, error="OpenVEX file not found"))
+    vex.write_text(original, encoding="utf-8")
+    return failures, len(cases) + 3, 3
+
+
 def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
     """Execute selftest on a fixture repo with proven negative and positive cases."""
     with (
@@ -619,7 +792,10 @@ def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
         fails_9_10, refused_9_10 = run_selftest_plant_symlinks(repo, test_today)
         failures.extend(fails_9_10)
 
-        total_refused = refused_1_3 + refused_4_6 + refused_8 + refused_9_10
+        pip_failures, pip_refused, pip_accepted = selftest_pip_ignores(repo, test_today)
+        failures.extend(pip_failures)
+        accepted += pip_accepted
+        total_refused = refused_1_3 + refused_4_6 + refused_8 + refused_9_10 + pip_refused
         mod_file = repo / "a" / "go.mod"
         mod_file.write_text("module a\nrequire (\n", encoding="utf-8")
         try:
@@ -667,7 +843,10 @@ def run_write(root: Path) -> int:
 def main() -> int:
     """Entry point for osv-ignores CLI."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
-    parser.add_argument("command", choices=("write", "check", "selftest"))
+    parser.add_argument("command", choices=("write", "check", "pip-ignores", "selftest"))
+    parser.add_argument(
+        "--lock", type=Path, action="append", default=[], help="Lock relative to root (repeatable)"
+    )
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[2]
     )
@@ -688,6 +867,8 @@ def main() -> int:
             return run_selftest(root)
         if args.command == "check":
             return run_check(root, today)
+        if args.command == "pip-ignores":
+            return run_pip_ignores(root, args.lock, today or datetime.date.today())
         return run_write(root)
     except (CheckError, repo_git.GitError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
