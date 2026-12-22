@@ -1423,6 +1423,8 @@ def run_upstream_source_plant(repo: Path) -> list[str]:
             failures.append(f"upstream Source plant wrong refusal: {error}")
     else:
         failures.append("upstream Source plant was not refused")
+    if git_status_bytes(repo):
+        failures.append("upstream Source plant changed the tree")
     run_git(["reset", "--hard", "HEAD~1"], repo)
     reset_fixture_repo(repo)
     return failures
