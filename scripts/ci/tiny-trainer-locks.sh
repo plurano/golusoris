@@ -92,25 +92,20 @@ audit_locks() {
 	local root="$1"
 	local audit_home="$tiny_trainer_lock_tmp/audit"
 	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock)
-	local target lock ignores id
+	local target lock ignores
 	for target in "${LOCK_TARGETS[@]}"; do
 		locks+=("$target/requirements.lock")
 	done
-	local -a lock_args=() audit_args=(--strict --require-hashes --disable-pip --progress-spinner off)
+	local -a lock_args=()
 	for lock in "${locks[@]}"; do
 		lock_args+=(--lock "$lock")
 	done
 	ignores="$(python3 -B "$(dirname "${BASH_SOURCE[0]}")/osv-ignores.py" pip-ignores \
 		--root "$root" "${lock_args[@]}")" || return 1
 	if [[ -n "$ignores" ]]; then
-		while IFS= read -r id; do
-			audit_args+=(--ignore-vuln "$id")
-		done <<<"$ignores"
-		printf 'pip-audit ignores: %s\n' "${ignores//$'\n'/ }"
+		printf 'pip-audit ignores: %s\n' "${ignores//$'\n'/, }"
 	fi
 	mkdir -p "$audit_home" || return 1
-	# Pass newline-delimited lock paths as one argument so sh can forward the remaining flags intact.
-	local IFS=$'\n'
 	docker run --rm \
 		--user "$(id -u):$(id -g)" \
 		--env HOME=/audit \
@@ -125,21 +120,28 @@ audit_locks() {
 			uv venv --python "$AUDIT_PYTHON_VERSION" "$AUDIT_HOME/venv"
 			uv pip install --python "$AUDIT_HOME/venv/bin/python" --require-hashes \
 				--no-deps --no-build --requirement /src/scripts/ci/tiny-trainer-pip-audit.lock
-			locks=$1
+			ignores=$1
 			shift
+			tab=$(printf "\t")
 			flagged=""
-			while IFS= read -r lock; do
+			for lock in "$@"; do
+				set -- --strict --require-hashes --disable-pip --progress-spinner off
+				while IFS="$tab" read -r path id; do
+					if [ "$path" = "$lock" ]; then
+						set -- "$@" --ignore-vuln "$id"
+					fi
+				done <<-IGNORES
+					$ignores
+				IGNORES
 				if ! "$AUDIT_HOME/venv/bin/pip-audit" "$@" --requirement "$AUDIT_SRC/$lock" </dev/null; then
 					flagged="${flagged:+$flagged }$lock"
 				fi
-			done <<-LOCKS
-				$locks
-			LOCKS
+			done
 			if [ -n "$flagged" ]; then
 				printf "pip-audit failed for lock(s): %s\n" "$flagged" >&2
 				exit 1
 			fi
-		' audit-locks "${locks[*]}" "${audit_args[@]}"
+		' audit-locks "$ignores" "${locks[@]}"
 }
 
 extract_dockerfile_python_version() {

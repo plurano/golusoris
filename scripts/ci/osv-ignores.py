@@ -9,10 +9,10 @@ of truth for exceptions is .trivy/openvex.json.
 
     write       generate/update osv-scanner.toml files and delete obsolete ones
     check       refuse drift (missing, extra, differing content, expired VEX)
-    pip-ignores print validated pip-audit IDs for the supplied --lock paths
+    pip-ignores print tab-separated lock paths and validated pip-audit IDs
     selftest    verify plant refusals and accepted cases on a fixture repository
 
-Exit status: 0 success or no drift, 1 drift or check failure, 2 tool error.
+Exit status: 0 success or no drift, 1 drift or check failure, 3 tool error.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
 
 import gomod
 import repo_git
@@ -48,16 +48,16 @@ class CheckError(Exception):
 
 
 def parse_expiry(status_notes: str | None) -> datetime.date | None:
-    """Parse expiry date from status_notes (e.g. 'expires: YYYY-MM-DD')."""
-    if not status_notes:
+    """Distinguish undated notes from malformed expiry declarations."""
+    if not isinstance(status_notes, str) or "expires:" not in status_notes:
         return None
-    match = re.search(r"expires:\s*(\d{4}-\d{2}-\d{2})", status_notes)
+    match = re.fullmatch(r"expires: ([0-9]{4}-[0-9]{2}-[0-9]{2})", status_notes)
     if not match:
-        return None
+        raise CheckError(f"VEX note has no parseable expiry: {status_notes!r}")
     try:
         return datetime.date.fromisoformat(match.group(1))
-    except ValueError:
-        return None
+    except ValueError as error:
+        raise CheckError(f"VEX note has no parseable expiry: {status_notes!r}") from error
 
 
 def first_sentence(text: str) -> str:
@@ -309,6 +309,7 @@ def read_statements(root: Path) -> list[dict[str, Any]]:
         if not isinstance(vuln, dict) or not isinstance(vuln.get("name"), str):
             raise CheckError("malformed OpenVEX vulnerability")
         validate_products(stmt.get("products"))
+        parse_expiry(stmt.get("status_notes"))
     return vex_data["statements"]
 
 
@@ -335,8 +336,7 @@ def expiry_failure(
 ) -> str | None:
     """Keep an exception valid through its expiry day."""
     name = stmt["vulnerability"]["name"]
-    notes = stmt.get("status_notes")
-    expiry = parse_expiry(notes) if isinstance(notes, str) else None
+    expiry = parse_expiry(stmt.get("status_notes"))
     if expiry is None:
         return f"VEX statement {name} has no parseable expiry" if required else None
     if expiry < today:
@@ -355,52 +355,65 @@ def check_vex_expiry(root: Path, today: datetime.date) -> list[str]:
     return failures
 
 
-def read_lock_pins(root: Path, locks: list[Path]) -> set[tuple[str, str]]:
-    """Collect exact pins across the audited locks without collapsing versions."""
-    pins: set[tuple[str, str]] = set()
+def read_lock_pins(root: Path, locks: list[str]) -> dict[tuple[str, str], set[str]]:
+    """Map each exact pin to the original lock arguments that contain it."""
+    pins: dict[tuple[str, str], set[str]] = {}
     for lock in locks:
+        if re.search(r"[\t\r\n]", lock):
+            raise CheckError(f"invalid lock path: {lock!r}")
         path = root / lock
         try:
-            if lock.is_absolute() or not path.resolve().is_relative_to(root):
+            if Path(lock).is_absolute() or not path.resolve().is_relative_to(root):
                 raise CheckError(f"lock must be relative to root: {lock}")
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as error:
             raise CheckError(f"could not read lock {lock}: {error}") from error
-        pins.update((normalize_name(name), version) for name, version in LOCK_PIN.findall(text))
+        for name, version in LOCK_PIN.findall(text):
+            pins.setdefault((normalize_name(name), version), set()).add(lock)
     return pins
 
 
-def check_pypi_pin(name: str, purl: str, pins: set[tuple[str, str]]) -> None:
-    """Refuse an unversioned product or an exception left behind by a lock update."""
+def matching_locks(name: str, purl: str, pins: dict[tuple[str, str], set[str]]) -> set[str]:
+    """Require each product to match at least one audited lock."""
     match = PYPI_PRODUCT.fullmatch(purl.removeprefix(PYPI_PREFIX))
     if not match:
         raise CheckError(f"VEX statement {name} requires an exact version: {purl}")
     package, version = normalize_name(match[1]), match[2]
-    if (package, version) not in pins:
+    if not (matches := pins.get((package, version))):
         raise CheckError(f"stale VEX statement {name}: no lock pins {package}=={version}")
+    return matches
 
 
-def run_pip_ignores(root: Path, locks: list[Path], today: datetime.date) -> int:
-    """Emit only primary advisory IDs, after validating all applicable products."""
+def pip_advisory_id(stmt: dict[str, Any], today: datetime.date) -> str:
+    """Only dated primary IDs may become pip-audit arguments."""
+    name = stmt["vulnerability"]["name"]
+    if not re.fullmatch(r"(GHSA|CVE|PYSEC)-[A-Za-z0-9-]+", name):
+        raise CheckError(f"invalid advisory ID: {name!r}")
+    if failure := expiry_failure(stmt, today, required=True):
+        raise CheckError(failure)
+    return name
+
+
+def run_pip_ignores(root: Path, locks: list[str], today: datetime.date) -> int:
+    """Emit primary IDs in lock and statement order after validating every product."""
     statements = read_statements(root)
     pins = read_lock_pins(root, locks)
-    ids: list[str] = []
+    ids: dict[str, list[str]] = {lock: [] for lock in locks}
     for stmt in statements:
         if stmt["status"] != "not_affected":
             continue
         products = [p["@id"] for p in stmt["products"] if p["@id"].startswith(PYPI_PREFIX)]
         if not products:
             continue
-        name = stmt["vulnerability"]["name"]
-        if not re.fullmatch(r"(GHSA|CVE|PYSEC)-[A-Za-z0-9-]+", name):
-            raise CheckError(f"invalid advisory ID: {name!r}")
-        if failure := expiry_failure(stmt, today, required=True):
-            raise CheckError(failure)
+        name = pip_advisory_id(stmt, today)
+        matches: set[str] = set()
         for purl in products:
-            check_pypi_pin(name, purl, pins)
-        ids.append(name)
-    for name in ids:
-        print(name)
+            matches.update(matching_locks(name, purl, pins))
+        for lock in matches:
+            ids[lock].append(name)
+    for lock, names in ids.items():
+        for name in names:
+            print(f"{lock}\t{name}")
     return 0
 
 
@@ -667,28 +680,32 @@ def run_selftest_plant_symlinks(
     return failures, refused
 
 
-def check_pip_case(
-    repo: Path, expected: str = "", error: str = "", lock: str = "first.lock"
-) -> list[str]:
+def check_cli_case(repo: Path, args: list[str], expected: str = "", error: str = "") -> list[str]:
     """Check the CLI status, exact output and refusal reason together."""
-    args = [sys.executable, "-B", str(Path(__file__).resolve()), "pip-ignores"]
-    args.extend(["--root", str(repo), "--today", "2099-12-31"])
-    args.extend(["--lock", lock, "--lock", "second.lock"])
+    cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--root", str(repo), *args]
     proc = subprocess.run(  # noqa: S603 - fixed CLI and fixture paths.
-        args, capture_output=True, text=True, timeout=DEFAULT_TIMEOUT_SECONDS, check=False
+        cmd, capture_output=True, text=True, timeout=DEFAULT_TIMEOUT_SECONDS, check=False
     )
     if (
         proc.stdout != expected
-        or bool(proc.returncode) != bool(error)
+        or proc.returncode != (3 if error else 0)
         or error not in proc.stderr
     ):
         return [
             (
-                f"pip-ignores expected {expected!r}, error {error!r}, got "
+                f"{args!r} expected {expected!r}, error {error!r}, got "
                 f"rc={proc.returncode} stdout={proc.stdout!r} stderr={proc.stderr!r}"
             )
         ]
     return []
+
+
+def check_pip_case(
+    repo: Path, expected: str = "", error: str = "", lock: str = "first.lock"
+) -> list[str]:
+    """Audit both fixture locks on the last valid day of the waiver."""
+    args = ["pip-ignores", "--today", "2099-12-31", "--lock", lock, "--lock", "second.lock"]
+    return check_cli_case(repo, args, expected, error)
 
 
 def pip_refusal_cases(stmt: dict[str, Any]) -> list[tuple[str, str]]:
@@ -696,6 +713,8 @@ def pip_refusal_cases(stmt: dict[str, Any]) -> list[tuple[str, str]]:
     plants = [
         ({"status_notes": None}, "no parseable expiry"),
         ({"status_notes": "expires: 2099-02-30"}, "no parseable expiry"),
+        ({"status_notes": "expires: 2099-12-31 junk"}, "no parseable expiry"),
+        ({"status_notes": "expires:2099-12-31"}, "no parseable expiry"),
         ({"status_notes": "expires: 2000-01-01"}, "GHSA-fixture expired on 2000-01-01"),
         ({"products": [{"@id": "pkg:pypi/foo-bar"}]}, "exact version"),
         ({"products": [{"@id": "pkg:pypi/foo-bar@1.*"}]}, "exact version"),
@@ -738,13 +757,31 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     vex.write_text(json.dumps(data), encoding="utf-8")
     failures = check_pip_case(repo)
     data["statements"].append(stmt)
+    first_product = [{"@id": "pkg:pypi/foo-bar@1.20"}]
+    data["statements"].append(
+        stmt | {"products": first_product, "vulnerability": {"name": "CVE-first"}}
+    )
     other_products = [{"@id": f"pkg:pypi/{pin}"} for pin in ("a@1", "b@2", "c@3", "d@4")]
     data["statements"].append(
         stmt | {"products": other_products, "vulnerability": {"name": "PYSEC-second"}}
     )
     vex.write_text(json.dumps(data), encoding="utf-8")
-    failures.extend(check_pip_case(repo, "GHSA-fixture\nPYSEC-second\n"))
+    expected = (
+        "./first.lock\tCVE-first\n./first.lock\tPYSEC-second\n"
+        "second.lock\tGHSA-fixture\nsecond.lock\tPYSEC-second\n"
+    )
+    failures.extend(check_pip_case(repo, expected, lock="./first.lock"))
     failures.extend(check_drift(repo, today=test_today))
+    data["statements"][-1]["status_notes"] = "expires: 2099-12-31 junk"
+    vex.write_text(json.dumps(data), encoding="utf-8")
+    check_args = ["check", "--today", test_today.isoformat()]
+    failures.extend(check_cli_case(repo, check_args, error="no parseable expiry"))
+    vex.write_text(original, encoding="utf-8")
+    for invalid in ("bad", "20261018"):
+        failures.extend(check_cli_case(repo, ["check", "--today", invalid], error="invalid --today"))
+    failures.extend(check_cli_case(repo, ["pip-ignores", "--lock"], error="--lock"))
+    for path in ("bad\tlock", "bad\nlock"):
+        failures.extend(check_pip_case(repo, error="invalid lock path", lock=path))
     failures.extend(check_pip_case(repo, error="could not read lock", lock="missing.lock"))
     failures.extend(check_pip_case(repo, error="relative to root", lock="../outside.lock"))
     cases = pip_refusal_cases(stmt)
@@ -754,7 +791,7 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     vex.unlink()
     failures.extend(check_pip_case(repo, error="OpenVEX file not found"))
     vex.write_text(original, encoding="utf-8")
-    return failures, len(cases) + 3, 3
+    return failures, len(cases) + 9, 3
 
 
 def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
@@ -840,39 +877,57 @@ def run_write(root: Path) -> int:
     return 0
 
 
-def main() -> int:
-    """Entry point for osv-ignores CLI."""
-    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+class ArgumentParser(argparse.ArgumentParser):
+    """Use the repository tool-error status for malformed arguments."""
+
+    def error(self, message: str) -> Never:
+        """Report usage before routing the error through the CLI handler."""
+        self.print_usage(sys.stderr)
+        raise CheckError(message)
+
+
+def parse_today(value: str) -> datetime.date:
+    """Restrict the override to calendar dates in the advertised format."""
+    try:
+        today = datetime.date.fromisoformat(value)
+    except ValueError as error:
+        raise CheckError(f"invalid --today format: {value!r}") from error
+    if today.isoformat() != value:
+        raise CheckError(f"invalid --today format: {value!r}")
+    return today
+
+
+def parse_args() -> argparse.Namespace:
+    """Preserve each lock argument verbatim for the audit consumer."""
+    parser = ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("command", choices=("write", "check", "pip-ignores", "selftest"))
     parser.add_argument(
-        "--lock", type=Path, action="append", default=[], help="Lock relative to root (repeatable)"
+        "--lock", action="append", default=[], help="Lock relative to root (repeatable)"
     )
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[2]
     )
     parser.add_argument(
-        "--today", type=str, default=None, help="Override today date (YYYY-MM-DD)"
+        "--today", type=parse_today, default=datetime.date.today(), help="Override today (YYYY-MM-DD)"
     )
-    args = parser.parse_args()
-    root = args.root.resolve()
-    today = None
-    if args.today:
-        try:
-            today = datetime.date.fromisoformat(args.today)
-        except ValueError as err:
-            print(f"ERROR: invalid --today format: {err}", file=sys.stderr)
-            return 2
+    return parser.parse_args()
+
+
+def main() -> int:
+    """Entry point for osv-ignores CLI."""
     try:
+        args = parse_args()
+        root = args.root.resolve()
         if args.command == "selftest":
             return run_selftest(root)
         if args.command == "check":
-            return run_check(root, today)
+            return run_check(root, args.today)
         if args.command == "pip-ignores":
-            return run_pip_ignores(root, args.lock, today or datetime.date.today())
+            return run_pip_ignores(root, args.lock, args.today)
         return run_write(root)
-    except (CheckError, repo_git.GitError) as error:
+    except (CheckError, repo_git.GitError, OSError, ValueError, subprocess.TimeoutExpired) as error:
         print(f"ERROR: {error}", file=sys.stderr)
-        return 2
+        return 3
 
 
 if __name__ == "__main__":

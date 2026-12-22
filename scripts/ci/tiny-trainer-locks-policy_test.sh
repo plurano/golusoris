@@ -318,18 +318,28 @@ assert_vex_refused() {
 }
 
 printf 'Pillow==13.0.0 \\\n' >"$stub_audit_src/$sidecar_lock"
+other_lock=ai/tiny/trainers/litert/requirements.lock
+printf 'Pillow==12.0.0\n' >"$stub_audit_src/$other_lock"
 write_pillow_vex 2099-12-31
 finding="$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9'
+run_audit_case "$finding" "$other_lock"$'\tGHSA-rr9w-vmjp-9cg9'
+assert_four_audited_locks "same advisory"
+if ((audit_status == 0)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $other_lock" ]]; then
+	fail_audit_case "same advisory" "expected only $other_lock to fail, got $audit_status ($(cat "$audit_err"))"
+fi
+
 run_audit_case "$finding"
 if ((audit_status != 0)); then
 	fail_audit_case "valid VEX" "expected exit 0, got $audit_status ($(cat "$audit_err"))"
 fi
 assert_four_audited_locks "valid VEX"
-awk '{print $0 "\tGHSA-rr9w-vmjp-9cg9"}' "$stub_call_log" >"$suite_root/expected-ignores.txt"
+awk -v sidecar="$stub_audit_src/$sidecar_lock" '
+	{print $0 ($0 == sidecar ? "\tGHSA-rr9w-vmjp-9cg9" : "")}
+' "$stub_call_log" >"$suite_root/expected-ignores.txt"
 if ! cmp -s "$suite_root/expected-ignores.txt" "$stub_ignore_log"; then
 	fail_audit_case "valid VEX" "unexpected ignores: $(cat "$stub_ignore_log")"
 fi
-if [[ "$(cat "$audit_out")" != "pip-audit ignores: GHSA-rr9w-vmjp-9cg9" ]]; then
+if [[ "$(cat "$audit_out")" != "pip-audit ignores: $finding" ]]; then
 	fail_audit_case "valid VEX" "unexpected stdout: $(cat "$audit_out")"
 fi
 
