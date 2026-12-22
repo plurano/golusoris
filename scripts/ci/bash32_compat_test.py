@@ -146,6 +146,84 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertEqual(rc, 1, f"stdout={stdout!r}")
         self.assertEqual(stdout, f"{planted}:2: mapfile\n")
 
+    def test_array_guard_requires_matching_open_parameter(self) -> None:
+        """Verify only a balanced guard on the expanded array protects its word."""
+        cases = (
+            '"+${items[@]}"',
+            '+"${items[@]}"',
+            '${present[@]+"${items[@]}"}',
+            '${items2[*]:+prefix"${items[@]}"}',
+            '${items[@]-"${items[@]}"}',
+            '${items[@]+"${items[@]}"} +${items[@]}',
+            r'\${items[@]+"${items[@]}"}',
+            r'${items[@]+\${other} +${items[@]}}',
+            '${items[@]+"${items[@]}"',
+            '${items[@]+${other:-ok} +${items[@]}',
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    bash32_compat.scan_text("bad.sh", text),
+                    [bash32_compat.Finding("bad.sh", 1, "${items[@]}")],
+                )
+
+    def test_array_guard_accepts_prefixes_and_nesting(self) -> None:
+        """Verify guard lookup includes outer scopes and preserves repeated names."""
+        cases = (
+            '${items[@]+prefix"${items[@]}"}',
+            '${items[*]:+prefix"${items[@]}" ${items[*]}}',
+            '${other[@]+${items[@]:+"${items[*]}"}}',
+            '${items[@]+${other[@]+prefix"${items[@]}"}}',
+            '${items[@]+${items[*]+ok}${other:-ok}"${items[@]}"}',
+            r'\\${items[@]+prefix"${items[@]}"}',
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(bash32_compat.scan_text("ok.sh", text), [])
+
+    def test_array_inside_another_construct_keeps_finding_order(self) -> None:
+        """Verify a case conversion cannot consume an unguarded array unnoticed."""
+        text = "mapfile ${name,,${items[*]}} ${other[@]+${name^^${other[*]}}} |& cat"
+        expected = ["mapfile", "${name,,${items[*]}", "${items[*]}", "${name^^${other[*]}", "|&"]
+        self.assertEqual(
+            bash32_compat.scan_text("nested.sh", text),
+            [bash32_compat.Finding("nested.sh", 1, value) for value in expected],
+        )
+
+    def test_array_guard_continuation_uses_exact_position(self) -> None:
+        """Verify joined guards protect only their own occurrences and stop at comments."""
+        guarded = '${items[@]+\\\n"${items[@]}"}'
+        cases = (
+            (guarded, []),
+            ('${items[*]:+pre\\\nfix"${items[@]}"\\\n}', []),
+            (guarded + " mapfile +${items[@]} |& cat", [(2, "mapfile"), (2, "${items[@]}"), (2, "|&")]),
+            ('${other[@]+\\\n"${items[@]}"}', [(2, "${items[@]}")]),
+            ("  \t# " + guarded, [(2, "${items[@]}")]),
+            ('# ${items[@]+\\\nprefix\\\n"${items[@]}"}', [(3, "${items[@]}")]),
+            ("# note\\\n" + guarded, []),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(
+                    bash32_compat.scan_text("continued.sh", text),
+                    [bash32_compat.Finding("continued.sh", line, value) for line, value in expected],
+                )
+
+    def test_array_guard_scan_linear_on_deep_nesting(self) -> None:
+        """Verify deep nesting and many guarded expansions stay within the scan budget."""
+        depth = 20_000
+        text = "${items[@]+" + "${other[*]+" * depth + "${items[@]}" * depth + "}" * (depth + 1)
+        started = time.monotonic()
+        findings = bash32_compat.scan_text("long.sh", text + " +${items[@]}")
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual(findings, [bash32_compat.Finding("long.sh", 1, "${items[@]}")])
+
+    def test_array_match_cap_applies_before_deduplication(self) -> None:
+        """Verify repeated unguarded occurrences still count toward the match limit."""
+        text = "+${items[@]}" * (bash32_compat.MAX_MATCHES_PER_LINE + 1)
+        with self.assertRaisesRegex(bash32_compat.CompatError, "match count exceeds"):
+            bash32_compat.scan_text("many.sh", text)
+
     def test_construct_scan_linear_on_unclosed_spans(self) -> None:
         """Verify unclosed case-change bodies and subscripts scan in linear time."""
         inputs = {
