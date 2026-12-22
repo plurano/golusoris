@@ -54,7 +54,10 @@ jobs:
           PYTHONPATH="" uv run --python 3.14 --with-requirements ai/tiny/serve/tflite/sidecar/requirements.lock \
             --with pytest python -B -m pytest -q -p no:cacheprovider ai/tiny/serve/tflite/sidecar/test_sidecar.py
 
-      # tiny-trainer-images.yml contracts checks and audits the sidecar lock with the trainer locks.
+      # A dated waiver may have expired since merge.
+      - name: Audit hash-locked dependencies
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit
 
   build-smoke:
     name: Build and smoke (litert sidecar)
@@ -265,6 +268,11 @@ jobs:
             cat "$error_file" >&2
             exit 1
           fi
+
+      # Approval can take days, so a dated waiver may expire after the contracts job.
+      - name: Audit hash-locked dependencies before publishing
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit
 
       - name: Build and push multi-arch candidate by digest
         id: push
