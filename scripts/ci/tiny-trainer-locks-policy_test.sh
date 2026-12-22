@@ -393,4 +393,84 @@ assert_vex_refused "no lock pins pillow==13.0.0"
 rm "$stub_vex"
 assert_vex_refused "OpenVEX file not found"
 
+# Print the text of one job of a workflow.
+workflow_job() {
+	awk -v job="  $2:" '/^  [^ #]/ { on = ($0 == job) } on' "$1"
+}
+
+audit_run=$'        shell: bash\n        run: bash scripts/ci/tiny-trainer-locks.sh --audit\n\n'
+contracts_audit=$'      - name: Audit hash-locked dependencies\n'"$audit_run"
+publish_audit=$'      - name: Audit hash-locked dependencies before publishing\n'"$audit_run"
+publish_build=$'      - name: Build and push multi-arch candidate by digest\n'
+
+# Matching the whole step leaves no room for a condition or an ignored failure.
+check_workflow_audits() {
+	local contracts publish
+	# The sentinel keeps the blank line that ends the job.
+	contracts="$(workflow_job "$1" contracts && printf x)"
+	publish="$(workflow_job "$1" publish && printf x)"
+	if [[ "$contracts" != *"$contracts_audit"* ]]; then
+		printf 'contracts must run the plain audit step\n'
+	elif [[ "$publish" != *"$publish_audit$publish_build"* ]]; then
+		printf 'publish must run the plain audit step directly before the push\n'
+	elif [[ "${publish%%"$publish_audit"*}" == *'uses: docker/build-push-action@'* ]]; then
+		printf 'publish must not push before the audit\n'
+	elif grep -Eq '^    continue-on-error:' <<<"$contracts$publish"; then
+		printf 'contracts and publish must not ignore failures\n'
+	elif grep -Eq '^    if:' <<<"$contracts"; then
+		printf 'contracts must not be conditional\n'
+	elif ! grep -Eq '^    needs: \[contracts,' <<<"$publish"; then
+		printf 'publish must need contracts\n'
+	fi
+}
+
+# Replace the single occurrence of $2 in workflow $1 with $3, then expect message $4.
+assert_workflow_refused() {
+	local mutated="$suite_root/mutated.yml" got
+	python3 - "$@" "$mutated" <<'EOF'
+import sys
+from pathlib import Path
+
+source, old, new, _, target = sys.argv[1:]
+text = Path(source).read_text(encoding="utf-8")
+if text.count(old) != 1:
+    sys.exit(f"{source}: expected one occurrence of {old!r}, got {text.count(old)}")
+Path(target).write_text(text.replace(old, new), encoding="utf-8")
+EOF
+	got="$(check_workflow_audits "$mutated")"
+	if [[ "$got" != "$4" ]]; then
+		printf '%s: expected "%s", got "%s"\n' "$1" "$4" "$got" >&2
+		exit 1
+	fi
+}
+
+for name in tiny-litert-sidecar-image tiny-trainer-images; do
+	workflow="$repo_root/.github/workflows/$name.yml"
+	refusal="$(check_workflow_audits "$workflow")"
+	if [[ -n "$refusal" ]]; then
+		printf '%s: %s\n' "$workflow" "$refusal" >&2
+		exit 1
+	fi
+	refusal='publish must run the plain audit step directly before the push'
+	step="${publish_audit%$'\n'}"
+	assert_workflow_refused "$workflow" "$publish_audit" '' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit$publish_build" "$publish_build$publish_audit" "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        continue-on-error: true\n' "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        if: false\n' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit" \
+		$'      - uses: docker/build-push-action@v0\n\n'"$publish_audit" 'publish must not push before the audit'
+	step="${contracts_audit%$'\n'}"
+	refusal='contracts must run the plain audit step'
+	assert_workflow_refused "$workflow" "$contracts_audit" '' "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        if: false\n' "$refusal"
+	assert_workflow_refused "$workflow" $'\n  contracts:\n' $'\n  contracts:\n    if: false\n' \
+		'contracts must not be conditional'
+	for job in contracts publish; do
+		assert_workflow_refused "$workflow" $'\n  '"$job"$':\n' \
+			$'\n  '"$job"$':\n    continue-on-error: true\n' 'contracts and publish must not ignore failures'
+	done
+	assert_workflow_refused "$workflow" 'needs: [contracts, publish-policy]' 'needs: [publish-policy]' \
+		'publish must need contracts'
+done
+
 printf 'tiny trainer locks policy tests passed\n'
