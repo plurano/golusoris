@@ -164,6 +164,7 @@ check_workflow_literals() {
 	fi
 }
 
+# Refuse a sidecar workflow that drops, reorders or conditions an audit, verification or signing step.
 check_workflow() {
 	local path="$1" step
 	check_workflow_literals "$path" || return 1
