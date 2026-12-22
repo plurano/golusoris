@@ -229,6 +229,26 @@ class Bash32CompatTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(bash32_compat.scan_text("ok.sh", text), [])
 
+    def test_quoted_brace_does_not_close_a_guard(self) -> None:
+        """Only an unquoted brace closes its own parameter; a plain newline still ends the guard."""
+        finding = [(1, "${items[@]}")]
+        cases = (
+            ('${items[@]+"}" "${items[@]}"}', []),
+            ('"${items[@]+"}" "${items[@]}"}"', []),
+            ('${items[@]+"${other}" "${items[@]}"}', []),
+            ('${items[@]+"${other:-"}"}" "${items[@]}"}', []),
+            ('${items[@]+"x"} "${items[@]}"', finding),
+            ('${items[@]+"}"} "${items[@]}"', finding),
+            ('${items[@]+\\"} "${items[@]}"', finding),
+            ("${items[@]+'\"'} ${items[@]}", finding),
+            ('${items[@]+"} "${items[@]}"', finding),
+            ('${items[@]+"x\n${items[@]}"}', [(2, "${items[@]}")]),
+        )
+        for text, expected in cases:
+            with self.subTest(text=text):
+                found = bash32_compat.scan_text("guard.sh", text)
+                self.assertEqual([(f.line, f.construct) for f in found], expected)
+
     def test_array_inside_another_construct_keeps_finding_order(self) -> None:
         """Verify a case conversion cannot consume an unguarded array unnoticed."""
         text = "mapfile ${name,,${items[*]}} ${other[@]+${name^^${other[*]}}} |& cat"

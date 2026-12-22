@@ -5,7 +5,8 @@
 
 Every line is scanned raw, including comments and heredoc bodies. Only array
 expansions depend on enclosing text. A balanced same-array + guard protects
-them until a single quote or physical comment interrupts it. Spans containing
+them until a single quote or physical comment interrupts it. A guard may span
+lines only through backslash continuations, not plain newlines. Spans containing
 both backticks and backslashes get no guard exemption. A line naming a construct
 as plain text carries a trailing "# bash32-compat: allow <reason>" marker.
 """
@@ -53,7 +54,7 @@ _ARRAY_TARGET = r"(?P<array>[A-Za-z_][A-Za-z0-9_]*)\[[@*]\]"
 _EMPTY_ARRAY_CONSTRUCT = rf"\$\{{{_ARRAY_TARGET}\}}"
 _EMPTY_ARRAY_RE = re.compile(_EMPTY_ARRAY_CONSTRUCT)
 # Why: escape pairs and the PID parameter consume dollars that cannot open guards.
-_PARAMETER_RE = re.compile(rf"\\.|\$\$|'|\$\{{(?:{_ARRAY_TARGET}(?P<operator>\+|\}}))?|\}}")
+_PARAMETER_RE = re.compile(rf"\\.|\$\$|['\"]|\$\{{(?:{_ARRAY_TARGET}(?P<operator>\+|\}}))?|\}}")
 _COMMENT_RE = re.compile(r"(?:^|(?<=[ \t;&|()<>`]))#")
 
 CONSTRUCT_RE = re.compile(
@@ -182,10 +183,24 @@ def _ends_in_continuation(line: str) -> bool:
     return (len(line) - len(stripped)) % 2 == 1
 
 
-def _close_parameter(stack: list[str | None], active: dict[str, int]) -> None:
-    """Pop one brace without reviving a guard invalidated by a quote."""
-    if stack:
-        closed = stack.pop()
+class _Parameter:
+    """An open parameter expansion: its guard array, if any, and its own double-quote state."""
+
+    __slots__ = ("array", "quoted")
+
+    def __init__(self, array: str | None) -> None:
+        self.array = array
+        self.quoted = False
+
+
+def _track_delimiter(delimiter: str, stack: list[_Parameter], active: dict[str, int]) -> None:
+    """Toggle the innermost quote or pop its brace without reviving an invalidated guard."""
+    if not stack:
+        return
+    if delimiter == '"':
+        stack[-1].quoted = not stack[-1].quoted
+    elif not stack[-1].quoted:
+        closed = stack.pop().array
         if closed is not None and active.get(closed):
             active[closed] -= 1
 
@@ -200,7 +215,7 @@ def _parameter_tokens(text: str, start: int, end: int) -> Iterator[re.Match[str]
 
 def _guarded_in_span(text: str, start: int, end: int) -> set[int]:
     """Find protected expansion offsets in a bounded span of the joined line."""
-    stack: list[str | None] = []
+    stack: list[_Parameter] = []
     active: dict[str, int] = {}
     guarded: set[int] = set()
     for token in _parameter_tokens(text, start, end):
@@ -208,14 +223,14 @@ def _guarded_in_span(text: str, start: int, end: int) -> set[int]:
         if token[0].endswith("'"):
             # Why: even a backslash can be literal inside single quotes, so keep only brace ownership.
             active.clear()
-        elif token[0] == "}":
-            _close_parameter(stack, active)
+        elif token[0] in ('"', "}"):
+            _track_delimiter(token[0], stack, active)
         elif token["operator"] == "}":
             if active.get(name, 0):
                 guarded.add(token.start())
         elif token[0].startswith("${"):
             # Why: every nested parameter owns a closing brace, even when it guards no array.
-            stack.append(name)
+            stack.append(_Parameter(name))
             if name is not None:
                 active[name] = active.get(name, 0) + 1
     # Why: an unfinished parameter leaves the extent of its guard uncertain.
