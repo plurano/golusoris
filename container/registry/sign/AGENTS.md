@@ -12,14 +12,6 @@ No cosign binary, no exec (HISS-08). Output = layout `cosign sign` writes with
 new bundle format (cosign v3 default) -> `cosign verify` accepts output;
 `Verify` reads same layout back (own or cosign v3 signatures).
 
-## API
-
-```go
-sig, err := sign.Image(ctx, client, "ghcr.io/org/app@sha256:...", // *registry.Client; digest required
-    sign.Signer{Key: kmsSigner},                                  // crypto.Signer: memory, PKCS#11, KMS
-    sign.Options{RekorURL: "https://rekor.sigstore.dev"})         // optional log
-```
-
 ## Hard rules
 
 - `Signer{Key}` -> public-key bundle. `Signer{IDToken}` -> keyless. Both -> Fulcio cert over caller key.

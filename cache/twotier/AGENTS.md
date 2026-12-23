@@ -14,46 +14,6 @@ read short-circuits at first tier that has key and back-fills faster tiers it sk
 `cache.twotier.l2 = none` drops L2 (standalone, no Redis); same typed API + singleflight.
 Optional cross-replica invalidation evicts peers' L1 on every Set / Delete / prefix invalidation.
 
-## Usage
-
-```go
-// Wire (provides *twotier.TwoTier):
-fx.New(
-    golusoris.Core,
-    golusoris.CacheMemory, // *memory.Cache  (L1)
-    golusoris.CacheRedis,  // rueidis.Client (L2)
-    golusoris.CacheTwoTier,
-)
-
-// Get a typed view and read through it:
-func NewUserService(tt *twotier.TwoTier) *UserService {
-    users := twotier.NewTyped[*User](tt, "user")
-    return &UserService{cache: users}
-}
-
-func (s *UserService) Load(ctx context.Context, id string) (*User, error) {
-    return s.cache.Get(ctx, id, func(ctx context.Context) (*User, error) {
-        return s.db.LoadUser(ctx, id) // origin; runs once on a full miss
-    })
-}
-```
-
-## Key API
-
-| Symbol | Purpose |
-| --- | --- |
-| `twotier.Module` | fx module — provides `*twotier.TwoTier`; starts `Listen` on fx start |
-| `twotier.New(l1, opts, logger, ...Option)` | constructor; `WithRedis(client)` for `l2 = redis`, `WithBroadcaster(b)` for invalidation |
-| `Broadcaster` / `NewBusBroadcaster(bus, topic, logger)` | invalidation channel; bus adapter over `realtime/pubsub` (`pubsub/redis` reuses L2 server) |
-| `(*TwoTier).Listen()` | subscribe to peer notices; returns stop func |
-| `ErrBroadcast` | wraps failed broadcast; local tiers already changed |
-| `twotier.NewTyped[V](tt, prefix)` | Type-safe view with a key prefix |
-| `Typed.Get(ctx, k, loader)` | Read-through L1 → L2 → loader; back-fills tiers |
-| `Typed.Set(ctx, k, v)` | Write-through to both tiers |
-| `Typed.Delete(ctx, k)` | Removes from both tiers |
-| `Typed.InvalidatePrefix(ctx, prefix)` | Bulk-evicts every key under the view + `prefix` from both tiers (`""` clears the whole view) |
-| `(*TwoTier).InvalidatePrefix(ctx, prefix)` | Same, but takes an already-composed key prefix (no view prefix added) |
-
 ## Locking
 
 - `mutation` covers epoch, `l2Pending`, `prefixPending`, and L1.
@@ -140,3 +100,5 @@ Fenced-fill evictions during failed write -> same key state and read-through as 
 - Don't store values that don't JSON-round-trip — L2 holds JSON, not  live object.
 - Don't cache by floating-point keys — keys are plain strings; format floats
  canonically before keying.
+
+Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.

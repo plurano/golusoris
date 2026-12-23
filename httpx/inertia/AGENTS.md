@@ -54,23 +54,6 @@ Multi-word leaf keys with underscores (`root_template`, `manifest_path`,
 `config.Options.CompoundKeys` when set via env, otherwise koanf splits underscore (`APP_INERTIA_ROOT_TEMPLATE` -> `inertia.root.template`). YAML/JSON
 config files need no such declaration.
 
-## Why gonertia/v3
-
-- **Zero third-party deps** — pure `net/http`, adds nothing to supply-chain
- surface (clean govulncheck/SLSA story). MIT-licensed.
-- **Full Inertia.js v2 protocol** — tracks `inertiajs/inertia-laravel`:
- Optional/Defer/Merge/Always/Scroll props, encrypted history, partial reloads,
- version-mismatch 409 handshake, SSR. Ships first-class test assertion
- helpers (`AssertFromBytes` -> `AssertComponent/AssertProps/AssertVersion`).
-- **Router-agnostic** — `Middleware` is `func(http.Handler) http.Handler`, drops
- straight onto chi. Constructors accept `fs.FS` (`NewFromFileFS`,
- `WithVersionFromFileFS`), fitting embed--shell deployment model.
-
-Alternatives considered (see ADR): `petaki/inertia-go` (older Inertia v1 shape —
-no deferred/merge/always helpers, no assertion helpers); `elipZis/inertia-echo`
-(archived, Echo-coupled); hand-rolling protocol (partial reloads + version
-dance are exactly where DIY silently diverges from JS client).
-
 ## Notes
 
 - **adapter is useless without frontend contract**: built JS bundle,  `root.html` with `{{ .inertia }}` / `{{ .inertiaHead }}` placeholders, and  matching `@inertiajs/{vue,react,svelte}` client. Without them browser
@@ -90,3 +73,5 @@ dance are exactly where DIY silently diverges from JS client).
  manifest-checksum option, so two modules stay independent.
 
 See `docs/adr/0009-gonertia-for-inertia-adapter.md`.
+
+Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
