@@ -183,7 +183,7 @@ classDef decide fill:#111a35,stroke:#8b5cf6,stroke-width:2px,color:#e2e8f0
 | Module | Purpose | Key dep |
 | --- | --- | --- |
 | `core/config/` | koanf v2 — env + file + YAML, Kubernetes secret dirs, `*_FILE` env indirection, file-watch (ConfigMap hot-reload), SIGHUP hook | knadh/koanf/v2 |
-| `core/codec/yaml/` | fleet YAML codec — strict, bounded, atomic writes | go.yaml.in/yaml/v3 |
+| `core/codec/yaml/` | fleet YAML codec — strict, bounded, atomic writes | go.yaml.in/yaml/v4 |
 | `core/codec/jcs/` | RFC 8785 JSON canonicalisation for hashed/signed records — UTF-16 member order, ECMAScript numbers, refuses duplicate names, lone surrogates, invalid UTF-8 | stdlib |
 | `core/log/` | slog factory: tint (dev) / JSON (prod), podinfo attrs, OTel bridge | lmittmann/tint |
 | `core/errors/` | typed error codes, HTTP status mapping, RFC 9457 responses | go-faster/errors |

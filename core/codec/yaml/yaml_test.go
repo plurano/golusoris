@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -126,5 +127,55 @@ func TestEncodeIndentOption(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "    - x\n") {
 		t.Fatalf("expected 4-space indent:\n%s", buf.String())
+	}
+}
+
+// TestEncodeKeepsLongStringsOnOneLine guards against the v4 default of wrapping at 80 columns.
+func TestEncodeKeepsLongStringsOnOneLine(t *testing.T) {
+	t.Parallel()
+	words := strings.Repeat("word ", 40) + "end"
+	tests := []struct{ name, value, want string }{
+		{name: "plain", value: words, want: "name: " + words + "\n"},
+		{name: "quoted", value: "- " + words, want: "name: '- " + words + "'\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := yaml.Marshal(map[string]string{"name": tc.value})
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got:\n%s\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestEncodeIndentBounds pins the exact layout at, inside and outside the supported indent range.
+func TestEncodeIndentBounds(t *testing.T) {
+	t.Parallel()
+	in := map[string]any{"a": map[string]any{"b": []string{"x"}}}
+	for indent, width := range map[int]int{-1: 2, 0: 2, 1: 2, 2: 2, 3: 3, 9: 9, 10: 2} {
+		t.Run(strconv.Itoa(indent), func(t *testing.T) {
+			t.Parallel()
+			got, err := yaml.Options{Indent: indent}.Marshal(in)
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			pad := strings.Repeat(" ", width)
+			want := "a:\n" + pad + "b:\n" + pad + pad + "- x\n"
+			if string(got) != want {
+				t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+// TestEncodeUnsupportedValue verifies that a value without a YAML form is an error, not a panic.
+func TestEncodeUnsupportedValue(t *testing.T) {
+	t.Parallel()
+	if got, err := yaml.Marshal(map[string]any{"c": make(chan int)}); err == nil {
+		t.Fatalf("Marshal of a channel returned %q and no error", got)
 	}
 }
