@@ -37,4 +37,8 @@ symmetric encryption, and secure-random helpers. Stateless functions work direct
 - Don't compare password hashes with `==`; always use `VerifyPassword`.
 - Don't roll your own cipher mode here — if AES-GCM doesn't fit, raise ADR.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Rules behind the reference
+
+- `crypto.key` required (hex AES key) by `Module`.
+
+Key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.

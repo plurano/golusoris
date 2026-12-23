@@ -29,18 +29,17 @@ local storage backend).
  govips (CGO) and are out of scope.
 - **Decode-bomb guards run first.** `max_bytes` bounds encoded buffering.
  `image.DecodeConfig` + division-safe `max_pixels` runs before full decode.
-- **Strip cancellation starts before source access.** Pre-canceled requests read
-  zero bytes; bounded phase-one buffering polls context before and after every
-  source read.
+- **Strip cancellation starts before source access.** Pre-canceled request reads zero bytes; phase-one
+ buffering polls context around every source read.
 - **`Fetcher` is only sanctioned URL-fetch entry point.** default
  `http.Client` elsewhere bypasses SSRF guard. `allow_private=true` disables
  guard for trusted internal fetches and logs warning.
-- **`Detect`'s read bound is always enforced.** Unlike `CleanKey`'s optional
- `maxLen` (0 = unbounded), `maxHeaderBytes <= 0` falls back to fixed 8192
- default rather than disabling cap — arbitrary `io.Reader` must never
- be drained without scalar bound (HISS-02). short read (source has
- fewer bytes than bound) is not error; only zero bytes is
- (`ErrEmptyInput`).
+- **`Detect`'s read bound is always enforced** (HISS-02): `maxHeaderBytes <= 0` -> 8192 default, never
+ unbounded (unlike `CleanKey`'s `maxLen` 0). Short read = ok; zero bytes = `ErrEmptyInput`.
 - Fetch errors pass through `requesterr.Redact` (presigned query signature); `ErrBlockedAddress` names `req.URL.Hostname()` only.
+- GIF: sum all frame pixels before `gif.DecodeAll` (decode bomb).
+- Fetch deadlines use `context.WithTimeout`; deliberately not the injectable clock.
+- `CheckDeclaredType` flags actual disagreement only: empty declared type or unmatched `Detection` -> nil. Unparseable declaration -> `ErrDeclaredTypeInvalid`, never raw-string fallback.
+- `Detect` buffer follows reader length, never preallocates `maxHeaderBytes`.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API, choices per concern and notes: [REFERENCE.md](REFERENCE.md). Read before changing this package.

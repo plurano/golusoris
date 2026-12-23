@@ -70,4 +70,4 @@ a whole-client wrapper. Object-key traversal validation stays pure stdlib
 - golang/go#79925 — `net.IP.IsPrivate` is not a security primitive.
 - OSV GO-2025-3598 — advisory on `rwcarlsen/goexif`.
 - [principles.md §2.5 / §2.6](../principles.md) — security + wire-protocol standards.
-- `storage/safety/AGENTS.md` — implementation + config keys.
+- `storage/safety/AGENTS.md` — implementation rules; config keys in `storage/safety/REFERENCE.md`.

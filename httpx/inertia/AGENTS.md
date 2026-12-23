@@ -74,4 +74,4 @@ config files need no such declaration.
 
 See `docs/adr/0009-gonertia-for-inertia-adapter.md`.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Why gonertia/v3: [REFERENCE.md](REFERENCE.md). Read before changing this package.

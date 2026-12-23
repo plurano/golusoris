@@ -6,8 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # ai/tiny/serve/tflite/sidecar
 
-LiteRT HTTP inference sidecar runtime, container, and test suite.
-Deployment: [README](README.md).
+LiteRT HTTP inference sidecar runtime, container, test suite. Deployment: [README](README.md).
 
 ## Contract
 
@@ -24,5 +23,8 @@ Deployment: [README](README.md).
 - Unit tests: `pytest ai/tiny/serve/tflite/sidecar`.
 - Container build: `docker build -t golusoris-litert-sidecar:test ai/tiny/serve/tflite/sidecar/`.
 - Integration smoke: `bash scripts/ci/tiny-litert-sidecar-smoke.sh`.
+- Startup needs `requirements.lock` installed; missing dependency fails startup.
+- Publish gate: `vars.TINY_LITERT_SIDECAR_PUBLISH_ENABLED == true` + environment `tiny-litert-sidecar-publish`.
+- Verify digest with `scripts/ci/tiny-trainer-verify-image.sh` before deployment; full command in [REFERENCE.md](REFERENCE.md#publication-and-verification).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Contract, publication and verification: [REFERENCE.md](REFERENCE.md). Read before changing this package.

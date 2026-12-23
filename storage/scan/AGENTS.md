@@ -66,5 +66,6 @@ skip); immutable signature-preloaded ClamAV + Ryuk references from
 `internal/testimages`, freshclam off, no network; EICAR vector. Never check real malware in.
 - Timing convention: `clk clock.Clock` is injected for any future retry/backoff
  logic; never `time.Now()` directly.
+- **SECURITY**: `fail_open` default MUST stay `false` (scanner down -> reject).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Config and why baruwa-enterprise/clamd: [REFERENCE.md](REFERENCE.md). Read before changing this package.

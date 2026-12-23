@@ -101,4 +101,4 @@ Fenced-fill evictions during failed write -> same key state and read-through as 
 - Don't cache by floating-point keys — keys are plain strings; format floats
  canonically before keying.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Usage and key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.

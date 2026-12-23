@@ -32,10 +32,19 @@ verbatim; `Expires` = server-enforced deadline.
 
 - Don't call `URL` on `LocalBucket` expecting HTTP URL — serve with `httpx/rangeserve` instead.
 - Don't store raw user-supplied filenames as keys — sanitize first (no `../`, no null bytes).
-- Don't use `ListOptions{Limit: 0}` as exhaustive scan; zero now means
- finite default, and oversized or negative limits fail validation.
+- Don't use `ListOptions{Limit: 0}` as exhaustive scan: finite default; oversized or negative limits fail.
 - Don't use `LocalBucket` in multi-replica deployments — use shared S3/GCS bucket.
-- All backends validate keys through `storage.CleanKey`; `storage/safety`
-  re-exports same contract. Empty prefixes are valid only for `List`.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Contract
+
+- All backends validate keys through `storage.CleanKey` (re-exported by `storage/safety`); empty prefix only for `List`.
+- S3 static credentials: both fields or neither; half-configured pair = error.
+- S3 `Copy`: every request pins source ETag; concurrent overwrite fails copy, never mixes versions.
+- S3 + local `Put` snapshot caller metadata first.
+- Paging: short page != end; only empty page = end. Listing never skips objects; out-of-order key -> `ErrListOrder`.
+- Local `Put`: per-base lock + transaction journal through same `os.Root` as mutation. Names `.golusoris-*` (`put-*.tmp`, `meta-*.json`, `lock`, `staging`, journal) reserved, omitted from listings.
+- Local reads fail closed on body hash mismatch.
+- Parent-sync failure of local `Put` or `Delete` = indeterminate commit: change visible, caller receives durability error.
+- New backend -> run `testutil/objstore.RunConformance` against it.
+
+Bucket interface and S3 backend: [REFERENCE.md](REFERENCE.md). Read before changing this package.

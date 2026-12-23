@@ -26,4 +26,4 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - Dependency choice (Hard Rule 2), measured `go list -m all` / go.sum, probe module per option: stdlib + `golang.org/x/oauth2` v0.37.0 3/4 clean; `cloud.google.com/go/kms` v1.35.0 (gRPC) 188/96; sigstore `pkg/signature/kms/gcp` v1.11.0 230/112. Both alternatives pull `golang.org/x/net` v0.58 + `x/crypto` v0.55 with govulncheck findings.
 - Module graph weight = tests only: `sign` (e2e). No root golusoris require (vault notes apply).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API, IAM and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

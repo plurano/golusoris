@@ -26,5 +26,6 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - Dependency choice (Hard Rule 2), measured `go list -m all` / `go mod graph` / go.sum, probe module per option: stdlib 1/2/0; `hashicorp/vault/api` v1.23.0 51/114/59; `openbao/openbao/api/v2` v2.7.1 50/98/54; sigstore `pkg/signature/kms/hashivault` v1.11.0 113/258/87. vault/api, openbao api, sigstore pick `golang.org/x/net` v0.47 (GO-2026-6617/6612/6611 reachable until bumped). sigstore provider also: `init()` registration, no ctx on transit calls, token only from env/`~/.vault-token`, `log.Printf`.
 - Module graph weight = tests only: `sign` (e2e) + testcontainers. Own graph 442 modules / 2051 edges / 513 go.sum lines. Consumer importing `vault`: build list = stdlib + this module; pruned graph 147 modules, go.sum 290 lines (go.mod hashes).
 - No root golusoris require: root `testutil/*` + `internal/testimages` unusable here (consumer `go mod tidy` resolves test imports of deps against released root, package absent until next root release).
+- Image pin count change in `internal/vaultdev/images.go` -> update `scripts/ci/renovate-policy-test.py` (expects 3).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API, server policy and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

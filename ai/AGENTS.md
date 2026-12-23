@@ -8,4 +8,4 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Artificial intelligence, numerical optimization, and machine learning packages.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Package table: [REFERENCE.md](REFERENCE.md). Read before changing this package.

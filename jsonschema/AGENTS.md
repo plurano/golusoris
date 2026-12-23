@@ -97,4 +97,4 @@ doc, err := jsonschema.GenerateConfig(values{DB: dbpgx.DefaultOptions()},
  useful to catch `jsonschema:"minimum=..."`/`pattern=...` struct-tag
  constraint that sample value itself violates.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Why invopop/jsonschema, dependency diligence: [REFERENCE.md](REFERENCE.md). Read before changing this package.

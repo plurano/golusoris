@@ -71,4 +71,4 @@ storage.azblob.concurrency  = 5        # 1..32 (SDK default is CPU-scaled: alway
   ADLS Gen2 hierarchical-namespace account lists out of byte order ->
   `storage.ErrListOrder`, never skips objects.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

@@ -25,4 +25,4 @@ Registry credential chain behind `container/registry`'s injectable
 - Don't point tests at real cloud endpoints; `ecr` tests block non-loopback egress.
 - Docker `credsStore`/`credHelpers` run `docker-credential-<name>` binaries; set `docker_config.disabled` in hardened pods.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API, providers, fx wiring and dependency choice: [REFERENCE.md](REFERENCE.md). Read before changing this package.

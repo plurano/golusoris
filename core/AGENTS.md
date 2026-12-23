@@ -24,4 +24,8 @@ stay in root module and import core.
  `module: github.com/golusoris/golusoris/core`; root drift test enforces it.
 - **Own release line.** `core/vX.Y.Z` and `vX.Y.Z` version apart; core-only commit never bumps root (`exclude-paths` in `release-please-config.json`). Root `go.mod` requires released `core` version (in-repo `replace` for dev).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Rules behind the reference
+
+- Separate module: build, test, lint inside `core/` (root `./...` skips it), or `make build-all ci-all` from root.
+
+Package table and developing: [REFERENCE.md](REFERENCE.md). Read before changing this package.

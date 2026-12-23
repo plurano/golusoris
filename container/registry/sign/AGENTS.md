@@ -20,4 +20,4 @@ new bundle format (cosign v3 default) -> `cosign verify` accepts output;
 - Own go.mod: sigstore-go graph = +282 modules over `container/registry` (116 -> 398). Non-signing registry consumers stay lean. Root + core gain nothing.
 - `rekor >= v1.5.4` required: v1.5.3 links `golang.org/x/crypto/openpgp` (GO-2026-5932, no fix) via `rekor/pkg/pki/pgp` init. v1.5.4 uses ProtonMail/go-crypto. `grpc >= v1.83.1` (GO-2026-6348).
 
-Full API, wire format and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API, verify, layouts, ID tokens, wire format and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

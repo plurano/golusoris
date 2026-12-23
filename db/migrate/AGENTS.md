@@ -45,4 +45,8 @@ other golang-migrate database URL whose driver program registers.
 - Don't auto-rollback in production — `Down()` is manual escape hatch.
 - Before editing `reconcile.go` or `sqlscan.go`: dirty repair of `Up` rests on allow-list `nextDownBlocks`; contract in [REFERENCE.md](REFERENCE.md).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Rules behind the reference
+
+- Dirty repair never drops a valid index, never clears a foreign comment on migrations table; unparsed next down blocks repair.
+
+Conventions and pinned upstream: [REFERENCE.md](REFERENCE.md). Read before changing this package.

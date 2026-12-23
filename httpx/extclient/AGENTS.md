@@ -80,4 +80,4 @@ httpx.extclient.services.github.breaker.max     = 5
  pragmatic path. If you truly need generated typed client, that's separate
  ogen pipeline.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.

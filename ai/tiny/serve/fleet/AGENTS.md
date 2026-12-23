@@ -34,4 +34,4 @@ scheduler.
 - Don't run training here — this is inference half. Trainers live in
  `ai/tiny/gemma` + `ai/tiny/litert`.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Topology, surface and wiring: [REFERENCE.md](REFERENCE.md). Read before changing this package.

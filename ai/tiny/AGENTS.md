@@ -35,6 +35,8 @@ Shipped trainers: Gemma text generation; LiteRT image classification.
  trust. Zero timeout becomes finite `tiny.DefaultRunTimeout` (2h).
  `NetworkDisabled` overrides runner network configuration;
  `MaxOutputFileBytes` becomes container `RLIMIT_FSIZE`.
-- Datasets: local `file:` only, beneath `Options.DatasetRoot`. No Go-native training. Job fields: canonical JSON values, 1 MiB cap. Details in [REFERENCE.md](REFERENCE.md).
+- Dataset URI: local `file:` under required `Options.DatasetRoot`. No Go-native training.
+- `Train` needs non-empty safe single-segment `Job.ID` + `Job.Name`; `SaveJob` first when ID is needed.
+- `Dataset.SchemaHint` + `Hyperparams`: canonical JSON values only; Go-only values fail at `SaveJob`; 1 MiB cap.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Surface, layout, design notes and migrations: [REFERENCE.md](REFERENCE.md). Read before changing this package.

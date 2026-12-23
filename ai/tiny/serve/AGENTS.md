@@ -12,4 +12,4 @@ unified `tiny.Predictor` interface.
 HTTP clients: clone caller client. Preserve positive timeout. Replace zero
 timeout with adapter bound: Ollama 60s; LiteRT 30s.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Layout, contract and split from trainers: [REFERENCE.md](REFERENCE.md). Read before changing this package.

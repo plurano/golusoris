@@ -25,4 +25,8 @@ One OCI client for fleet; oras-go deliberately not used.
  `remote` package; wrapping `remote` directly keeps auth/transport/context
  injection explicit, which is point of this package.
 
-Full API, wire format and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Rules behind the reference
+
+- Every network method takes `context.Context` and is also bounded by `Options.Timeout` (default 30s, HISS-02).
+
+API, fx wiring, credentials and notes: [REFERENCE.md](REFERENCE.md). Read before changing this package.

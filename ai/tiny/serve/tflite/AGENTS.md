@@ -19,4 +19,4 @@ client — sidecar holds TF-Lite interpreter.
 - Don't create inline `http.Client{}` in production. Prefer `extclient.New()` or
   parent `httpx` transport for retry, circuit-breaker, and OTel.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Surface, options, sidecar contract, runtime status and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

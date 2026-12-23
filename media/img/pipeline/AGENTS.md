@@ -87,4 +87,4 @@ fx.New(
 - Source reads check request cancellation before and after every read.
 - `storage.Bucket` needs `SourceFromBucket`; `Bucket.Get` also returns metadata.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Token format and config: [REFERENCE.md](REFERENCE.md). Read before changing this package.

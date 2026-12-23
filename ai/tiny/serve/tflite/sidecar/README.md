@@ -93,7 +93,7 @@ Go `Predictor.Predict` accepts encoded image bytes or a base64 string and return
 ## Upgrade
 
 Resolve the new release's immutable image digest and record its source commit and tag from the publication workflow.
-Follow the [publication identity contract](AGENTS.md#publication-and-verification) and run the verifier from the repository root before deployment:
+Follow the [publication identity contract](REFERENCE.md#publication-and-verification) and run the verifier from the repository root before deployment:
 
 ```bash
 bash scripts/ci/tiny-trainer-verify-image.sh \

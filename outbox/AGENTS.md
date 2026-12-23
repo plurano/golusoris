@@ -42,4 +42,9 @@ drainer atomically enqueues River jobs + marks rows dispatched.
  blow up river job too. Reference external store.
 - Dispatcher returning `(nil, nil, nil)` drops event: marked dispatched, nothing enqueued. Contract in [REFERENCE.md](REFERENCE.md).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Rules behind the reference
+
+- Apply `outbox/migrations/` before deploying code that calls `Add` / `Pending`.
+- Migration `20261007000003_outbox_cloudevents` rewrites existing rows under exclusive lock: plan window on large tables.
+
+CloudEvents envelope, migration and dispatcher contract: [REFERENCE.md](REFERENCE.md). Read before changing this package.

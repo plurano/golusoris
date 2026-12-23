@@ -44,4 +44,4 @@ error events also arrive as terminal errors; partial content is never success.
 - API keys: load through `golusoris/secrets` or environment.
 - Streams: drain channel or cancel context.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+Options and `OpenAIClient`: [REFERENCE.md](REFERENCE.md). Read before changing this package.

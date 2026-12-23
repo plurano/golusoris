@@ -23,5 +23,6 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 - Dependency choice (Hard Rule 2), measured `go list -m all` / go.sum, probe module per option: aws-sdk-go-v2 `service/kms` v1.61.3 + `config` v1.33.8 16/30, govulncheck clean; sigstore `pkg/signature/kms/aws` v1.11.0 91/66, `golang.org/x/crypto` v0.55 findings, `init()` registration.
 - Module graph weight = tests only: `sign` (e2e) + testcontainers. No root golusoris require (vault notes apply).
+- LocalStack test pin stays < 2026 (2026.03+ needs auth token; `renovate.json` holds it). Pin count change -> update `scripts/ci/renovate-policy-test.py` (expects 2 for `images.go`).
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API, IAM policy and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

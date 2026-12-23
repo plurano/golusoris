@@ -71,5 +71,6 @@ node-local scratch during upload. Stream into Bucket once on
 - Download disabled by default (`disable_download: true`). Serve via Bucket,
   not tusd.
 - CORS for tus's custom headers is delegated to `httpx/cors`, not configured here.
+- Never share `scratch_dir` between applications. `max_size` must be positive; `scratch` accepts only `local`.
 
-Full API, config and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+API and wiring: [REFERENCE.md](REFERENCE.md). Read before changing this package.
