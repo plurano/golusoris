@@ -80,7 +80,7 @@ packages:
     domain: config
     capabilities: [config.yaml]
     description: "Package yaml is the framework's single YAML codec."
-    replaces: [github.com/goccy/go-yaml, go.yaml.in/yaml/v3, go.yaml.in/yaml/v4, gopkg.in/yaml.v2, gopkg.in/yaml.v3, sigs.k8s.io/yaml]
+    replaces: [github.com/goccy/go-yaml, go.yaml.in/yaml/v3, gopkg.in/yaml.v2, gopkg.in/yaml.v3, sigs.k8s.io/yaml]
   - import: github.com/golusoris/golusoris/core/config
     module: github.com/golusoris/golusoris/core
     domain: config

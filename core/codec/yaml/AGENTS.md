@@ -33,4 +33,18 @@ place to patch. Capability key: `config.yaml`.
  at 80 columns, change bytes of committed files.
 - Don't pass types with `UnmarshalYAML(*yaml.Node)` from yaml v3: decode fails.
  Use v4 `Node`, or `UnmarshalYAML(func(any) error)`.
+- Don't expect v3 bytes for every string. v4 block style differs: leading newline,
+ space before newline, whitespace-only text. Value read back stays equal.
+- Don't decode lossy numbers: `1.5` or `-.inf` into integer fails. `1.0` into int passes.
+- Don't decode mapping or sequence into `encoding.TextUnmarshaler` type: fails. Scalar only.
+- Don't leave value `<<` unquoted: v4 drops that value, no error, for every target
+ except plain `string`. `Marshal` quotes it.
+- Don't put custom tag (`!foo a`) on value for named string type: fails. Plain `string` keeps text.
+- Don't write comment without space before `#` after quote, bracket or block header: fails.
+- Don't leave text after quoted or bracketed root value (`"v" x`): fails. v3 ignored it.
+- Don't write lone `-` in flow list, `\'` in double quotes, or `,[]{}` in tag: fails.
+- Don't write `[a:]` or `[?a]` unquoted: `[a:]` = map with key `a`, `[?a]` = text `?a`.
+- Don't write `0b+1` or `0o+1` for number: v4 reads text.
+- Don't share one v4 `Node` across goroutines while encoding: `Marshal` rewrites its `Tag`.
+- Don't rely on `Tag` alone in hand-built `Node`: `!!float` + `1` writes `1`. Set `TaggedStyle`.
 - Don't bypass `WriteFile` for manifests — partial writes corrupt lockfiles.

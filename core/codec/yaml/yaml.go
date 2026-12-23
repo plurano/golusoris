@@ -79,7 +79,7 @@ func (o Options) Marshal(v any) ([]byte, error) {
 
 // Encode writes v as a YAML document to w.
 func (o Options) Encode(w io.Writer, v any) error {
-	// The v3 layout and unlimited line width keep files written by earlier releases byte-stable.
+	// Without these options v4 wraps at 80 columns; some multiline strings still differ from v3 output.
 	enc, err := yamlv4.NewDumper(w, yamlv4.WithV3Defaults(), yamlv4.WithIndent(o.indent()), yamlv4.WithLineWidth(-1))
 	if err != nil {
 		return fmt.Errorf("yaml: new encoder: %w", err)

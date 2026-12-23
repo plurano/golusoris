@@ -7,11 +7,15 @@ package yaml_test
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+
+	yamlv4 "go.yaml.in/yaml/v4"
 
 	"github.com/golusoris/golusoris/core/codec/yaml"
 )
@@ -177,5 +181,167 @@ func TestEncodeUnsupportedValue(t *testing.T) {
 	t.Parallel()
 	if got, err := yaml.Marshal(map[string]any{"c": make(chan int)}); err == nil {
 		t.Fatalf("Marshal of a channel returned %q and no error", got)
+	}
+}
+
+// TestEncodeMultilineStrings pins the block layout of strings that v3 wrote differently.
+func TestEncodeMultilineStrings(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, value, want string }{
+		{name: "leading newline", value: "\na", want: "k: |-\n\n  a\n"},
+		{name: "space before newline", value: "aa \n", want: "k: |\n  aa \n"},
+		{name: "leading blank", value: " a \n", want: "k: |2\n   a \n"},
+		{name: "whitespace only", value: "  \t\n", want: "k: \"  \\t\\n\"\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := yaml.Marshal(map[string]string{"k": tc.value})
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			var out map[string]string
+			if err := yaml.Unmarshal(got, &out); err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			if out["k"] != tc.value {
+				t.Fatalf("read back %q, want %q", out["k"], tc.value)
+			}
+		})
+	}
+}
+
+// TestDecodeNumberIntoInt verifies that a number is refused rather than truncated.
+func TestDecodeNumberIntoInt(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		input   string
+		want    int
+		wantErr bool
+	}{
+		{input: "1.0", want: 1},
+		{input: "1e3", want: 1000},
+		{input: "1.5", wantErr: true},
+		{input: "-1.5", wantErr: true},
+		{input: "-.inf", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.input, func(t *testing.T) {
+			t.Parallel()
+			var got int
+			err := yaml.Unmarshal([]byte(tc.input), &got)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("got %d, err %v; want %d, error %t", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestDecodeTextUnmarshaler verifies that a text type takes a scalar and refuses a sequence.
+func TestDecodeTextUnmarshaler(t *testing.T) {
+	t.Parallel()
+	var ip net.IP
+	if err := yaml.Unmarshal([]byte("192.0.2.1"), &ip); err != nil || ip.String() != "192.0.2.1" {
+		t.Fatalf("scalar: got %v, err %v", ip, err)
+	}
+	if err := yaml.Unmarshal([]byte("[1, 2, 3, 4]"), &ip); err == nil {
+		t.Fatalf("sequence decoded into %v without an error", ip)
+	}
+}
+
+type nodeHook struct{ value string }
+
+func (h *nodeHook) UnmarshalYAML(n *yamlv4.Node) error { return n.Decode(&h.value) }
+
+type funcHook struct{ value string }
+
+func (h *funcHook) UnmarshalYAML(decode func(any) error) error { return decode(&h.value) }
+
+// TestDecodeHooks verifies both hook forms the migration note recommends.
+func TestDecodeHooks(t *testing.T) {
+	t.Parallel()
+	var out struct {
+		Node nodeHook `yaml:"node"`
+		Func funcHook `yaml:"func"`
+	}
+	if err := yaml.Unmarshal([]byte("node: a\nfunc: b\n"), &out); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if out.Node.value != "a" || out.Func.value != "b" {
+		t.Fatalf("hooks got %+v", out)
+	}
+}
+
+// TestDecodeSyntax pins the parser behaviour that changed from yaml v3 and is
+// listed in the package AGENTS.md. An empty want means the input is refused.
+func TestDecodeSyntax(t *testing.T) {
+	t.Parallel()
+	tests := []struct{ name, input, want string }{
+		{name: "comment after space", input: `k: "v" # c`, want: `map[string]interface {}{"k":"v"}`},
+		{name: "comment after quote", input: `k: "v"# c`},
+		{name: "comment after flow", input: `k: [a]# c`},
+		{name: "comment after block header", input: "k: |# c\n  a\n"},
+		{name: "lone dash in flow", input: `[-]`},
+		{name: "escaped single quote", input: `"\'"`},
+		{name: "tag with flow character", input: `!, a`},
+		{name: "text after quoted root", input: `"v" x`},
+		{name: "text after flow root", input: `{a: 1} x`},
+		{name: "colon before flow end", input: `[a:]`, want: `[]interface {}{map[string]interface {}{"a":interface {}(nil)}}`},
+		{name: "question mark in flow", input: `[?a]`, want: `[]interface {}{"?a"}`},
+		{name: "bare tag", input: `!`, want: `""`},
+		{name: "signed binary digits", input: `0b+1`, want: `"0b+1"`},
+		{name: "top level block scalar", input: "|\na\n", want: `"a\n"`},
+		{name: "blank last line without newline", input: "k: |\n a\n  ", want: `map[string]interface {}{"k":"a\n \n"}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out any
+			err := yaml.Unmarshal([]byte(tc.input), &out)
+			if tc.want == "" {
+				if err == nil {
+					t.Fatalf("%q decoded into %#v without an error", tc.input, out)
+				}
+				return
+			}
+			if got := fmt.Sprintf("%#v", out); err != nil || got != tc.want {
+				t.Fatalf("%q: got %s, err %v; want %s", tc.input, got, err, tc.want)
+			}
+		})
+	}
+}
+
+type namedString string
+
+// TestDecodeNamedString verifies that a named string type refuses a custom tag
+// and that an unquoted merge marker is dropped, where a plain string keeps both.
+func TestDecodeNamedString(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		input     string
+		plain     string
+		named     namedString
+		wantError bool
+	}{
+		{input: "a", plain: "a", named: "a"},
+		{input: "!foo a", plain: "a", wantError: true},
+		{input: "<<", plain: "<<"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.input, func(t *testing.T) {
+			t.Parallel()
+			var plain string
+			if err := yaml.Unmarshal([]byte(tc.input), &plain); err != nil || plain != tc.plain {
+				t.Fatalf("string: got %q, err %v; want %q", plain, err, tc.plain)
+			}
+			var named namedString
+			err := yaml.Unmarshal([]byte(tc.input), &named)
+			if (err != nil) != tc.wantError || named != tc.named {
+				t.Fatalf("named: got %q, err %v; want %q, error %t", named, err, tc.named, tc.wantError)
+			}
+		})
 	}
 }
