@@ -51,7 +51,7 @@ else
 		candidates+=("$candidate")
 	done <"$candidate_list"
 	if ((${#candidates[@]} > 0)); then
-		for file in "${candidates[@]}"; do
+		for file in ${candidates[@]+"${candidates[@]}"}; do
 			[[ -f "$SCAN_ROOT/$file" ]] || continue
 			files+=("$SCAN_ROOT/$file")
 		done
@@ -63,7 +63,7 @@ fi
 	exit 1
 }
 
-unformatted="$($tool -l "${files[@]}")"
+unformatted="$($tool -l ${files[@]+"${files[@]}"})"
 [[ -z "$unformatted" ]] || {
 	printf 'not gofumpt-formatted (run: gofumpt -w <file>):\n%s\n' "$unformatted" >&2
 	exit 1

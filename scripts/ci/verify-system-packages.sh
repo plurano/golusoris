@@ -31,6 +31,7 @@ as_root() {
   sudo -n "$@"
 }
 
+# install_packages installs the named packages with apt-get, keeping downloads in APT_ARCHIVE_DIR when set.
 install_packages() {
   if ! command -v apt-get >/dev/null 2>&1; then
     echo "::error::installing system packages requires a Debian-family runner with apt-get"
@@ -54,7 +55,7 @@ install_packages() {
     -o Acquire::Retries="$apt_retries" \
     -o Acquire::http::Timeout=30 \
     -o Acquire::https::Timeout=30 \
-    "${archive_opts[@]}" \
+    ${archive_opts[@]+"${archive_opts[@]}"} \
     "$@"
   if [[ -n "${APT_ARCHIVE_DIR:-}" ]]; then
     as_root chown -R "$(id -u):$(id -g)" "$APT_ARCHIVE_DIR"

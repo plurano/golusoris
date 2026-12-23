@@ -97,14 +97,14 @@ main() {
 	while IFS= read -r env_var_line; do
 		local_vars+=("$env_var_line")
 	done <<<"$names"
-	unset "${local_vars[@]}"
+	unset ${local_vars[@]+"${local_vars[@]}"}
 	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
-	for path in "${suites[@]}"; do
+	for path in ${suites[@]+"${suites[@]}"}; do
 		validate_suite "$root" "$path" || return 1
 	done
 	local python_bin
 	python_bin="$(find_python)"
-	run_tests "$root" "$python_bin" "${suites[@]}"
+	run_tests "$root" "$python_bin" ${suites[@]+"${suites[@]}"}
 }
 
 # Scope and run required repository Python test suites against the worktree.
@@ -144,7 +144,7 @@ run_tests() {
 	local test_file bare_before seen_suites=$'\n'
 	local -a seen=()
 	bare_before="$(core_bare "$root")"
-	for test_file in "${tests[@]}" "$@"; do
+	for test_file in ${tests[@]+"${tests[@]}"} "$@"; do
 		case "$seen_suites" in
 			*$'\n'"$test_file"$'\n'*) continue ;;
 		esac

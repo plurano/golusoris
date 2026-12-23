@@ -3,9 +3,13 @@
 
 """Refuse a named set of Bash 4+ constructs in shell scripts reachable from git hooks.
 
-Every line is scanned raw, comments and heredoc bodies included, so quoting
-can never hide a construct. A line that names a construct as plain text carries
-a trailing "# bash32-compat: allow <reason>" marker.
+Every line is scanned raw, including comments and heredoc bodies. A plain
+${name[@]} or ${name[*]} passes only inside the exact guard
+${name[@]+"${name[@]}"} (or the [*] form) written on one physical line and not
+preceded by a backslash or a dollar sign. Any other guard is reported, even one
+Bash would accept. Array slices and pattern forms are not checked. A line naming
+a construct as plain text carries a trailing "# bash32-compat: allow <reason>"
+marker.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import itertools
 import posixpath
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
 
@@ -45,6 +50,12 @@ _TRANSFORM_CONSTRUCT = rf"\$\{{{_PARAM_TARGET}@[A-Za-z]\}}"
 _AMP_APPEND_CONSTRUCT = r"&>>"
 _PIPE_AMP_CONSTRUCT = r"(?<![|\\])\|&(?!&)"
 _CASE_TERM_CONSTRUCT = r";;&|;&"
+# Why: Bash < 4.4 under set -u aborts on an empty array's ${a[@]} unless a matching guard protects it.
+_ARRAY_TARGET = r"(?P<array>[A-Za-z_][A-Za-z0-9_]*)\[[@*]\]"
+_EMPTY_ARRAY_CONSTRUCT = rf"\$\{{{_ARRAY_TARGET}\}}"
+_EMPTY_ARRAY_RE = re.compile(_EMPTY_ARRAY_CONSTRUCT)
+# Why: whole-guard matching needs no quote or comment tracking; a preceding backslash or dollar can make the opener literal.
+_ARRAY_GUARD_RE = re.compile(r'(?<![\\$])\$\{([A-Za-z_][A-Za-z0-9_]*)\[([@*])\]\+"(?P<inner>\$\{\1\[\2\]\})"\}')
 
 CONSTRUCT_RE = re.compile(
     "|".join(
@@ -56,6 +67,7 @@ CONSTRUCT_RE = re.compile(
             _AMP_APPEND_CONSTRUCT,
             _PIPE_AMP_CONSTRUCT,
             _CASE_TERM_CONSTRUCT,
+            _EMPTY_ARRAY_CONSTRUCT,
         )
     )
 )
@@ -171,9 +183,36 @@ def _ends_in_continuation(line: str) -> bool:
     return (len(line) - len(stripped)) % 2 == 1
 
 
-def _matches(display_path: str, text: str, first_line: int) -> list[re.Match[str]]:
+def _line_index(starts: list[int], offset: int) -> int:
+    """Return the index of the physical line holding a joined-line offset."""
+    return max(bisect.bisect_right(starts, offset) - 1, 0)
+
+
+def _guarded_offsets(logical: str, starts: list[int]) -> set[int]:
+    """Return offsets of array expansions inside an exact guard that one physical line holds."""
+    # Why: a comment never continues, so a guard joined from two physical lines may have a literal opener.
+    return {
+        match.start("inner")
+        for match in _ARRAY_GUARD_RE.finditer(logical)
+        if _line_index(starts, match.start()) == _line_index(starts, match.end() - 1)
+    }
+
+
+def _constructs(text: str) -> Iterator[re.Match[str]]:
+    """Include nested array expansions in source order without rescanning overlapping spans."""
+    for match in CONSTRUCT_RE.finditer(text):
+        yield match
+        # Why: a case conversion can consume the closing brace of an inner array expansion.
+        if match["array"] is None and match[0].startswith("${"):
+            yield from _EMPTY_ARRAY_RE.finditer(text, match.start() + 2, match.end())
+
+
+def _matches(
+    display_path: str, text: str, first_line: int, guarded: set[int], offset: int = 0
+) -> list[re.Match[str]]:
     """Return construct matches in text, failing closed past MAX_MATCHES_PER_LINE."""
-    matches = list(itertools.islice(CONSTRUCT_RE.finditer(text), MAX_MATCHES_PER_LINE + 1))
+    candidates = (match for match in _constructs(text) if offset + match.start() not in guarded)
+    matches = list(itertools.islice(candidates, MAX_MATCHES_PER_LINE + 1))
     if len(matches) > MAX_MATCHES_PER_LINE:
         raise CompatError(f"{display_path}:{first_line}: match count exceeds {MAX_MATCHES_PER_LINE}")
     return matches
@@ -199,13 +238,14 @@ def _scan_logical_line(display_path: str, physical: list[tuple[int, str]]) -> li
     """Match constructs in the joined logical line and in each physical line; findings name physical lines."""
     allowed = {line_no for line_no, text in physical if _ALLOW_RE.search(text)}
     logical, starts = _join_continued(display_path, physical)
+    guarded = _guarded_offsets(logical, starts)
     found: dict[tuple[int, str], None] = {}
-    for match in _matches(display_path, logical, physical[0][0]):
-        found[(physical[max(bisect.bisect_right(starts, match.start()) - 1, 0)][0], match.group(0))] = None
+    for match in _matches(display_path, logical, physical[0][0], guarded):
+        found[(physical[_line_index(starts, match.start())][0], match.group(0))] = None
     if len(physical) > 1:
         # Why: a comment line ending in a backslash is not continued by Bash, so each physical line is scanned too.
-        for line_no, text in physical:
-            for match in _matches(display_path, text, line_no):
+        for index, (line_no, text) in enumerate(physical):
+            for match in _matches(display_path, text, line_no, guarded, starts[index]):
                 found.setdefault((line_no, match.group(0)), None)
     return [Finding(display_path, line_no, construct) for line_no, construct in found if line_no not in allowed]
 
