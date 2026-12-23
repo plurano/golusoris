@@ -3,12 +3,13 @@
 
 """Refuse a named set of Bash 4+ constructs in shell scripts reachable from git hooks.
 
-Every line is scanned raw, including comments and heredoc bodies. An array
-expansion passes only inside the exact guard ${name[@]+"${name[@]}"} (or the
-[*] form) written on one physical line and not preceded by a backslash or a
-dollar sign. Any other guard is reported, even one Bash would accept. A line
-naming a construct as plain text carries a trailing
-"# bash32-compat: allow <reason>" marker.
+Every line is scanned raw, including comments and heredoc bodies. A plain
+${name[@]} or ${name[*]} passes only inside the exact guard
+${name[@]+"${name[@]}"} (or the [*] form) written on one physical line and not
+preceded by a backslash or a dollar sign. Any other guard is reported, even one
+Bash would accept. Array slices and pattern forms are not checked. A line naming
+a construct as plain text carries a trailing "# bash32-compat: allow <reason>"
+marker.
 """
 
 from __future__ import annotations
