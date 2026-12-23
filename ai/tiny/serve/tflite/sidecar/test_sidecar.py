@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import errno
 import hashlib
 import http.client
@@ -18,6 +19,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Self
@@ -348,15 +350,38 @@ class TestPidRunning:
         expect(not pid_running(proc.pid), "reaped child process must not be running")
 
 
+def write_model(model_dir: Path, data: bytes, name: str = "model.tflite") -> tuple[Path, str]:
+    """Write data as a model file and return its path and SHA-256."""
+    model_file = model_dir / name
+    model_file.write_bytes(data)
+    return model_file, hashlib.sha256(data).hexdigest()
+
+
+def loaded_runtime(
+    model_dir: Path, data: bytes, labels: list[str], name: str = "model.tflite"
+) -> tuple[Runtime, Path, str]:
+    """Return a runtime with the written model loaded, plus the model path and SHA-256."""
+    model_file, sha = write_model(model_dir, data, name)
+    runtime = Runtime(model_dir=model_dir)
+    runtime.load(f"file://{model_file}", sha, labels)
+    return runtime, model_file, sha
+
+
+def runtime_marked_loaded() -> Runtime:
+    """Return a runtime that passes the loaded check without holding a model."""
+    runtime = Runtime()
+    runtime._active_model = object()  # type: ignore
+    return runtime
+
+
 class TestRuntimeLoadAndClassify:
     """Unit tests for Runtime."""
 
     def test_load_file_and_classify_happy_path(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        """A loaded file model answers one probability per label."""
+        model_file, sha = write_model(model_dir, valid_tflite_bytes)
 
         runtime = Runtime(model_dir=model_dir)
         expect(not runtime.is_ready)
@@ -406,8 +431,7 @@ class TestRuntimeLoadAndClassify:
     def test_digest_mismatch_rejected(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
+        model_file, _ = write_model(model_dir, valid_tflite_bytes)
         bad_sha = "f" * 64
 
         runtime = Runtime(model_dir=model_dir)
@@ -415,10 +439,7 @@ class TestRuntimeLoadAndClassify:
             runtime.load(f"file://{model_file}", bad_sha, ["a", "b"])
 
     def test_malformed_model_rejected(self, model_dir: Path) -> None:
-        model_file = model_dir / "bad.tflite"
-        bad_bytes = b"NOT_TFLITE_BYTES"
-        model_file.write_bytes(bad_bytes)
-        sha = hashlib.sha256(bad_bytes).hexdigest()
+        model_file, sha = write_model(model_dir, b"NOT_TFLITE_BYTES", "bad.tflite")
 
         runtime = Runtime(model_dir=model_dir)
         with pytest.raises(ValueError, match="malformed model"):
@@ -428,9 +449,7 @@ class TestRuntimeLoadAndClassify:
         wrong_input_bytes = generate_real_tflite_model(
             num_classes=2, input_shape=(224, 224, 3)
         )
-        model_file = model_dir / "wrong_input.tflite"
-        model_file.write_bytes(wrong_input_bytes)
-        sha = hashlib.sha256(wrong_input_bytes).hexdigest()
+        model_file, sha = write_model(model_dir, wrong_input_bytes, "wrong_input.tflite")
 
         runtime = Runtime(model_dir=model_dir)
         with pytest.raises(ValueError, match="input/output shape mismatch"):
@@ -440,9 +459,7 @@ class TestRuntimeLoadAndClassify:
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
         # valid_tflite_bytes has 2 outputs, provide 3 labels
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        model_file, sha = write_model(model_dir, valid_tflite_bytes)
 
         runtime = Runtime(model_dir=model_dir)
         with pytest.raises(ValueError, match="input/output shape mismatch"):
@@ -451,9 +468,7 @@ class TestRuntimeLoadAndClassify:
     def test_invalid_labels_rejected(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        model_file, sha = write_model(model_dir, valid_tflite_bytes)
 
         runtime = Runtime(model_dir=model_dir)
         # Empty list
@@ -472,14 +487,8 @@ class TestRuntimeLoadAndClassify:
     def test_failed_reload_preserves_last_valid_model(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        good_file = model_dir / "good.tflite"
-        good_file.write_bytes(valid_tflite_bytes)
-        good_sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
-
-        bad_file = model_dir / "bad.tflite"
-        bad_bytes = b"TFL3_corrupted_content"
-        bad_file.write_bytes(bad_bytes)
-        bad_sha = hashlib.sha256(bad_bytes).hexdigest()
+        good_file, good_sha = write_model(model_dir, valid_tflite_bytes, "good.tflite")
+        bad_file, bad_sha = write_model(model_dir, b"TFL3_corrupted_content", "bad.tflite")
 
         runtime = Runtime(model_dir=model_dir)
         runtime.load(f"file://{good_file}", good_sha, ["good_a", "good_b"])
@@ -506,12 +515,7 @@ class TestRuntimeLoadAndClassify:
     def test_image_dimension_limits(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
-
-        runtime = Runtime(model_dir=model_dir)
-        runtime.load(f"file://{model_file}", sha, ["cat", "dog"])
+        runtime, _, _ = loaded_runtime(model_dir, valid_tflite_bytes, ["cat", "dog"])
 
         oversized_dim_img = make_test_image(dimensions=(MAX_IMAGE_DIMENSION + 1, 10))
         with pytest.raises(ValueError, match="oversized image dimensions"):
@@ -542,24 +546,15 @@ class TestRuntimeLoadAndClassify:
     def test_image_unsupported_format(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
-
-        runtime = Runtime(model_dir=model_dir)
-        runtime.load(f"file://{model_file}", sha, ["cat", "dog"])
+        runtime, _, _ = loaded_runtime(model_dir, valid_tflite_bytes, ["cat", "dog"])
 
         gif_img = make_test_image("GIF")
         with pytest.raises(ValueError, match="unsupported image format"):
             runtime.classify(gif_img)
 
     def test_concurrent_calls(self, model_dir: Path, valid_tflite_bytes: bytes) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
-
-        runtime = Runtime(model_dir=model_dir)
-        runtime.load(f"file://{model_file}", sha, ["cat", "dog"])
+        """Parallel classify and reload calls finish without an error."""
+        runtime, model_file, sha = loaded_runtime(model_dir, valid_tflite_bytes, ["cat", "dog"])
 
         errors: list[Exception] = []
         img_b64 = make_test_image("JPEG")
@@ -588,6 +583,56 @@ class TestRuntimeLoadAndClassify:
             t.join()
 
         expect(not errors)
+
+
+@contextlib.contextmanager
+def serving(runtime: Runtime, **options: Any) -> Iterator[SidecarServer]:
+    """Run a sidecar on a free loopback port for the block, then stop and join it."""
+    server = SidecarServer(("127.0.0.1", 0), runtime, **options)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join()
+
+
+@contextlib.contextmanager
+def connection(server: SidecarServer, timeout: float) -> Iterator[http.client.HTTPConnection]:
+    """Open an HTTP connection to server and close it after the block."""
+    host, port = server.server_address
+    conn = http.client.HTTPConnection(host, port, timeout=timeout)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def post_json(conn: http.client.HTTPConnection, path: str, body: bytes) -> http.client.HTTPResponse:
+    """POST raw bytes declared as JSON and return the response."""
+    conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
+    return conn.getresponse()
+
+
+def post_status(runtime: Runtime, path: str, body: bytes, timeout: float = 2.0) -> int:
+    """Return the status one POST gets from a fresh server over runtime."""
+    with serving(runtime) as server, connection(server, timeout) as conn:
+        return post_json(conn, path, body).status
+
+
+def header_only_status(
+    runtime: Runtime, path: str, content_length: str | None, timeout: float = 2.0
+) -> int:
+    """Return the status for a POST that sends headers only; None omits Content-Length."""
+    with serving(runtime) as server, connection(server, timeout) as conn:
+        conn.putrequest("POST", path)
+        conn.putheader("Content-Type", "application/json")
+        if content_length is not None:
+            conn.putheader("Content-Length", content_length)
+        conn.endheaders()
+        return conn.getresponse().status
 
 
 class TestPolicyAndServer:
@@ -749,60 +794,27 @@ class TestPolicyAndServer:
     def test_server_healthz_load_classify_cycle(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        model_file, sha = write_model(model_dir, valid_tflite_bytes)
 
-        runtime = Runtime(model_dir=model_dir)
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever)
-        server_thread.daemon = True
-        server_thread.start()
-
-        host, port = server.server_address
-
-        try:
+        with serving(Runtime(model_dir=model_dir)) as server:
+            host, port = server.server_address
             self._assert_pre_load_endpoints(host, port)
             self._assert_load_and_classify(host, port, model_file, sha)
             self._assert_edge_endpoints(host, port)
-        finally:
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
 
     def test_content_length_negative_rejected(self, model_dir: Path) -> None:
         runtime = Runtime(model_dir=model_dir)
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.putrequest("POST", "/load")
-            conn.putheader("Content-Type", "application/json")
-            conn.putheader("Content-Length", "-1")
-            conn.endheaders()
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.BAD_REQUEST)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        expect(header_only_status(runtime, "/load", "-1") == HTTPStatus.BAD_REQUEST)
 
     def test_socket_timeout_stalling_client_releases_slot(
         self, model_dir: Path
     ) -> None:
+        """A client that stalls in its body is cut off and frees its slot."""
         import socket
 
         runtime = Runtime(model_dir=model_dir)
-        server = SidecarServer(
-            ("127.0.0.1", 0), runtime, max_concurrency=1, socket_timeout=1.0
-        )
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
+        with serving(runtime, max_concurrency=1, socket_timeout=1.0) as server:
+            host, port = server.server_address
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.settimeout(3.0)
             s.connect((host, port))
@@ -833,91 +845,50 @@ class TestPolicyAndServer:
 
             expect(resp_bytes == b"" or b"408" in resp_bytes)
 
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.request(
-                "POST",
-                "/load",
-                body=b"{}",
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.BAD_REQUEST)
-            conn.close()
-        finally:
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+            with connection(server, timeout=2.0) as conn:
+                expect(post_json(conn, "/load", b"{}").status == HTTPStatus.BAD_REQUEST)
 
     def test_server_maps_oversized_error_to_413_without_string_match(self) -> None:
         from ai.tiny.serve.tflite.sidecar.runtime import OversizedError
 
-        runtime = Runtime()
-        runtime._active_model = object()  # type: ignore
+        runtime = runtime_marked_loaded()
 
         def mock_classify(_image: str) -> None:
             raise OversizedError("payload limit exceeded")
 
         runtime.classify = mock_classify  # type: ignore
 
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.request(
-                "POST",
-                "/classify",
-                body=b'{"image": "abc"}',
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        status = post_status(runtime, "/classify", b'{"image": "abc"}')
+        expect(status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+
+    def test_server_reports_unexpected_classify_error_as_500(self) -> None:
+        """An exception without a mapped status answers 500 and names the action."""
+        runtime = runtime_marked_loaded()
+
+        def mock_classify(_image: str) -> None:
+            raise RuntimeError("interpreter gone")
+
+        runtime.classify = mock_classify  # type: ignore
+
+        with serving(runtime) as server, connection(server, timeout=2.0) as conn:
+            resp = post_json(conn, "/classify", b'{"image": "abc"}')
+            expect(resp.status == HTTPStatus.INTERNAL_SERVER_ERROR)
+            data = json.loads(resp.read().decode())
+            expect(data == {"error": "classify failed: interpreter gone"})
 
     def test_healthz_exposes_backend(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
+        with serving(Runtime()) as server, connection(server, timeout=2.0) as conn:
             conn.request("GET", "/healthz")
             resp = conn.getresponse()
             expect(resp.status == HTTPStatus.SERVICE_UNAVAILABLE)
             data = json.loads(resp.read().decode())
             expect("backend" in data)
             expect(data["backend"].startswith("ai-edge-litert "))
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
 
     def test_server_oversized_classify_body_returns_413(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=5.0)
-            conn.putrequest("POST", "/classify")
-            conn.putheader("Content-Type", "application/json")
-            conn.putheader("Content-Length", str((20 << 20) + 1024))
-            conn.endheaders()
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        declared = str((20 << 20) + 1024)
+        status = header_only_status(Runtime(), "/classify", declared, timeout=5.0)
+        expect(status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
 
     def test_server_oversized_base64_payload_returns_413(
         self, monkeypatch: pytest.MonkeyPatch
@@ -926,72 +897,28 @@ class TestPolicyAndServer:
 
         monkeypatch.setattr(rt_mod, "MAX_IMAGE_BASE64_LEN", 100)
 
-        runtime = Runtime()
-        runtime._active_model = object()  # type: ignore
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=5.0)
-            payload = json.dumps({"image": "A" * 150}).encode("utf-8")
-            conn.request(
-                "POST",
-                "/classify",
-                body=payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Content-Length": str(len(payload)),
-                },
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        payload = json.dumps({"image": "A" * 150}).encode("utf-8")
+        status = post_status(runtime_marked_loaded(), "/classify", payload, timeout=5.0)
+        expect(status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
 
     def test_server_concurrency_cap_exceeded_returns_429(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime, max_concurrency=1)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        expect(server.acquire_concurrency(timeout=1.0))
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.request(
-                "POST",
-                "/classify",
-                body=b'{"image": "abc"}',
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.TOO_MANY_REQUESTS)
-            conn.close()
-        finally:
-            server.release_concurrency()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        with serving(Runtime(), max_concurrency=1) as server:
+            expect(server.acquire_concurrency(timeout=1.0))
+            try:
+                with connection(server, timeout=2.0) as conn:
+                    resp = post_json(conn, "/classify", b'{"image": "abc"}')
+                    expect(resp.status == HTTPStatus.TOO_MANY_REQUESTS)
+            finally:
+                server.release_concurrency()
 
     def test_healthz_does_not_leak_model_uri(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "secret_confidential_weights.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        runtime, _, _ = loaded_runtime(
+            model_dir, valid_tflite_bytes, ["c1", "c2"], "secret_confidential_weights.tflite"
+        )
 
-        runtime = Runtime(model_dir=model_dir)
-        runtime.load(f"file://{model_file}", sha, ["c1", "c2"])
-
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
+        with serving(runtime) as server, connection(server, timeout=2.0) as conn:
             conn.request("GET", "/healthz")
             resp = conn.getresponse()
             expect(resp.status == HTTPStatus.OK)
@@ -1000,11 +927,6 @@ class TestPolicyAndServer:
             expect(set(data.keys()) == {"status", "backend"})
             expect("secret_confidential_weights" not in body_text)
             expect("file://" not in body_text)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
 
     def test_strict_redirect_policy_same_host_allowed(self) -> None:
         import urllib.request
@@ -1040,204 +962,54 @@ class TestPolicyAndServer:
         expect("ai-edge-litert is required" in res.stderr)
 
     def test_content_length_non_int_returns_400(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.putrequest("POST", "/load")
-            conn.putheader("Content-Type", "application/json")
-            conn.putheader("Content-Length", "invalid_not_an_int")
-            conn.endheaders()
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.BAD_REQUEST)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        status = header_only_status(Runtime(), "/load", "invalid_not_an_int")
+        expect(status == HTTPStatus.BAD_REQUEST)
 
     def test_content_length_missing_returns_411(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.putrequest("POST", "/load")
-            conn.putheader("Content-Type", "application/json")
-            conn.endheaders()
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.LENGTH_REQUIRED)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        expect(header_only_status(Runtime(), "/load", None) == HTTPStatus.LENGTH_REQUIRED)
 
     def test_server_oversized_load_body_returns_413(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=5.0)
-            conn.putrequest("POST", "/load")
-            conn.putheader("Content-Type", "application/json")
-            conn.putheader("Content-Length", str((1 << 20) + 1024))
-            conn.endheaders()
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        declared = str((1 << 20) + 1024)
+        status = header_only_status(Runtime(), "/load", declared, timeout=5.0)
+        expect(status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
 
     def test_classify_empty_image_field_returns_400(self) -> None:
-        runtime = Runtime()
-        runtime._active_model = object()  # type: ignore
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.request(
-                "POST",
-                "/classify",
-                body=b'{"image": ""}',
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.BAD_REQUEST)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        status = post_status(runtime_marked_loaded(), "/classify", b'{"image": ""}')
+        expect(status == HTTPStatus.BAD_REQUEST)
 
     def test_classify_invalid_base64_returns_400(self) -> None:
-        runtime = Runtime()
-        runtime._active_model = object()  # type: ignore
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
-            conn.request(
-                "POST",
-                "/classify",
-                body=b'{"image": "???not_valid_b64???"}',
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.BAD_REQUEST)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        body = b'{"image": "???not_valid_b64???"}'
+        status = post_status(runtime_marked_loaded(), "/classify", body)
+        expect(status == HTTPStatus.BAD_REQUEST)
 
     def test_classify_oversized_image_dimensions_returns_413(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        runtime, _, _ = loaded_runtime(model_dir, valid_tflite_bytes, ["c1", "c2"])
 
-        runtime = Runtime(model_dir=model_dir)
-        runtime.load(f"file://{model_file}", sha, ["c1", "c2"])
-
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            oversized_img = make_test_image(dimensions=(MAX_IMAGE_DIMENSION + 1, 10))
-            payload = json.dumps({"image": oversized_img}).encode("utf-8")
-            conn = http.client.HTTPConnection(host, port, timeout=5.0)
-            conn.request(
-                "POST",
-                "/classify",
-                body=payload,
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        oversized_img = make_test_image(dimensions=(MAX_IMAGE_DIMENSION + 1, 10))
+        payload = json.dumps({"image": oversized_img}).encode("utf-8")
+        status = post_status(runtime, "/classify", payload, timeout=5.0)
+        expect(status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
 
     def test_classify_unsupported_image_format_returns_400(
         self, model_dir: Path, valid_tflite_bytes: bytes
     ) -> None:
-        model_file = model_dir / "model.tflite"
-        model_file.write_bytes(valid_tflite_bytes)
-        sha = hashlib.sha256(valid_tflite_bytes).hexdigest()
+        runtime, _, _ = loaded_runtime(model_dir, valid_tflite_bytes, ["c1", "c2"])
 
-        runtime = Runtime(model_dir=model_dir)
-        runtime.load(f"file://{model_file}", sha, ["c1", "c2"])
-
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            gif_img = make_test_image(format_name="GIF")
-            payload = json.dumps({"image": gif_img}).encode("utf-8")
-            conn = http.client.HTTPConnection(host, port, timeout=5.0)
-            conn.request(
-                "POST",
-                "/classify",
-                body=payload,
-                headers={"Content-Type": "application/json"},
-            )
-            resp = conn.getresponse()
-            expect(resp.status == HTTPStatus.BAD_REQUEST)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+        gif_img = make_test_image(format_name="GIF")
+        payload = json.dumps({"image": gif_img}).encode("utf-8")
+        status = post_status(runtime, "/classify", payload, timeout=5.0)
+        expect(status == HTTPStatus.BAD_REQUEST)
 
     def test_load_missing_required_fields_returns_400(self) -> None:
-        runtime = Runtime()
-        server = SidecarServer(("127.0.0.1", 0), runtime)
-        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
-        server_thread.start()
-        host, port = server.server_address
-        try:
-            conn = http.client.HTTPConnection(host, port, timeout=2.0)
+        with serving(Runtime()) as server, connection(server, timeout=2.0) as conn:
             # missing uri
-            conn.request(
-                "POST",
-                "/load",
-                body=b'{"sha256": "abc", "labels": ["a", "b"]}',
-                headers={"Content-Type": "application/json"},
-            )
-            expect(conn.getresponse().status == HTTPStatus.BAD_REQUEST)
+            missing_uri = post_json(conn, "/load", b'{"sha256": "abc", "labels": ["a", "b"]}')
+            expect(missing_uri.status == HTTPStatus.BAD_REQUEST)
 
             # non-dict body
-            conn.request(
-                "POST",
-                "/load",
-                body=b'["not_a_dict"]',
-                headers={"Content-Type": "application/json"},
-            )
-            expect(conn.getresponse().status == HTTPStatus.BAD_REQUEST)
-        finally:
-            conn.close()
-            server.shutdown()
-            server.server_close()
-            server_thread.join()
+            expect(post_json(conn, "/load", b'["not_a_dict"]').status == HTTPStatus.BAD_REQUEST)
 
     def test_fetch_https_artifact_chunked_exceeds_max_bytes(
         self, monkeypatch: pytest.MonkeyPatch
