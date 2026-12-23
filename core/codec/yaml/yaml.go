@@ -125,8 +125,7 @@ func (o Options) Decode(r io.Reader, v any) error {
 	dec.KnownFields(!o.Lenient)
 	if err := dec.Decode(v); err != nil {
 		// Checked before io.EOF, because a hook error can wrap io.EOF too.
-		var load *yamlv4.LoadErrors
-		if errors.As(err, &load) {
+		if load, ok := errors.AsType[*yamlv4.LoadErrors](err); ok {
 			return &decodeError{load: load}
 		}
 		if errors.Is(err, io.EOF) {
@@ -140,8 +139,10 @@ func (o Options) Decode(r io.Reader, v any) error {
 // decodeError lets errors.As reach the error of an unmarshal hook; v4 LoadErrors has no Unwrap.
 type decodeError struct{ load *yamlv4.LoadErrors }
 
+// Error returns the yaml v4 text behind the package prefix.
 func (e *decodeError) Error() string { return "yaml: decode: " + e.load.Error() }
 
+// Unwrap returns the LoadErrors value and each error in it.
 func (e *decodeError) Unwrap() []error {
 	errs := make([]error, 0, len(e.load.Errors)+1)
 	errs = append(errs, e.load)
