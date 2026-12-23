@@ -38,27 +38,4 @@ jobs:
         with:
           cache: false
 
-      - name: Regenerate generated files
-        run: python3 -B scripts/ci/regenerate.py write --out "$RUNNER_TEMP/regenerated"
-
-      - name: Write step summary
-        env:
-          MANIFEST: ${{ runner.temp }}/regenerated/manifest.json
-        run: |
-          python3 -B - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os, pathlib
-          path = pathlib.Path(os.environ["MANIFEST"])
-          if path.is_file():
-              manifest = json.loads(path.read_text(encoding="utf-8"))
-              print(manifest["head"] + ": " + ", ".join(f["path"] for f in manifest["files"]))
-          else:
-              print("nothing to regenerate")
-          PY
-
-      - name: Upload regenerated files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: regenerated-${{ github.sha }}
-          path: ${{ runner.temp }}/regenerated
-          if-no-files-found: ignore
-          retention-days: 7
+      - uses: plurano/horistes/actions/regenerate@d3a83ae036e96473de66b442435689e146b18cca

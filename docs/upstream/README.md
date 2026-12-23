@@ -12,10 +12,11 @@ Cursor, Aider, Codex, and Continue.
 **Why this exists:** Public docs may be ahead of or behind the version the
 framework pins. These snapshots keep generated suggestions on the selected API.
 
-**How to update:** The merge train runs `scripts/ci/regenerate.py write` to
-regenerate module pin strings in the table and matching snapshot headings,
-`Pinned` lines, `Source` tags, and GitHub tree/blob and pkg.go.dev link tags
-in each snapshot's `## Links` section; the verifier fails on a stale Links tag.
+**How to update:** On Renovate branches, the Horistes regenerate action runs
+`scripts/ci/regenerate.py write` to refresh module pins in the table and matching
+snapshot headings, `Pinned` lines, `Source` tags, and GitHub tree/blob and
+pkg.go.dev link tags in each snapshot's `## Links` section.
+The verifier fails on a stale Links tag.
 Review the exact selected upstream tag and edit curated “Changes since” prose by
 hand; regeneration leaves it untouched.
 Run `make docs-upstream` for the recipe, then `make docs-upstream-verify` after
