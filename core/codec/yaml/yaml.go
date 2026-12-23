@@ -127,9 +127,27 @@ func (o Options) Decode(r io.Reader, v any) error {
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
+		var load *yamlv4.LoadErrors
+		if errors.As(err, &load) {
+			return &decodeError{load: load}
+		}
 		return fmt.Errorf("yaml: decode: %w", err)
 	}
 	return nil
+}
+
+// decodeError lets errors.As reach the error of an unmarshal hook; v4 LoadErrors has no Unwrap.
+type decodeError struct{ load *yamlv4.LoadErrors }
+
+func (e *decodeError) Error() string { return "yaml: decode: " + e.load.Error() }
+
+func (e *decodeError) Unwrap() []error {
+	errs := make([]error, 0, len(e.load.Errors)+1)
+	errs = append(errs, e.load)
+	for _, err := range e.load.Errors {
+		errs = append(errs, err)
+	}
+	return errs
 }
 
 // ReadFile decodes the YAML file at path into v (strict).

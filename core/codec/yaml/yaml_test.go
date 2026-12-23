@@ -275,6 +275,62 @@ func TestDecodeHooks(t *testing.T) {
 	}
 }
 
+var errHook = errors.New("hook sentinel")
+
+type hookError struct{ code int }
+
+func (e *hookError) Error() string { return fmt.Sprintf("hook code %d", e.code) }
+
+func (e *hookError) Unwrap() error { return errHook }
+
+type failingNodeHook struct{}
+
+func (*failingNodeHook) UnmarshalYAML(*yamlv4.Node) error { return &hookError{code: 1} }
+
+type failingFuncHook struct{}
+
+func (*failingFuncHook) UnmarshalYAML(func(any) error) error { return &hookError{code: 2} }
+
+type failingText struct{}
+
+func (*failingText) UnmarshalText([]byte) error { return &hookError{code: 3} }
+
+// TestDecodeHookError verifies that callers can still find the error a hook returned.
+func TestDecodeHookError(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		input  string
+		target any
+		code   int
+	}{
+		{name: "node hook", input: "a", target: &failingNodeHook{}, code: 1},
+		{name: "func hook", input: "a", target: &failingFuncHook{}, code: 2},
+		{name: "text hook", input: "a", target: &failingText{}, code: 3},
+		{name: "second error", input: "a: x\nb: y\n", target: &struct {
+			A int         `yaml:"a"`
+			B failingText `yaml:"b"`
+		}{}, code: 3},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := yaml.Unmarshal([]byte(tc.input), tc.target)
+			var hook *hookError
+			if !errors.As(err, &hook) || hook.code != tc.code {
+				t.Fatalf("errors.As: got %+v from %v, want code %d", hook, err, tc.code)
+			}
+			if !errors.Is(err, errHook) {
+				t.Fatalf("errors.Is does not find the sentinel in %v", err)
+			}
+			var load *yamlv4.LoadErrors
+			if !errors.As(err, &load) || !strings.HasPrefix(err.Error(), "yaml: decode: ") {
+				t.Fatalf("got %v, want a prefixed LoadErrors", err)
+			}
+		})
+	}
+}
+
 // TestDecodeSyntax pins the parser behaviour that changed from yaml v3 and is
 // listed in the package AGENTS.md. An empty want means the input is refused.
 func TestDecodeSyntax(t *testing.T) {
