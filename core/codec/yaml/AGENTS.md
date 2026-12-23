@@ -40,11 +40,12 @@ place to patch. Capability key: `config.yaml`.
  space before newline, whitespace-only text. Value read back stays equal.
 - Don't decode lossy numbers: `1.5` or `-.inf` into integer fails. `1.0` into int passes.
 - Don't decode mapping or sequence into `encoding.TextUnmarshaler` type: fails. Scalar only.
-- Don't leave value `<<` unquoted: v4 drops that value, no error, for every target
- except plain `string`. `Marshal` quotes it.
+- Don't leave value `<<` unquoted: v4 drops that value, no error, unless target is
+ plain `string`, `TextUnmarshaler`, or hook decoding into string. `Marshal` quotes it.
 - Don't merge one big anchor many times: v4 counts merge work higher than v3, fails with
  `excessive aliasing` (150 keys merged 100 times). Plain `*alias` keeps old limit.
-- Don't put custom tag (`!foo a`) on value for named string type: fails. Plain `string` keeps text.
+- Don't put custom tag (`!foo a`) on value for named string type, `bool` or `time.Duration`:
+ fails. Plain `string` keeps text.
 - Don't write comment without space before `#` after quote, bracket or block header: fails.
 - Don't leave text after quoted or bracketed root value (`"v" x`): fails. v3 ignored it.
 - Don't write lone `-` in flow list, `\'` in double quotes, or `,[]{}` in tag: fails.

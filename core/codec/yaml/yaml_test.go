@@ -354,6 +354,49 @@ func TestDecodeHookError(t *testing.T) {
 	}
 }
 
+// returningHook fails with the error it holds, as a hook that decodes nested YAML itself does.
+type returningHook struct{ err error }
+
+func (h *returningHook) UnmarshalYAML(*yamlv4.Node) error { return fmt.Errorf("nested: %w", h.err) }
+
+// countingError counts how often errors.Is and errors.As look at it.
+type countingError struct{ is, as int }
+
+func (*countingError) Error() string { return "counting" }
+
+func (e *countingError) Is(error) bool {
+	e.is++
+	return false
+}
+
+func (e *countingError) As(any) bool {
+	e.as++
+	return false
+}
+
+// TestDecodeErrorLookupCost verifies that errors.Is and errors.As look at an
+// error once, however many decodes of this package and of yaml v4 lie above it.
+func TestDecodeErrorLookupCost(t *testing.T) {
+	t.Parallel()
+	for _, depth := range []int{1, 2, 8} {
+		leaf := &countingError{}
+		err := error(leaf)
+		for range depth {
+			err = yamlv4.Unmarshal([]byte("a"), &returningHook{err: err})
+			err = yaml.Unmarshal([]byte("a"), &returningHook{err: err})
+		}
+		if errors.Is(err, errHook) || leaf.is != 1 {
+			t.Errorf("depth %d: errors.Is looked at the innermost error %d times, want 1", depth, leaf.is)
+		}
+		if _, ok := errors.AsType[*hookError](err); ok || leaf.as != 1 {
+			t.Errorf("depth %d: errors.As looked at the innermost error %d times, want 1", depth, leaf.as)
+		}
+		if found, ok := errors.AsType[*countingError](err); !ok || found != leaf {
+			t.Errorf("depth %d: errors.As does not find the innermost error in %v", depth, err)
+		}
+	}
+}
+
 type eofText struct{}
 
 func (*eofText) UnmarshalText([]byte) error { return fmt.Errorf("short value: %w", io.EOF) }

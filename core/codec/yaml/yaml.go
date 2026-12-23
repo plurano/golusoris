@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 
 	yamlv4 "go.yaml.in/yaml/v4"
@@ -137,24 +138,42 @@ func (o Options) Decode(r io.Reader, v any) error {
 	return nil
 }
 
-// decodeError lets errors.As reach the error of an unmarshal hook; v4 LoadErrors has no Unwrap.
+// decodeError lets errors.As reach the error of an unmarshal hook; the As method of v4 LoadErrors stops at its entries.
 type decodeError struct{ load *yamlv4.LoadErrors }
 
 // Error returns the yaml v4 text behind the package prefix.
 func (e *decodeError) Error() string { return "yaml: decode: " + e.load.Error() }
 
-// Unwrap returns the LoadErrors value and every error below it, in document
-// order. It opens nested LoadErrors values too: a hook can wrap one.
-func (e *decodeError) Unwrap() []error {
-	errs := make([]error, 0, len(e.load.Errors)+1)
+// Is reports whether an error in the tree below matches target. The Is method
+// of v4 LoadErrors opens its entries itself, so an Unwrap method here would
+// repeat that walk at every nested decode.
+func (e *decodeError) Is(target error) bool { return errors.Is(e.load, target) }
+
+// As sets target to the first match in the tree below, in document order. It
+// opens nested LoadErrors values too: a hook can wrap one.
+func (e *decodeError) As(target any) bool {
 	for stack := []error{e.load}; len(stack) > 0; {
-		err := stack[len(stack)-1]
-		errs = append(errs, err)
-		below := wrappedErrors(err)
-		slices.Reverse(below)
-		stack = append(stack[:len(stack)-1], below...)
+		next := stack[len(stack)-1]
+		if assignError(next, target) {
+			return true
+		}
+		stack = stack[:len(stack)-1]
+		for _, err := range slices.Backward(wrappedErrors(next)) {
+			stack = append(stack, err)
+		}
 	}
-	return errs
+	return false
+}
+
+// assignError is the errors.As step for err alone, without the errors it wraps.
+func assignError(err error, target any) bool {
+	to := reflect.ValueOf(target).Elem()
+	if from := reflect.ValueOf(err); from.Type().AssignableTo(to.Type()) {
+		to.Set(from)
+		return true
+	}
+	as, ok := any(err).(interface{ As(target any) bool })
+	return ok && as.As(target)
 }
 
 // wrappedErrors returns a new slice of the errors directly below err.

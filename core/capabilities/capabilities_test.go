@@ -115,6 +115,7 @@ func requireLegacyReplacements(replacements func() map[string]string) func() map
 	return replacements
 }
 
+// TestParseRejects verifies that each broken catalog is refused, with the expected error where the case names one.
 func TestParseRejects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -161,6 +162,7 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsMergeMarkerStatus verifies that an unquoted << is refused as a status.
 func TestLoadRejectsMergeMarkerStatus(t *testing.T) {
 	t.Parallel()
 	p := filepath.Join(t.TempDir(), capabilities.FileName)
