@@ -260,24 +260,105 @@ func TestForwardEventsDrainsBurstAfterCancel(t *testing.T) {
 	}
 }
 
+// go-udev can keep sending long after cancellation while a burst is in progress.
+func TestDrainDevicesOutlastsSlowBurst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const burstSize = 1025
+		ctx, cancel := context.WithCancel(t.Context())
+		devices := make(chan *udevlib.Device)
+		done := make(chan struct{})
+		sent := 0
+		go func() {
+			defer close(done)
+			defer close(devices)
+			var dev udevlib.Device
+			for range burstSize {
+				time.Sleep(time.Second)
+				select {
+				case devices <- &dev:
+					sent++
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+
+		drainDevices(devices, nil)
+		cancel()
+		<-done
+		if sent != burstSize {
+			t.Fatalf("drainDevices returned after %d of %d sends", sent, burstSize)
+		}
+	})
+}
+
+// An error proves that go-udev is still running, so it restarts the idle limit like a device.
+func TestDrainDevicesErrorRestartsIdleLimit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const gap = drainTimeout * 3 / 4
+		ctx, cancel := context.WithCancel(t.Context())
+		devices := make(chan *udevlib.Device)
+		errs := make(chan error)
+		done := make(chan struct{})
+		received := false
+		go func() {
+			defer close(done)
+			defer close(devices)
+			time.Sleep(gap)
+			select {
+			case errs <- errEpoll:
+			case <-ctx.Done():
+				return
+			}
+			time.Sleep(gap)
+			var dev udevlib.Device
+			select {
+			case devices <- &dev:
+				received = true
+			case <-ctx.Done():
+			}
+		}()
+
+		drainDevices(devices, errs)
+		cancel()
+		<-done
+		if !received {
+			t.Fatal("drainDevices returned before the device that followed an error")
+		}
+	})
+}
+
 // Counting receives alone cannot bound a wait on silent channels.
 func TestDrainDevicesStopsWhenProducerStalls(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		devices := make(chan *udevlib.Device)
-		defer close(devices)
-		done := make(chan struct{})
-		go func() {
-			drainDevices(devices, make(chan error))
-			close(done)
-		}()
-		synctest.Sleep(closeWait)
-		select {
-		case <-done:
-		default:
-			t.Fatal("drainDevices still waiting for a stalled producer")
-		}
-	})
+	for name, send := range map[string]func(chan<- *udevlib.Device, chan<- error){
+		"silent":       func(chan<- *udevlib.Device, chan<- error) {},
+		"after device": func(devices chan<- *udevlib.Device, _ chan<- error) { devices <- nil },
+		"after error":  func(_ chan<- *udevlib.Device, errs chan<- error) { errs <- errEpoll },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				devices := make(chan *udevlib.Device)
+				defer close(devices)
+				errs := make(chan error)
+				done := make(chan struct{})
+				go func() {
+					drainDevices(devices, errs)
+					close(done)
+				}()
+				send(devices, errs)
+				synctest.Sleep(closeWait)
+				select {
+				case <-done:
+				default:
+					t.Fatal("drainDevices still waiting for a stalled producer")
+				}
+			})
+		})
+	}
 }
 
 func TestForwardEventsDrainsDevicesAfterCancel(t *testing.T) {
