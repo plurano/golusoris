@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import bash32_compat
+from lefthook_support import pre_push_block
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -451,13 +452,7 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertEqual(stderr, "")
 
-        lines = (REPO_ROOT / "lefthook.yml").read_text(encoding="utf-8").splitlines()
-        start = next(i for i, line in enumerate(lines) if line.startswith("pre-push:"))
-        block: list[str] = []
-        for line in lines[start + 1 :]:
-            if line and not line[0].isspace():
-                break
-            block.append(line)
+        block = pre_push_block(REPO_ROOT / "lefthook.yml")
         flake_idx = block.index("    shell-flake-policy:")
         compat_idx = block.index("    bash32-compat:")
         self.assertGreater(compat_idx, flake_idx)

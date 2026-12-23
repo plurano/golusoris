@@ -403,6 +403,31 @@ def _with_jobs(body: str) -> str:
 
 
 class WorkflowConcurrencyPolicyTest(unittest.TestCase):
+    def assert_trigger_body_runs_always(self, body: str) -> None:
+        """Swap body in as the on: block of an always() job and require that finding."""
+        text = _with_jobs("  gate:\n    runs-on: x\n    if: always()\n")
+        text = text.replace("  pull_request:\n  push:\n    branches: [main]\n", body + "\n")
+        findings = check("w.yml", text, _TODAY)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("runs under always()", findings[0])
+
+    def assert_condition_unreadable(self, condition: str) -> None:
+        """Require one fail-closed finding for a job condition that is not plain."""
+        text = _with_jobs(f"  gate:\n    if: {condition}\n")
+        findings = check("w.yml", text, _TODAY)
+        self.assertEqual(len(findings), 1)
+        self.assertIn(
+            "job gate: always() check reads plain block mappings only",
+            findings[0],
+        )
+
+    def assert_gate_runs_always(self, condition: str) -> None:
+        """Require one always() finding for a gate job with this condition."""
+        text = _with_jobs(f"  gate:\n    if: {condition}\n    runs-on: x\n")
+        findings = check("w.yml", text, _TODAY)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("job gate runs under always()", findings[0])
+
     def test_scoped_group_passes(self) -> None:
         self.assertEqual(check("w.yml", _GOOD, _TODAY), [])
 
@@ -516,6 +541,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 self.assertEqual(check("w.yml", text, _TODAY), [])
 
     def test_event_forms_always_fails(self) -> None:
+        """Quoted and list pull_request triggers are read, so always() is refused."""
         for body in (
             "  'pull_request':",
             '  "pull_request":',
@@ -523,13 +549,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
             "  - 'pull_request'",
         ):
             with self.subTest(body=body):
-                text = _with_jobs("  gate:\n    runs-on: x\n    if: always()\n")
-                text = text.replace(
-                    "  pull_request:\n  push:\n    branches: [main]\n", body + "\n"
-                )
-                findings = check("w.yml", text, _TODAY)
-                self.assertEqual(len(findings), 1)
-                self.assertIn("runs under always()", findings[0])
+                self.assert_trigger_body_runs_always(body)
 
     def test_event_mapping_always_fails_closed(self) -> None:
         for body in (
@@ -568,15 +588,10 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 self.assertEqual(check("w.yml", text, _TODAY), [])
 
     def test_quoted_workflow_call_always_fails(self) -> None:
+        """A quoted workflow_call trigger is read, so always() is refused."""
         for body in ("  'workflow_call':",):
             with self.subTest(body=body):
-                text = _with_jobs("  gate:\n    runs-on: x\n    if: always()\n")
-                text = text.replace(
-                    "  pull_request:\n  push:\n    branches: [main]\n", body + "\n"
-                )
-                findings = check("w.yml", text, _TODAY)
-                self.assertEqual(len(findings), 1)
-                self.assertIn("runs under always()", findings[0])
+                self.assert_trigger_body_runs_always(body)
 
     def test_top_mapping_always_fails_closed(self) -> None:
         text = _with_jobs("  gate:\n    if: always()\n")
@@ -637,6 +652,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 )
 
     def test_condition_scalar_always_fails_closed(self) -> None:
+        """A condition the reader cannot parse is refused, not skipped."""
         for condition in (
             "&cond 'always()'",
             "!!str 'always()'",
@@ -650,13 +666,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
             "|0\n      always()",
         ):
             with self.subTest(condition=condition):
-                text = _with_jobs(f"  gate:\n    if: {condition}\n")
-                findings = check("w.yml", text, _TODAY)
-                self.assertEqual(len(findings), 1)
-                self.assertIn(
-                    "job gate: always() check reads plain block mappings only",
-                    findings[0],
-                )
+                self.assert_condition_unreadable(condition)
 
     def test_allowlisted_yaml_always_check_passes(self) -> None:
         variants = ["---\n" + _GOOD]
@@ -676,12 +686,10 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 self.assertEqual(check("w.yml", text, _TODAY), [])
 
     def test_case_insensitive_always_fails(self) -> None:
+        """always() is refused in any letter case."""
         for condition in ("ALWAYS()", "Always()", ">-\n      ALWAYS()"):
             with self.subTest(condition=condition):
-                text = _with_jobs(f"  gate:\n    if: {condition}\n    runs-on: x\n")
-                findings = check("w.yml", text, _TODAY)
-                self.assertEqual(len(findings), 1)
-                self.assertIn("job gate runs under always()", findings[0])
+                self.assert_gate_runs_always(condition)
 
     def test_escaped_yaml_always_fails_closed(self) -> None:
         for body in (
@@ -740,15 +748,10 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 )
 
     def test_decoded_condition_start_always_fails_closed(self) -> None:
+        """A quoted condition that starts like YAML syntax is refused."""
         for condition in ("'&x always()'", '"[always()]"'):
             with self.subTest(condition=condition):
-                text = _with_jobs(f"  gate:\n    if: {condition}\n")
-                findings = check("w.yml", text, _TODAY)
-                self.assertEqual(len(findings), 1)
-                self.assertIn(
-                    "job gate: always() check reads plain block mappings only",
-                    findings[0],
-                )
+                self.assert_condition_unreadable(condition)
 
     def test_supported_yaml_always_check_passes(self) -> None:
         for text in (
@@ -843,12 +846,10 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 self.assertEqual(check("w.yml", text, _TODAY), [])
 
     def test_yaml_quoted_always_call_fails(self) -> None:
+        """always() inside YAML quotes is refused."""
         for condition in ("'always()'", '"always()"'):
             with self.subTest(condition=condition):
-                text = _with_jobs(f"  gate:\n    if: {condition}\n    runs-on: x\n")
-                findings = check("w.yml", text, _TODAY)
-                self.assertEqual(len(findings), 1)
-                self.assertIn("job gate runs under always()", findings[0])
+                self.assert_gate_runs_always(condition)
 
     def test_expression_literal_then_always_call_fails(self) -> None:
         text = _with_jobs(
