@@ -124,12 +124,13 @@ func (o Options) Decode(r io.Reader, v any) error {
 	dec := yamlv4.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(!o.Lenient)
 	if err := dec.Decode(v); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
+		// Checked before io.EOF, because a hook error can wrap io.EOF too.
 		var load *yamlv4.LoadErrors
 		if errors.As(err, &load) {
 			return &decodeError{load: load}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
 		}
 		return fmt.Errorf("yaml: decode: %w", err)
 	}

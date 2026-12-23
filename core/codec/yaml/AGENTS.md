@@ -27,12 +27,15 @@ place to patch. Capability key: `config.yaml`.
 
 - Don't import `gopkg.in/yaml.v3` or `go.yaml.in/yaml/v3` / `v4` directly in fleet
  code — go through this package so pin is shared.
+ Exception: hook taking `*yaml.Node`, hand-built `Node` -> import v4 for that type.
 - Don't default to lenient decoding for manifests; typos in governance files
  must fail loudly.
 - Don't drop `WithV3Defaults` or `WithLineWidth(-1)` in `Encode`: v4 defaults wrap
  at 80 columns, change bytes of committed files.
 - Don't pass types with `UnmarshalYAML(*yaml.Node)` from yaml v3: decode fails.
  Use v4 `Node`, or `UnmarshalYAML(func(any) error)`.
+- Don't assume decode stops at first hook error: v4 runs later hooks, fills later
+ fields, returns all errors in one.
 - Don't expect v3 bytes for every string. v4 block style differs: leading newline,
  space before newline, whitespace-only text. Value read back stays equal.
 - Don't decode lossy numbers: `1.5` or `-.inf` into integer fails. `1.0` into int passes.

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -331,8 +332,28 @@ func TestDecodeHookError(t *testing.T) {
 	}
 }
 
-// TestDecodeSyntax pins the parser behaviour that changed from yaml v3 and is
-// listed in the package AGENTS.md. An empty want means the input is refused.
+type eofText struct{}
+
+func (*eofText) UnmarshalText([]byte) error { return fmt.Errorf("short value: %w", io.EOF) }
+
+// TestDecodeAfterHookError verifies that a hook error wrapping io.EOF is not
+// taken for an empty document, and that later fields are still decoded.
+func TestDecodeAfterHookError(t *testing.T) {
+	t.Parallel()
+	var out struct {
+		A eofText `yaml:"a"`
+		B string  `yaml:"b"`
+	}
+	if err := yaml.Unmarshal([]byte("a: x\nb: y\n"), &out); !errors.Is(err, io.EOF) {
+		t.Fatalf("got err %v, want the hook error", err)
+	}
+	if out.B != "y" {
+		t.Fatalf("field after the failing hook: got %q, want y", out.B)
+	}
+}
+
+// TestDecodeSyntax pins parser behaviour that changed from yaml v3. An empty
+// want means the input is refused.
 func TestDecodeSyntax(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, input, want string }{
