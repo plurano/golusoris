@@ -146,52 +146,42 @@ class Bash32CompatTest(unittest.TestCase):
         self.assertEqual(rc, 1, f"stdout={stdout!r}")
         self.assertEqual(stdout, f"{planted}:2: mapfile\n")
 
-    def test_array_guard_requires_matching_open_parameter(self) -> None:
-        """Verify only a balanced guard on the expanded array protects its word."""
+    def test_exact_array_guard_is_accepted(self) -> None:
+        """Verify the exact guard passes whatever quoting, comment or substitution surrounds it."""
+        guard = '${a[@]+"${a[@]}"}'
         cases = (
-            '"+${items[@]}"',
-            '+"${items[@]}"',
-            '${present[@]+"${items[@]}"}',
-            '${items2[*]:+prefix"${items[@]}"}',
-            '${items[@]:+"${items[@]}"}',
-            '${items[@]-"${items[@]}"}',
-            '${items[@]+"${items[@]}"} +${items[@]}',
-            r'\${items[@]+"${items[@]}"}',
-            r'${items[@]+\${other} +${items[@]}}',
-            '${items[@]+"${items[@]}"',
-            '${items[@]+${other:-ok} +${items[@]}',
+            guard,
+            '${a[*]+"${a[*]}"}',
+            f'"{guard}"',
+            f"{guard} {guard}",
+            f"echo `echo {guard}`",
+            f'printf "%s" "prefix # literal" {guard}',
+            f"echo 'ok' {guard} # note",
+            f"echo hi # {guard}",
+            '${b[@]+' + guard + "}",
+            "# note\\\n" + guard,
+            "out=`\n" + guard + "\n`",
         )
         for text in cases:
             with self.subTest(text=text):
-                self.assertEqual(
-                    bash32_compat.scan_text("bad.sh", text),
-                    [bash32_compat.Finding("bad.sh", 1, "${items[@]}")],
-                )
+                self.assertEqual(bash32_compat.scan_text("ok.sh", text), [])
 
-    def test_colon_plus_does_not_preserve_empty_elements(self) -> None:
-        """Report each expansion relying on a colon-plus guard, including nested guards."""
+    def test_other_array_guards_are_reported(self) -> None:
+        """Report every expansion outside the exact guard, even where Bash would accept it."""
         cases = (
-            ('${items[*]:+prefix"${items[@]}" ${items[*]}}', ["${items[@]}", "${items[*]}"]),
-            ('${other[@]+${items[@]:+"${items[*]}"}}', ["${items[*]}"]),
-        )
-        for text, expected in cases:
-            with self.subTest(text=text):
-                self.assertEqual(
-                    bash32_compat.scan_text("bad.sh", text),
-                    [bash32_compat.Finding("bad.sh", 1, value) for value in expected],
-                )
-
-    def test_literal_array_openers_do_not_guard_later_expansions(self) -> None:
-        """Reject literal openers in quotes, after a PID dollar or behind backquote escapes."""
-        cases = (
-            """x='${a[@]+'; for i in "${a[@]}"; do :; done; y='}'""",
+            '+"${a[@]}"',
+            '${b[@]+"${a[@]}"}',
+            '${a[*]+"${a[@]}"}',
+            '${a[@]:+"${a[@]}"}',
+            '${a[@]-"${a[@]}"}',
+            '${a[@]+"${a[@]}"',
+            '${a[@]+prefix"${a[@]}"}',
+            '${a[@]+ "${a[@]}" }',
+            '${a[@]+"${a[@]}"} +${a[@]}',
+            r'\${a[@]+"${a[@]}"}',
+            'echo $${a[@]+"${a[@]}"}',
             """echo '${a[@]+' "${a[@]}" '}'""",
-            """echo $'${a[@]+' "${a[@]}" '}'""",
-            r"""echo '${a[@]+\' "${a[@]}" '}'""",
-            """${a[@]+${b[*]+'x'}"${a[@]}"}""",
-            """${a[@]+'x'${a[@]+ok}"${a[@]}"}""",
-            'echo $${a[@]+ "${a[@]}" }',
-            r'echo `echo \\${a[@]+ "${a[@]}" }`',
+            r'echo `echo \\${a[@]+"${a[@]}"}`',
         )
         for text in cases:
             with self.subTest(text=text):
@@ -200,103 +190,37 @@ class Bash32CompatTest(unittest.TestCase):
                     [bash32_compat.Finding("bad.sh", 1, "${a[@]}")],
                 )
 
-    def test_comment_openers_cannot_guard_a_continued_line(self) -> None:
-        """Check each physical comment boundary, including those next to shell operators."""
-        for separator in " \t;&|()<>`":
-            with self.subTest(separator=separator):
-                text = "echo hi" + separator + '# ${a[@]+\\\necho "${a[@]}"; y=}'
+    def test_array_guard_does_not_span_physical_lines(self) -> None:
+        """Report a guard split by a newline, a continuation, a comment or a backquote substitution."""
+        cases = (
+            ('${a[@]+\\\n"${a[@]}"}', 2),
+            ('${a[@]+\n"${a[@]}"}', 2),
+            ('echo hi # ${a[@]+\\\n"${a[@]}"}', 2),
+            ('echo hi # ${a[\\\n@]+"${a[@]}"}', 2),
+            ('echo $\\\n${a[@]+"${a[@]}"}', 2),
+            ("out=`\nprintf '%s' \\\\${a[@]+ \"${a[@]}\" }\n`", 2),
+        )
+        for text, line in cases:
+            with self.subTest(text=text):
                 self.assertEqual(
                     bash32_compat.scan_text("bad.sh", text),
-                    [bash32_compat.Finding("bad.sh", 2, "${a[@]}")],
+                    [bash32_compat.Finding("bad.sh", line, "${a[@]}")],
                 )
-
-    def test_array_guard_accepts_prefixes_and_nesting(self) -> None:
-        """Verify guard lookup includes outer scopes and preserves repeated names."""
-        cases = (
-            '${items[@]+prefix"${items[@]}"}',
-            '${items[*]+prefix"${items[@]}" ${items[*]}}',
-            '${other[@]+${items[@]+"${items[*]}"}}',
-            'echo "${x#y}" ${#a[@]} ${a[@]+"${a[@]}"}',
-            """echo 'ok' ${a[@]+"${a[@]}"} # note""",
-            """${a[@]+'x'${a[@]+"${a[@]}"}}""",
-            'echo $$${a[@]+"${a[@]}"}',
-            'echo `echo ${a[@]+"${a[@]}"}`',
-            '${items[@]+${other[@]+prefix"${items[@]}"}}',
-            '${items[@]+${items[*]+ok}${other:-ok}"${items[@]}"}',
-            r'\\${items[@]+prefix"${items[@]}"}',
-        )
-        for text in cases:
-            with self.subTest(text=text):
-                self.assertEqual(bash32_compat.scan_text("ok.sh", text), [])
-
-    def test_quoted_brace_does_not_close_a_guard(self) -> None:
-        """Only an unquoted brace closes its own parameter; a plain newline still ends the guard."""
-        finding = [(1, "${items[@]}")]
-        cases = (
-            ('${items[@]+"}" "${items[@]}"}', []),
-            ('"${items[@]+"}" "${items[@]}"}"', []),
-            ('${items[@]+"${other}" "${items[@]}"}', []),
-            ('${items[@]+"${other:-"}"}" "${items[@]}"}', []),
-            ('${items[@]+"x"} "${items[@]}"', finding),
-            ('${items[@]+"}"} "${items[@]}"', finding),
-            ('${items[@]+\\"} "${items[@]}"', finding),
-            ("${items[@]+'\"'} ${items[@]}", finding),
-            ('${items[@]+"} "${items[@]}"', finding),
-            ('${items[@]+"x\n${items[@]}"}', [(2, "${items[@]}")]),
-        )
-        for text, expected in cases:
-            with self.subTest(text=text):
-                found = bash32_compat.scan_text("guard.sh", text)
-                self.assertEqual([(f.line, f.construct) for f in found], expected)
 
     def test_array_inside_another_construct_keeps_finding_order(self) -> None:
         """Verify a case conversion cannot consume an unguarded array unnoticed."""
         text = "mapfile ${name,,${items[*]}} ${other[@]+${name^^${other[*]}}} |& cat"
-        expected = ["mapfile", "${name,,${items[*]}", "${items[*]}", "${name^^${other[*]}", "|&"]
+        expected = ["mapfile", "${name,,${items[*]}", "${items[*]}", "${name^^${other[*]}", "${other[*]}", "|&"]
         self.assertEqual(
             bash32_compat.scan_text("nested.sh", text),
             [bash32_compat.Finding("nested.sh", 1, value) for value in expected],
         )
 
-    def test_array_guard_continuation_uses_exact_position(self) -> None:
-        """Verify joined guards protect only their own occurrences and stop at comments."""
-        guarded = '${items[@]+\\\n"${items[@]}"}'
-        cases = (
-            (guarded, []),
-            ('${items[*]+pre\\\nfix"${items[@]}"\\\n}', []),
-            ('${items[*]:+pre\\\nfix"${items[@]}"\\\n}', [(2, "${items[@]}")]),
-            ("echo hi;# " + guarded, [(2, "${items[@]}")]),
-            ("echo hi;# note\\\n" + guarded, []),
-            ('echo hi # ${items[@]+"${items[@]}"}', [(1, "${items[@]}")]),
-            ('echo hi # ${items[\\\n@]+"${items[@]}"}', [(2, "${items[@]}")]),
-            (guarded + " mapfile +${items[@]} |& cat", [(2, "mapfile"), (2, "${items[@]}"), (2, "|&")]),
-            ('${other[@]+\\\n"${items[@]}"}', [(2, "${items[@]}")]),
-            ("  \t# " + guarded, [(2, "${items[@]}")]),
-            ('# ${items[@]+\\\nprefix\\\n"${items[@]}"}', [(3, "${items[@]}")]),
-            ("# note\\\n" + guarded, []),
-        )
-        for text, expected in cases:
-            with self.subTest(text=text):
-                self.assertEqual(
-                    bash32_compat.scan_text("continued.sh", text),
-                    [bash32_compat.Finding("continued.sh", line, value) for line, value in expected],
-                )
-
-    def test_array_guard_scan_linear_on_deep_nesting(self) -> None:
-        """Verify deep nesting and many guarded expansions stay within the scan budget."""
-        depth = 20_000
-        text = "${items[@]+" + "${other[*]+" * depth + "${items[@]}" * depth + "}" * (depth + 1)
+    def test_array_guard_scan_linear_on_long_lines(self) -> None:
+        """Verify many guards and many unfinished openers stay within the scan budget."""
+        text = '${items[@]+"${items[@]}"}' * 20_000 + "${items[@]+" * 20_000
         started = time.monotonic()
         findings = bash32_compat.scan_text("long.sh", text + " +${items[@]}")
-        self.assertLess(time.monotonic() - started, 1.0)
-        self.assertEqual(findings, [bash32_compat.Finding("long.sh", 1, "${items[@]}")])
-
-    def test_array_guard_scan_linear_across_single_quotes(self) -> None:
-        """Invalidate deep stacks repeatedly without walking every enclosing parameter per quote."""
-        depth = 20_000
-        text = "${items[@]+" * depth + "''" * depth + "${items[@]}" + "}" * depth
-        started = time.monotonic()
-        findings = bash32_compat.scan_text("long.sh", text)
         self.assertLess(time.monotonic() - started, 1.0)
         self.assertEqual(findings, [bash32_compat.Finding("long.sh", 1, "${items[@]}")])
 

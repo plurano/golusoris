@@ -3,12 +3,12 @@
 
 """Refuse a named set of Bash 4+ constructs in shell scripts reachable from git hooks.
 
-Every line is scanned raw, including comments and heredoc bodies. Only array
-expansions depend on enclosing text. A balanced same-array + guard protects
-them until a single quote or physical comment interrupts it. A guard may span
-lines only through backslash continuations, not plain newlines. Spans containing
-both backticks and backslashes get no guard exemption. A line naming a construct
-as plain text carries a trailing "# bash32-compat: allow <reason>" marker.
+Every line is scanned raw, including comments and heredoc bodies. An array
+expansion passes only inside the exact guard ${name[@]+"${name[@]}"} (or the
+[*] form) written on one physical line and not preceded by a backslash or a
+dollar sign. Any other guard is reported, even one Bash would accept. A line
+naming a construct as plain text carries a trailing
+"# bash32-compat: allow <reason>" marker.
 """
 
 from __future__ import annotations
@@ -53,9 +53,8 @@ _CASE_TERM_CONSTRUCT = r";;&|;&"
 _ARRAY_TARGET = r"(?P<array>[A-Za-z_][A-Za-z0-9_]*)\[[@*]\]"
 _EMPTY_ARRAY_CONSTRUCT = rf"\$\{{{_ARRAY_TARGET}\}}"
 _EMPTY_ARRAY_RE = re.compile(_EMPTY_ARRAY_CONSTRUCT)
-# Why: escape pairs and the PID parameter consume dollars that cannot open guards.
-_PARAMETER_RE = re.compile(rf"\\.|\$\$|['\"]|\$\{{(?:{_ARRAY_TARGET}(?P<operator>\+|\}}))?|\}}")
-_COMMENT_RE = re.compile(r"(?:^|(?<=[ \t;&|()<>`]))#")
+# Why: whole-guard matching needs no quote or comment tracking; a preceding backslash or dollar can make the opener literal.
+_ARRAY_GUARD_RE = re.compile(r'(?<![\\$])\$\{([A-Za-z_][A-Za-z0-9_]*)\[([@*])\]\+"(?P<inner>\$\{\1\[\2\]\})"\}')
 
 CONSTRUCT_RE = re.compile(
     "|".join(
@@ -183,73 +182,19 @@ def _ends_in_continuation(line: str) -> bool:
     return (len(line) - len(stripped)) % 2 == 1
 
 
-class _Parameter:
-    """An open parameter expansion: its guard array, if any, and its own double-quote state."""
-
-    __slots__ = ("array", "quoted")
-
-    def __init__(self, array: str | None) -> None:
-        self.array = array
-        self.quoted = False
+def _line_index(starts: list[int], offset: int) -> int:
+    """Return the index of the physical line holding a joined-line offset."""
+    return max(bisect.bisect_right(starts, offset) - 1, 0)
 
 
-def _track_delimiter(delimiter: str, stack: list[_Parameter], active: dict[str, int]) -> None:
-    """Toggle the innermost quote or pop its brace without reviving an invalidated guard."""
-    if not stack:
-        return
-    if delimiter == '"':
-        stack[-1].quoted = not stack[-1].quoted
-    elif not stack[-1].quoted:
-        closed = stack.pop().array
-        if closed is not None and active.get(closed):
-            active[closed] -= 1
-
-
-def _parameter_tokens(text: str, start: int, end: int) -> Iterator[re.Match[str]]:
-    """Yield guard tokens only where a single pass can account for escapes."""
-    # Why: backquote substitution can remove an escape before the inner shell parses a dollar.
-    if text.find("`", start, end) >= 0 and text.find("\\", start, end) >= 0:
-        return
-    yield from _PARAMETER_RE.finditer(text, start, end)
-
-
-def _guarded_in_span(text: str, start: int, end: int) -> set[int]:
-    """Find protected expansion offsets in a bounded span of the joined line."""
-    stack: list[_Parameter] = []
-    active: dict[str, int] = {}
-    guarded: set[int] = set()
-    for token in _parameter_tokens(text, start, end):
-        name = token["array"]
-        if token[0].endswith("'"):
-            # Why: even a backslash can be literal inside single quotes, so keep only brace ownership.
-            active.clear()
-        elif token[0] in ('"', "}"):
-            _track_delimiter(token[0], stack, active)
-        elif token["operator"] == "}":
-            if active.get(name, 0):
-                guarded.add(token.start())
-        elif token[0].startswith("${"):
-            # Why: every nested parameter owns a closing brace, even when it guards no array.
-            stack.append(_Parameter(name))
-            if name is not None:
-                active[name] = active.get(name, 0) + 1
-    # Why: an unfinished parameter leaves the extent of its guard uncertain.
-    return set() if stack else guarded
-
-
-def _guarded_offsets(logical: str, physical: list[tuple[int, str]], starts: list[int]) -> set[int]:
-    """Split guard tracking at physical comments without changing other joined matches."""
-    if "+" not in logical or "${" not in logical:
-        return set()
-    guarded: set[int] = set()
-    start = 0
-    for index, (_, text) in enumerate(physical):
-        if comment := _COMMENT_RE.search(text):
-            # Why: Bash ignores a backslash in a comment, so the next physical line starts fresh.
-            guarded.update(_guarded_in_span(logical, start, starts[index] + comment.start()))
-            start = starts[index + 1] if index + 1 < len(physical) else len(logical)
-    guarded.update(_guarded_in_span(logical, start, len(logical)))
-    return guarded
+def _guarded_offsets(logical: str, starts: list[int]) -> set[int]:
+    """Return offsets of array expansions inside an exact guard that one physical line holds."""
+    # Why: a comment never continues, so a guard joined from two physical lines may have a literal opener.
+    return {
+        match.start("inner")
+        for match in _ARRAY_GUARD_RE.finditer(logical)
+        if _line_index(starts, match.start()) == _line_index(starts, match.end() - 1)
+    }
 
 
 def _constructs(text: str) -> Iterator[re.Match[str]]:
@@ -292,10 +237,10 @@ def _scan_logical_line(display_path: str, physical: list[tuple[int, str]]) -> li
     """Match constructs in the joined logical line and in each physical line; findings name physical lines."""
     allowed = {line_no for line_no, text in physical if _ALLOW_RE.search(text)}
     logical, starts = _join_continued(display_path, physical)
-    guarded = _guarded_offsets(logical, physical, starts)
+    guarded = _guarded_offsets(logical, starts)
     found: dict[tuple[int, str], None] = {}
     for match in _matches(display_path, logical, physical[0][0], guarded):
-        found[(physical[max(bisect.bisect_right(starts, match.start()) - 1, 0)][0], match.group(0))] = None
+        found[(physical[_line_index(starts, match.start())][0], match.group(0))] = None
     if len(physical) > 1:
         # Why: a comment line ending in a backslash is not continued by Bash, so each physical line is scanned too.
         for index, (line_no, text) in enumerate(physical):
