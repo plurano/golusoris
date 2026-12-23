@@ -296,6 +296,22 @@ type failingText struct{}
 
 func (*failingText) UnmarshalText([]byte) error { return &hookError{code: 3} }
 
+// wrappingHook decodes two failing fields and wraps each result, as a hook that adds context does.
+type wrappingHook struct{}
+
+func (*wrappingHook) UnmarshalYAML(n *yamlv4.Node) error {
+	var number int
+	var text failingText
+	return errors.Join(fmt.Errorf("number: %w", n.Decode(&number)), fmt.Errorf("text: %w", n.Decode(&text)))
+}
+
+// outerHook wraps the result of a hook that wraps too.
+type outerHook struct{}
+
+func (*outerHook) UnmarshalYAML(n *yamlv4.Node) error {
+	return fmt.Errorf("outer: %w", n.Decode(&wrappingHook{}))
+}
+
 // TestDecodeHookError verifies that callers can still find the error a hook returned.
 func TestDecodeHookError(t *testing.T) {
 	t.Parallel()
@@ -308,6 +324,12 @@ func TestDecodeHookError(t *testing.T) {
 		{name: "node hook", input: "a", target: &failingNodeHook{}, code: 1},
 		{name: "func hook", input: "a", target: &failingFuncHook{}, code: 2},
 		{name: "text hook", input: "a", target: &failingText{}, code: 3},
+		{name: "wrapped decode error", input: "a", target: &wrappingHook{}, code: 3},
+		{name: "nested wrapped decode error", input: "a", target: &outerHook{}, code: 3},
+		{name: "first in document order", input: "a: x\nb: y\n", target: &struct {
+			A outerHook       `yaml:"a"`
+			B failingNodeHook `yaml:"b"`
+		}{}, code: 3},
 		{name: "second error", input: "a: x\nb: y\n", target: &struct {
 			A int         `yaml:"a"`
 			B failingText `yaml:"b"`
@@ -386,6 +408,45 @@ func TestDecodeSyntax(t *testing.T) {
 			}
 			if got := fmt.Sprintf("%#v", out); err != nil || got != tc.want {
 				t.Fatalf("%q: got %s, err %v; want %s", tc.input, got, err, tc.want)
+			}
+		})
+	}
+}
+
+// aliasInput returns a document that uses one anchor with the given number of keys.
+func aliasInput(keys, uses int, item string) []byte {
+	var b strings.Builder
+	b.WriteString("base: &base\n")
+	for i := range keys {
+		fmt.Fprintf(&b, "  k%d: 1\n", i)
+	}
+	b.WriteString("items:\n" + strings.Repeat("  - "+item+"\n", uses))
+	return []byte(b.String())
+}
+
+// TestDecodeAliasLimit pins the limit on alias work. v4 counts a merge key
+// higher than v3 did and refuses the third document, which v3 accepted.
+func TestDecodeAliasLimit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		input   []byte
+		wantErr bool
+	}{
+		{name: "few merges", input: aliasInput(10, 10, "{<<: *base, name: a}")},
+		{name: "plain aliases", input: aliasInput(150, 100, "{base: *base, name: a}")},
+		{name: "many merges", input: aliasInput(150, 100, "{<<: *base, name: a}"), wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out map[string]any
+			err := yaml.Unmarshal(tc.input, &out)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("got err %v, want error %t", err, tc.wantErr)
+			}
+			if tc.wantErr && !strings.Contains(err.Error(), "excessive aliasing") {
+				t.Fatalf("got err %v, want the alias limit", err)
 			}
 		})
 	}

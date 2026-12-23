@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	yamlv4 "go.yaml.in/yaml/v4"
 
@@ -142,14 +143,34 @@ type decodeError struct{ load *yamlv4.LoadErrors }
 // Error returns the yaml v4 text behind the package prefix.
 func (e *decodeError) Error() string { return "yaml: decode: " + e.load.Error() }
 
-// Unwrap returns the LoadErrors value and each error in it.
+// Unwrap returns the LoadErrors value and every error below it, in document
+// order. It opens nested LoadErrors values too: a hook can wrap one.
 func (e *decodeError) Unwrap() []error {
 	errs := make([]error, 0, len(e.load.Errors)+1)
-	errs = append(errs, e.load)
-	for _, err := range e.load.Errors {
+	for stack := []error{e.load}; len(stack) > 0; {
+		err := stack[len(stack)-1]
 		errs = append(errs, err)
+		below := wrappedErrors(err)
+		slices.Reverse(below)
+		stack = append(stack[:len(stack)-1], below...)
 	}
 	return errs
+}
+
+// wrappedErrors returns a new slice of the errors directly below err.
+func wrappedErrors(err error) []error {
+	var below []error
+	switch e := any(err).(type) {
+	case *yamlv4.LoadErrors:
+		for _, load := range e.Errors {
+			below = append(below, load)
+		}
+	case interface{ Unwrap() error }:
+		below = []error{e.Unwrap()}
+	case interface{ Unwrap() []error }:
+		below = slices.Clone(e.Unwrap())
+	}
+	return slices.DeleteFunc(below, func(err error) bool { return err == nil })
 }
 
 // ReadFile decodes the YAML file at path into v (strict).

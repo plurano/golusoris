@@ -42,6 +42,8 @@ place to patch. Capability key: `config.yaml`.
 - Don't decode mapping or sequence into `encoding.TextUnmarshaler` type: fails. Scalar only.
 - Don't leave value `<<` unquoted: v4 drops that value, no error, for every target
  except plain `string`. `Marshal` quotes it.
+- Don't merge one big anchor many times: v4 counts merge work higher than v3, fails with
+ `excessive aliasing` (150 keys merged 100 times). Plain `*alias` keeps old limit.
 - Don't put custom tag (`!foo a`) on value for named string type: fails. Plain `string` keeps text.
 - Don't write comment without space before `#` after quote, bracket or block header: fails.
 - Don't leave text after quoted or bracketed root value (`"v" x`): fails. v3 ignored it.
