@@ -6,20 +6,22 @@
 name: labeler
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
-# pull_request_target runs carry the base ref, so the PR number keys the group.
+# One run per pull request: a newer push cancels the older run.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   label:
-    name: Label by path
+    # A fork's token is read-only and cannot set labels, so its job is skipped.
+    name: Label by path (not for forks)
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
