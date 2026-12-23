@@ -333,21 +333,32 @@ func TestDrainDevicesErrorRestartsIdleLimit(t *testing.T) {
 // Counting receives alone cannot bound a wait on silent channels.
 func TestDrainDevicesStopsWhenProducerStalls(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		devices := make(chan *udevlib.Device)
-		defer close(devices)
-		done := make(chan struct{})
-		go func() {
-			drainDevices(devices, make(chan error))
-			close(done)
-		}()
-		synctest.Sleep(closeWait)
-		select {
-		case <-done:
-		default:
-			t.Fatal("drainDevices still waiting for a stalled producer")
-		}
-	})
+	for name, send := range map[string]func(chan<- *udevlib.Device, chan<- error){
+		"silent":       func(chan<- *udevlib.Device, chan<- error) {},
+		"after device": func(devices chan<- *udevlib.Device, _ chan<- error) { devices <- nil },
+		"after error":  func(_ chan<- *udevlib.Device, errs chan<- error) { errs <- errEpoll },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				devices := make(chan *udevlib.Device)
+				defer close(devices)
+				errs := make(chan error)
+				done := make(chan struct{})
+				go func() {
+					drainDevices(devices, errs)
+					close(done)
+				}()
+				send(devices, errs)
+				synctest.Sleep(closeWait)
+				select {
+				case <-done:
+				default:
+					t.Fatal("drainDevices still waiting for a stalled producer")
+				}
+			})
+		})
+	}
 }
 
 func TestForwardEventsDrainsDevicesAfterCancel(t *testing.T) {
