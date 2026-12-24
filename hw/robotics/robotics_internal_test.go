@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"gobot.io/x/gobot/v2"
+	"gobot.io/x/gobot/v2/platforms/mavlink"
 )
 
 // interruptSelf sends one interrupt while the last robot is still connecting.
@@ -270,6 +272,41 @@ func TestMasterStartLeavesFailingRobot(t *testing.T) {
 	broken.checkCalls(t, 1, 0)
 	later.checkCalls(t, 1, 0)
 	untouched.checkCalls(t, 0, 0)
+}
+
+// absentPortEnv selects the child role of TestMavlinkFinalizeFaultsAfterFailedConnect and names its port.
+const absentPortEnv = "GOLUSORIS_ROBOTICS_ABSENT_PORT"
+
+// TestMavlinkFinalizeFaultsAfterFailedConnect shows why startRobots leaves the failing robot alone.
+// The fault ends a child process: recovering it here could corrupt the heap on Windows (golang/go#81238).
+func TestMavlinkFinalizeFaultsAfterFailedConnect(t *testing.T) {
+	t.Parallel()
+	if port := os.Getenv(absentPortEnv); port != "" {
+		finalizeAfterFailedConnect(t, port)
+		return
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMavlinkFinalizeFaultsAfterFailedConnect$")
+	cmd.Env = append(os.Environ(), absentPortEnv+"="+filepath.Join(t.TempDir(), "absent"), "GOTRACEBACK=single")
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(string(out), "nil pointer dereference") ||
+		!strings.Contains(string(out), "mavlink.(*Adaptor).Finalize") {
+		t.Fatalf("child exit = %v, want a fault in Finalize; startRobots may finalize the failing robot\n%s", err, out)
+	}
+}
+
+// finalizeAfterFailedConnect faults on its own goroutine, where the test runner cannot recover it.
+func finalizeAfterFailedConnect(t *testing.T, port string) {
+	t.Helper()
+	adaptor := mavlink.NewAdaptor(port)
+	if err := adaptor.Connect(); err == nil {
+		t.Fatal("Connect() = nil, want an error for an absent port")
+	}
+	finalized := make(chan error, 1)
+	go func() { finalized <- adaptor.Finalize() }()
+	t.Logf("Finalize() = %v, want a fault", <-finalized)
 }
 
 // TestStartAndSignalClosesOnPanic checks that a panicking robot start still releases watchStartup.
