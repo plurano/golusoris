@@ -34,9 +34,21 @@ VERSION = re.compile(r"(?<![\w/])v\d+\.\d+\.\d+")
 WORD = re.compile(r"[\w./-]+")
 IDENTIFIER = re.compile(r"\.[A-Z].*")
 MAJOR_SUFFIX = re.compile(r"(?:/|\.)v\d+$")
-GENERATED = re.compile(r"\A(?:(?!package ).*\n)*?// Code generated .* DO NOT EDIT\.$", re.MULTILINE)
+GENERATED = re.compile(r"// Code generated .* DO NOT EDIT\.")
 TEST_NAME = re.compile(r"\bTest\w+")
-TEST_FUNC = re.compile(r"func (Test(?![a-z])\w*)\(\w+ \*testing\.T\)")
+TEST_FUNC = re.compile(r"func\s+(Test(?![a-z])\w*)\s*\(\s*\w*\s*\*\s*testing\s*\.\s*T\s*,?\s*\)")
+
+
+def is_generated(source: str) -> bool:
+    """Report whether a line comment before the first code holds the marker of a generated file."""
+    end = 0
+    for token in TOKEN.finditer(source):
+        if source[end : token.start()].strip():
+            break
+        if GENERATED.fullmatch(token[0]):
+            return True
+        end = token.end()
+    return False
 
 
 def comment_groups(source: str) -> Iterator[tuple[int, str]]:
@@ -111,7 +123,7 @@ def file_findings(path: Path, root: Path) -> tuple[int, list[str]]:
     source = path.read_text(encoding="utf-8")
     findings: list[str] = []
     count = 0
-    if GENERATED.search(source):
+    if is_generated(source):
         return count, findings
     for offset, group in comment_groups(source):
         for start, sentence in sentences(group):
@@ -131,10 +143,10 @@ def file_findings(path: Path, root: Path) -> tuple[int, list[str]]:
 
 
 def main(argv: list[str]) -> int:
-    """Check every Go file below the root; exit 1 on findings and 2 when the check cannot run."""
+    """Check every Go file below the root; exit 1 on findings and 3 when the check cannot run."""
     if len(argv) > 1:
         print("usage: comment_proof_policy.py [ROOT]", file=sys.stderr)
-        return 2
+        return 3
     root = Path(argv[0] if argv else Path(__file__).parents[2]).resolve()
     count = 0
     findings: list[str] = []
@@ -148,7 +160,7 @@ def main(argv: list[str]) -> int:
             findings.extend(found)
     except (repo_git.GitError, gomod.GoModError, OSError, UnicodeError) as error:
         print(f"comment-proof-policy: {error}", file=sys.stderr)
-        return 2
+        return 3
     if findings:
         print("\n".join(findings), file=sys.stderr)
         return 1
