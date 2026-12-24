@@ -80,4 +80,8 @@ httpx.extclient.services.github.breaker.max     = 5
  pragmatic path. If you truly need generated typed client, that's separate
  ogen pipeline.
 
+## Rules behind the reference
+
+- Generic helpers = package functions, `Client` stays non-generic. Non-2xx -> `APIError` / `ErrStatus`.
+
 Key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.

@@ -87,4 +87,9 @@ fx.New(
 - Source reads check request cancellation before and after every read.
 - `storage.Bucket` needs `SourceFromBucket`; `Bucket.Get` also returns metadata.
 
+## Rules behind the reference
+
+- Verify checks signature, expiry and all current bounds: token signed under older, wider bounds fails.
+- MAC compare: `hmac.Equal`.
+
 Token format and config: [REFERENCE.md](REFERENCE.md). Read before changing this package.

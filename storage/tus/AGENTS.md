@@ -66,5 +66,9 @@ node-local scratch during upload. Stream into Bucket once on
   not tusd.
 - CORS for tus's custom headers is delegated to `httpx/cors`, not configured here.
 - Never share `scratch_dir` between applications. `max_size` must be positive; `scratch` accepts only `local`.
+- Framework never grabs router: app mounts handler, own middleware (auth, ratelimit) wraps it. `enabled: false` = inert handler, no routes, direct `ServeHTTP` 404.
+- `OnStop`: cancel, join, final sweep. Join timeout returns context error, leaves scratch open, names worker step.
+- Maintenance: at most 256 directory entries per call, cursor carried across ticks; shutdown closes retained handles.
+- `OnComplete("stable.id.v1", fn)`: handle registration error.
 
 API, wiring, migration and maintenance: [REFERENCE.md](REFERENCE.md). Read before changing this package.

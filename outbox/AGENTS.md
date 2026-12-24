@@ -46,5 +46,6 @@ drainer atomically enqueues River jobs + marks rows dispatched.
 
 - Apply `outbox/migrations/` before deploying code that calls `Add` / `Pending`.
 - Migration `20261007000003_outbox_cloudevents` rewrites existing rows under exclusive lock: plan window on large tables.
+- `event_id` assigned once at insert; same id on every retry/replay. Invalid envelope -> `ErrInvalidEnvelope` before insert; duplicate `EventID` -> unique violation.
 
 CloudEvents envelope, migration and dispatcher contract: [REFERENCE.md](REFERENCE.md). Read before changing this package.

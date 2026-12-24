@@ -67,5 +67,7 @@ skip); immutable signature-preloaded ClamAV + Ryuk references from
 - Timing convention: `clk clock.Clock` is injected for any future retry/backoff
  logic; never `time.Now()` directly.
 - **SECURITY**: `fail_open` default MUST stay `false` (scanner down -> reject).
+- `max_size`: finite `int64`; overflow, NaN, infinity, positive sub-byte rejected. Empty or `0` = no client-side guard; clamd still enforces `StreamMaxLength`. Mirror clamd value (default 25MB).
+- Client must return signature name (audit) and take ctx on every method; no hand-rolled INSTREAM.
 
 Config and why baruwa-enterprise/clamd: [REFERENCE.md](REFERENCE.md). Read before changing this package.

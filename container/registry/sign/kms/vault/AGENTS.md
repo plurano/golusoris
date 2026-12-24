@@ -28,4 +28,9 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - No root golusoris require: root `testutil/*` + `internal/testimages` unusable here (consumer `go mod tidy` resolves test imports of deps against released root, package absent until next root release).
 - Image pin count change in `internal/vaultdev/images.go` -> update `scripts/ci/renovate-policy-test.py` (expects 3).
 
+## Rules behind the reference
+
+- Server policy: `read` on `transit/keys/<key>`, `update` on `transit/sign/<key>/*`; ed25519 also `transit/sign/<key>` (no hash suffix).
+- `internal/vaultdev`: Vault image = BUSL, test use only; `RyukImage` in lockstep with root `internal/testimages`.
+
 API, server policy and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

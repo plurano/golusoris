@@ -44,4 +44,9 @@ error events also arrive as terminal errors; partial content is never success.
 - API keys: load through `golusoris/secrets` or environment.
 - Streams: drain channel or cancel context.
 
+## Rules behind the reference
+
+- HTTP bounds defaults: `Timeout` 120s, `MaxResponseBytes` 4 MiB, `MaxErrorBytes` 64 KiB, `MaxStreamFrameBytes` 1 MiB. Negative or unbounded value = constructor error.
+- `HTTPClient` cloned, caller state preserved; configured timeout applies when source timeout non-positive.
+
 Options and `OpenAIClient`: [REFERENCE.md](REFERENCE.md). Read before changing this package.

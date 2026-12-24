@@ -23,4 +23,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - Dependency choice (Hard Rule 2), measured `go list -m all` / go.sum, probe module per option: `azkeys` v1.5.0 + `azidentity` v1.14.1 31/41; sigstore `pkg/signature/kms/azure` v1.11.0 92/69. Both resolve `golang.org/x/net` v0.58 + `x/crypto` v0.55 (8 govulncheck findings); test graph raises x/net to v0.60, x/crypto to v0.57 (repo versions), govulncheck clean.
 - Module graph weight = tests only: `sign` (e2e). No root golusoris require (vault notes apply).
 
+## Rules behind the reference
+
+- RBAC: `Key Vault Crypto User` on key (Managed HSM: `Managed HSM Crypto User`), no more.
+
 API, RBAC and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

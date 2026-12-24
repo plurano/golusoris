@@ -6,18 +6,9 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Agent guide — storage/
 
-Bucket interface + local-filesystem and S3 backends. Optional
-`Copier` (server-side copy) + `PutPresigner` (presigned upload) interfaces;
-type-assert before use.
+Bucket interface + local-filesystem and S3 backends. Optional `Copier` (server-side copy) + `PutPresigner` (presigned upload) interfaces; type-assert before use.
 
-Presign contract: `ValidatePresignPut` = one validator for every backend.
-TTL `MinPresignTTL` (1s) .. `MaxPresignTTL` (7d), else `ErrPresignTTL`.
-`PresignPutOptions`: zero field = unconstrained. `ContentType`,
-`ContentLength` (exact), `Metadata`, `Checksum{Algorithm, Value}` (raw
-digest; `sha256`/`crc32c`/`md5`). Unsupported algorithm ->
-`ErrUnsupportedChecksum`; unenforceable constraint (Azure length) ->
-`ErrUnsupportedConstraint`. Never silently dropped. `PresignedRequest.Header` = headers client sends
-verbatim; `Expires` = server-enforced deadline.
+Presign contract: `ValidatePresignPut` = one validator for every backend. TTL `MinPresignTTL` (1s) .. `MaxPresignTTL` (7d), else `ErrPresignTTL`. `PresignPutOptions`: zero field = unconstrained. `ContentType`, `ContentLength` (exact), `Metadata`, `Checksum{Algorithm, Value}` (raw digest; `sha256`/`crc32c`/`md5`). Unsupported algorithm -> `ErrUnsupportedChecksum`; unenforceable constraint (Azure length) -> `ErrUnsupportedConstraint`. Never silently dropped. `PresignedRequest.Header` = headers client sends verbatim; `Expires` = server-enforced deadline.
 
 ## Don't
 
@@ -38,5 +29,11 @@ verbatim; `Expires` = server-enforced deadline.
 - Parent-sync failure of local `Put` or `Delete` = indeterminate commit: change visible, caller receives durability error.
 - `gcs.Module` / `azblob.Module` replace `storage.Module`; wire one. MinIO needs `Endpoint` + `PathStyle`.
 - New backend -> run `testutil/objstore.RunConformance` against it.
+- Local confinement = `os.Root`: blocks traversal + symlink escape. Object, metadata, lock, stage nodes: pre-open type + opened-identity checks. Context checked before filesystem access and before mutations.
+- Directory durability: Unix `fsync`; Windows accepts only unsupported read-only-directory errors after file sync. Publication uses destination-absent renames; no POSIX replace assumption.
+- Local recovery: exact body/sidecar digest match -> commit, else restore backups. At most 16 stage entries. `LocalBucket` stays comparable.
+- `List` limits: 1000 per page; local call 65536 directory entries -> found so far or `ErrListWorkLimit`; S3 256 empty pages. `List` omits content type + metadata: call `Stat`.
+- `Delete` idempotent. Failed multipart `Put` / `Copy` aborted. S3 body cap = 10000 x `part_size`; peak buffer per Put = (`concurrency`+1) x `part_size`.
+- `web_identity_token_file` needs `role_arn`, no static keys; token file re-read every refresh. `URL` signs without checking object exists.
 
 Backend list, bucket interface and S3 backend: [REFERENCE.md](REFERENCE.md). Read before changing this package.

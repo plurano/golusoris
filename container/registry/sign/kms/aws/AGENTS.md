@@ -25,4 +25,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - Module graph weight = tests only: `sign` (e2e) + testcontainers. No root golusoris require (vault notes apply).
 - LocalStack test pin stays < 2026 (2026.03+ needs auth token; `renovate.json` holds it). Pin count change -> update `scripts/ci/renovate-policy-test.py` (expects 2 for `images.go`).
 
+## Rules behind the reference
+
+- IAM: `kms:GetPublicKey` + `kms:Sign` on one key, no more.
+
 API, IAM policy and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

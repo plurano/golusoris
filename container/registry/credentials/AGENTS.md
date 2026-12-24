@@ -6,8 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # container/registry/credentials
 
-Registry credential chain behind `container/registry`'s injectable
-`authn.Keychain` seam. Workload identity first; no static cloud keys.
+Registry credential chain behind `container/registry`'s injectable `authn.Keychain` seam. Workload identity first; no static cloud keys.
 
 ## API
 
@@ -24,5 +23,11 @@ Registry credential chain behind `container/registry`'s injectable
 - Don't log `Credential` values.
 - Don't point tests at real cloud endpoints; `ecr` tests block non-loopback egress.
 - Docker `credsStore`/`credHelpers` run `docker-credential-<name>` binaries; set `docker_config.disabled` in hardened pods.
+
+## Rules behind the reference
+
+- `StaticFiles`: secret files re-read per lookup (rotation), 64 KiB cap. Chain order: static -> cloud (cached) -> `authn.DefaultKeychain`; first match wins.
+- Cloud host patterns stay disjoint: fx value-group order carries no meaning.
+- Don't use ggcr `google.Keychain`: silent anonymous fallback, first resolution cached forever, execs `gcloud`.
 
 API, providers, fx wiring and dependency choice: [REFERENCE.md](REFERENCE.md). Read before changing this package.

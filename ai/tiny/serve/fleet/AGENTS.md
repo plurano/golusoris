@@ -34,4 +34,9 @@ scheduler.
 - Don't run training here — this is inference half. Trainers live in
  `ai/tiny/gemma` + `ai/tiny/litert`.
 
+## Rules behind the reference
+
+- `Submit`: input size checked before insert (1 MiB default), `Version=0` resolved once, concrete positive version queued. Worker resolves exact model; `ResultSink` gets exact executed ref.
+- Capability match = queue subscription only. No node-side filter loop, no central dispatcher.
+
 Topology, surface and wiring: [REFERENCE.md](REFERENCE.md). Read before changing this package.

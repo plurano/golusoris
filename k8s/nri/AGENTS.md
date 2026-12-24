@@ -59,4 +59,8 @@ can run both), but neither depends on other.
 - Don't remove `bounded` timeout wrapper to "simplify" hook — NRI
  hook that hangs blocks containerd request that triggered it.
 
+## Rules behind the reference
+
+- `New` builds `Registration` without connecting; connection only on `Stub.Start` / `.Run`. Unit tests use `fakeStub`, never real containerd socket.
+
 Key surface and testing: [REFERENCE.md](REFERENCE.md). Read before changing this package.

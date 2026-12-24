@@ -106,4 +106,8 @@ for {
  without understanding NATS connection thread-safety (it is safe, but
  callbacks run on single dispatch goroutine).
 
+## Rules behind the reference
+
+- Downstream tests: `testutil/nats.Start(t)`, fresh container each.
+
 Integration tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

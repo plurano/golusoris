@@ -101,4 +101,8 @@ Fenced-fill evictions during failed write -> same key state and read-through as 
 - Don't cache by floating-point keys — keys are plain strings; format floats
  canonically before keying.
 
+## Rules behind the reference
+
+- `(*TwoTier).InvalidatePrefix` takes composed key prefix (no view prefix added); `Typed.InvalidatePrefix(ctx, "")` clears whole view.
+
 Usage and key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.
