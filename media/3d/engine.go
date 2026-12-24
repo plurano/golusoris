@@ -22,7 +22,7 @@ type App struct {
 
 // NewApp returns the g3n application singleton wired with default shaders.
 //
-// g3n v0.2 manages a single global window via app.App(); window title and size
+// g3n manages a single global window via app.App(); window title and size
 // are owned by g3n and are no longer constructor parameters.
 func NewApp() (*App, error) {
 	a := app.App()

@@ -283,6 +283,8 @@ func tokenExpiry(now time.Time, tok *oauth2.Token) time.Time {
 	return time.Time{}
 }
 
+// fetchToken requests an access token within the client timeout; an oversized response or an ended
+// context replaces the oauth2 error, which does not wrap its cause.
 func (s *Sender) fetchToken(ctx context.Context) (*oauth2.Token, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.hc.Timeout)
 	defer cancel()
@@ -294,7 +296,8 @@ func (s *Sender) fetchToken(ctx context.Context) (*oauth2.Token, error) {
 	tokenHC.Transport = limiter
 
 	ctx2 := context.WithValue(ctx, oauth2.HTTPClient, &tokenHC)
-	// x/oauth2/jwt v0.37.0 uses PostForm without attaching its token-source context.
+	// x/oauth2/jwt v0.37.0 uses PostForm without attaching its token-source context
+	// (TestJWTTokenRequestDropsContext).
 	limiter.withContext = func(req *http.Request) *http.Request { return req.Clone(ctx2) }
 	tok, err := s.conf.TokenSource(ctx2).Token()
 	if err != nil {

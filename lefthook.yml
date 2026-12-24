@@ -87,3 +87,5 @@ pre-push:
       use_stdin: true
     bash32-compat:
       run: sh .config/lefthook/python.sh -B scripts/ci/bash32_compat.py --hooks
+    comment-proof-policy:
+      run: sh .config/lefthook/python.sh -B scripts/ci/comment_proof_policy.py

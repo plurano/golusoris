@@ -1,0 +1,311 @@
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+"""Tests for the comment proof policy, with the reviewed comments of the lesson as planted cases."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+from pathlib import Path
+from unittest import TestCase, main, mock
+
+import comment_proof_policy as policy
+import repo_git
+from lefthook_support import pre_push_block
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+GO_MOD = """module example.test/app
+
+go 1.27
+
+require gobot.io/x/gobot/v2 v2.6.0
+
+require (
+	cloud.google.com/go v0.123.0
+	github.com/BurntSushi/toml v1.6.0
+	github.com/h2non/filetype v1.1.3
+	github.com/vmihailenco/msgpack/v5 v5.4.1
+	golang.org/x/oauth2 v0.37.0
+	gopkg.in/yaml.v3 v3.0.1
+	github.com/gofrs/uuid v4.4.0+incompatible // indirect
+)
+"""
+TESTS = "package app\n\nfunc TestFinalizeFaults(t *testing.T) {}\n"
+
+# Both comments passed every gate and were questioned in review.
+PLANTED = (
+    """// startRobots starts robots in order. The failing robot is not
+// finalized: gobot v2.6.0 adaptors such as mavlink dereference unset state in Finalize.
+""",
+    """// stopRobot turns a cleanup panic into an error: gobot v2.6.0 mavlink Finalize closes a port
+// a failed Connect never set.
+""",
+)
+
+
+class CommentProofPolicyTest(TestCase):
+    """Run the policy on scratch repositories."""
+
+    def setUp(self) -> None:
+        """Create a scratch repository with one module and one test."""
+        self.root = self.enterContext(repo_git.fixture_repository())
+        self.write("go.mod", GO_MOD)
+        self.write("app_test.go", TESTS)
+
+    def write(self, name: str, text: str) -> None:
+        """Write one file of the scratch repository."""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def run_policy(self, *argv: str) -> tuple[int, str]:
+        """Return the exit code and output of one policy run."""
+        policy.direct_modules.cache_clear()
+        policy.package_tests.cache_clear()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = policy.main(list(argv) or [str(self.root)])
+        return code, output.getvalue()
+
+    def check(self, comment: str, code: int) -> str:
+        """Assert the exit code for a source file that holds comment, and return the output."""
+        self.write("app.go", f"package app\n\n{comment}\nfunc run() {{}}\n")
+        got, output = self.run_policy()
+        self.assertEqual(got, code, f"{comment!r}: {output}")
+        return output
+
+    def test_planted_review_comments(self) -> None:
+        """Refuse the reviewed comments and accept them once they name the test."""
+        for comment, line in zip(PLANTED, (4, 3), strict=True):
+            with self.subTest(comment=comment):
+                self.assertIn(f"app.go:{line}: comment states gobot v2.6.0", self.check(comment, 1))
+                self.check(comment + "// (TestFinalizeFaults)", 0)
+                self.check(comment + "// Other text. TestFinalizeFaults shows it.", 0)
+        self.assertIn("app.go:6: ", self.check("var a = 1\nvar b = 1\n\n// gobot v2.6.0 faults", 1))
+
+    def test_name_forms(self) -> None:
+        """Recognise a required module and a version in one comment, in any order and wording."""
+        for text in (
+            "gobot v2.5.0",
+            "gobot.NewRobot v2.6.0",
+            "(*gobot.Robot.Start) of v2.6.0",
+            "golang.org/x/oauth2.Transport v0.37.0",
+            "Gobot's v2.6.0",
+            "gobot.io/x/gobot/v2@v2.6.0",
+            "https://gobot.io/x/gobot v2.6.0.",
+            "X/Gobot v2.6.0",
+            "x/oauth2/jwt v0.37.0",
+            "golang.org/x/OAuth2 v0.37.0",
+            "yaml v3.0.1",
+            "BurntSushi/toml v1.6.0",
+            "some release of gobot, e.g. v2.6.0,",
+            "gobot adaptors (e.g. Mavlink) of v2.6.0",
+            "gobot adaptors, i.e. Mavlink, of v2.6.0",
+            "gobot adaptors (cf. Mavlink) of v2.6.0",
+            "gobot vs. Mavlink of v2.6.0",
+            "gobot approx. at v2.6.0",
+            "Other text. Uses gobot v2.6.0. More text",
+            "yaml.v3 v3.0.1",
+            "gopkg.in/yaml.v3 v3.0.1",
+            "msgpack v5.4.1",
+            "cloud.google.com/go v0.123.0",
+            "[gobot] `v2.6.0`",
+            "gobot library, pinned at v2.6.0,",
+            "Since v2.6.0, gobot",
+            "v2.6.0 is the first gobot. It",
+            "v2.6.0 of the gobot library",
+            "uses gobot\n// v2.6.0",
+            "uses gobot\n//\n// v2.6.0",
+        ):
+            with self.subTest(text=text):
+                self.check(f"// {text} does this", 1)
+        self.check("/*\n * uses gobot\n * v2.6.0\n */", 1)
+        self.check("var x = 1 // gobot v2.6.0 does this", 1)
+        self.check("var quote = '\"' // gobot v2.6.0 does \"this\"", 1)
+        self.check("var s = `\n// Code generated by x. DO NOT EDIT.\n`\n\n// gobot v2.6.0", 1)
+
+    def test_out_of_scope(self) -> None:
+        """Leave other names, short versions, indirect modules and strings alone."""
+        for text in (
+            "// NFD v0.19.0 does this",
+            "// uuid v4.4.0 does this",
+            "// myoauth2 v0.37.0 does this",
+            "// 2gobot v2.6.0 does this",
+            "// my-gobot v2.6.0 does this",
+            "// gobot.io v2.6.0 does this",
+            "// other.Gobot v2.6.0 does this",
+            "// other/filetype v1.1.3 does this",
+            "// Go v1.27.5 does this",
+            "// YAML v1.2 does this",
+            "// gobot 2.6.0 does this",
+            "// gobot xv2.6.0 does this",
+            "// gobot tags look like dir/v1.2.3",
+            "// gobot does this",
+            "// Uses gobot. Seen in v2.6.0",
+            "// Uses gobot? Seen in v2.6.0",
+            "// Uses gobot core.g. Seen in v2.6.0",
+            "// Uses gobot api.e. Seen in v2.6.0",
+            "// Uses gobot scf. Seen in v2.6.0",
+            "// Uses gobot tvs. Seen in v2.6.0",
+            "// (Uses gobot.)\n// Seen in v2.6.0",
+            "/* Uses gobot!\n * Seen in v2.6.0 */",
+            "// gobot\n\n// v2.6.0",
+            "// gobot\nvar a = 1 // v2.6.0",
+            'var s = "// gobot v2.6.0"',
+            "var s = `\n// gobot v2.6.0\n`",
+            "var r = '\"' // gobot\nvar s = \"// v2.6.0\"",
+        ):
+            with self.subTest(text=text):
+                self.check(text, 0)
+
+    def test_generated_file(self) -> None:
+        """Skip a file with the exact generated header and check one with a similar line."""
+        for header, code in (("DO NOT EDIT.", 0), ("DO NOT EDIT. Or do", 1)):
+            with self.subTest(header=header):
+                self.write(
+                    "gen.go",
+                    f"// Licence\n\n// Code generated by x. {header}\n\npackage app\n\n// gobot v2.6.0\n",
+                )
+                self.assertEqual(self.run_policy()[0], code)
+        for header, code in (
+            ("/* Licence */ // Code generated by x. DO NOT EDIT.\npackage app", 0),
+            ("\N{BOM}// Code generated by x. DO NOT EDIT.\npackage app", 0),
+            ("package\tapp\n\nconst s = `\n// Code generated by x. DO NOT EDIT.\n`", 1),
+            ("package /* name */ app\n\n// Code generated by x. DO NOT EDIT.", 1),
+            ("/*\n// Code generated by x. DO NOT EDIT.\n*/\npackage app", 1),
+        ):
+            with self.subTest(header=header):
+                self.write("gen.go", f"{header}\n\n// gobot v2.6.0\n")
+                self.assertEqual(self.run_policy()[0], code)
+
+    def test_proof_declaration_forms(self) -> None:
+        """Accept a named test in every spelling that Go allows for its one parameter."""
+        for declaration in (
+            "func TestProof(t /* note */ *testing.T) {}",
+            "func /* note */ TestProof /* note */ (t *testing.T) {}",
+            "func TestProof(\n\tt *testing.T,\n) {}",
+            "func TestProof( t * testing . T , ) {}",
+            "func TestProof(*testing.T) {}",
+        ):
+            with self.subTest(declaration=declaration):
+                self.write("proof_test.go", f"package app\n\n{declaration}\n")
+                self.check("// gobot v2.6.0 does this (TestProof)", 0)
+
+    def test_default_root_and_count(self) -> None:
+        """Check the repository that holds the script and report how many comments were read."""
+        self.write("app.go", "package app\n\n// gobot v2.6.0 does this (TestFinalizeFaults)\n")
+        script = self.root / "scripts" / "ci" / "comment_proof_policy.py"
+        output = io.StringIO()
+        policy.direct_modules.cache_clear()
+        policy.package_tests.cache_clear()
+        with mock.patch.object(policy, "__file__", str(script)), contextlib.redirect_stdout(output):
+            self.assertEqual(policy.main([]), 0)
+        self.assertIn(": 1 dependency version comments", output.getvalue())
+
+    def test_symlink_is_skipped(self) -> None:
+        """Leave a linked file to the check of its target."""
+        self.write("notes.txt", "package app\n\n// gobot v2.6.0 does this\n")
+        try:
+            (self.root / "link.go").symlink_to("notes.txt")
+        except OSError as error:
+            self.skipTest(f"symlinks unsupported: {error}")
+        self.assertEqual(self.run_policy()[0], 0)
+
+    def test_proof_must_be_near(self) -> None:
+        """Refuse tests that do not exist, sit in another package or are named in another comment."""
+        self.write("sub/sub_test.go", "package sub\n\nfunc TestElsewhere(t *testing.T) {}\n")
+        self.check("// gobot v2.6.0 does this (TestMissing)", 1)
+        self.check("// gobot v2.6.0 does this (NoTestFinalizeFaults)", 1)
+        self.check("// gobot v2.6.0 does this (TestElsewhere)", 1)
+        self.check("// TestFinalizeFaults\n\n// gobot v2.6.0 does this", 1)
+        self.check("var a = 1 // TestFinalizeFaults\nvar b = 1 // gobot v2.6.0 does this", 1)
+        self.check("var a = 1 // TestFinalizeFaults\n// gobot v2.6.0 does this\nvar b = 1", 1)
+        self.write("ghost_test.go", "package app\n\n/*\nfunc TestGhost(t *testing.T) {}\n*/\n")
+        self.check("// gobot v2.6.0 does this (TestGhost)", 1)
+        self.write("ghost_test.go", "package app\n\nvar s = `\nfunc TestGhost(t *testing.T) {}\n`\n")
+        self.check("// gobot v2.6.0 does this (TestGhost)", 1)
+        self.write("ghost_test.go", "package app\n\nfunc Testlower(t *testing.T) {}\n")
+        self.check("// gobot v2.6.0 does this (Testlower)", 1)
+        self.write("main_test.go", "package app\n\nfunc TestMain(m *testing.M) {}\n")
+        self.check("// gobot v2.6.0 does this (TestMain)", 1)
+        self.write("plain.go", "package app\n\nfunc TestPlain(t *testing.T) {}\n")
+        self.check("// gobot v2.6.0 does this (TestPlain)", 1)
+
+    def test_proof_must_run(self) -> None:
+        """Refuse a test that go test never runs, and accept one behind any other build tag."""
+        proof = "func TestProof(t *testing.T) {}"
+        for name, header, declaration, code in (
+            ("_proof_test.go", "", proof, 1),
+            (".proof_test.go", "", proof, 1),
+            ("proof_test.go", "//go:build ignore\n\n", proof, 1),
+            ("proof_test.go", "\N{BOM}// Licence\n\n//go:build ignore\n\n", proof, 1),
+            ("proof_test.go", "//go:build integration\n\n", proof, 0),
+            ("proof_test.go", "// Like //go:build ignore\n\n", proof, 0),
+            ("proof_test.go", "", f"//go:build ignore\n{proof}", 0),
+            ("proof_test.go", "", "func TestProof(t *testing.T) error { return nil }", 1),
+            ("proof_test.go", "", "func Test\N{LATIN SMALL LETTER A WITH DIAERESIS}(t *testing.T) {}", 1),
+            ("proof_test.go", "", "func Test\N{LATIN CAPITAL LETTER A WITH DIAERESIS}(t *testing.T) {}", 0),
+            ("proof_test.go", "", "func Test_proof(t *testing.T) {}", 0),
+        ):
+            with self.subTest(name=name, header=header, declaration=declaration):
+                self.write(name, f"{header}package app\n\n{declaration}\n")
+                test = declaration.partition("func ")[2].partition("(")[0]
+                self.check(f"// gobot v2.6.0 does this ({test})", code)
+                (self.root / name).unlink()
+
+    def test_linked_proof_is_skipped(self) -> None:
+        """Take no proof from a linked test file, and do not fail on a link without a target."""
+        outside = self.root.parent / "outside.txt"
+        outside.write_text("package app\n\nfunc TestLinked(t *testing.T) {}\n", encoding="utf-8")
+        try:
+            (self.root / "linked_test.go").symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"symlinks unsupported: {error}")
+        self.check("// gobot v2.6.0 does this (TestLinked)", 1)
+        outside.unlink()
+        self.check("// gobot v2.6.0 does this (TestLinked)", 1)
+
+    def test_nearest_module(self) -> None:
+        """Read the requirements of the nested module, not those of the root."""
+        self.write("sub/go.mod", "module example.test/sub\n\ngo 1.27\n")
+        self.write("sub/sub.go", "package sub\n\n// gobot v2.6.0 does this\n")
+        self.assertEqual(self.run_policy()[0], 0)
+        self.write("sub/go.mod", GO_MOD)
+        self.assertEqual(self.run_policy()[0], 1)
+
+    def test_cannot_run(self) -> None:
+        """Exit 3 on a broken or missing go.mod, unreadable or no Go files, or a usage error."""
+        self.assertEqual(self.run_policy(str(self.root), str(self.root))[0], 3)
+        (self.root / "latin1.go").write_bytes(b"// \xe9")
+        self.assertEqual(self.run_policy()[0], 3)
+        (self.root / "latin1.go").unlink()
+        with mock.patch.object(policy, "file_findings", side_effect=PermissionError("denied")):
+            self.assertEqual(self.run_policy()[0], 3)
+        self.write("go.mod", "not a module file")
+        self.check("// gobot v2.6.0 does this", 3)
+        (self.root / "go.mod").rename(self.root.parent / "go.mod")
+        (self.root.parent / "go.mod").write_text(GO_MOD, encoding="utf-8")
+        self.check("// gobot v2.6.0 does this", 3)
+        (self.root / "app.go").unlink()
+        (self.root / "app_test.go").unlink()
+        self.assertEqual(self.run_policy()[0], 3)
+
+    def test_pre_push_wiring(self) -> None:
+        """Keep the policy in the pre-push hooks."""
+        block = pre_push_block(REPO_ROOT / "lefthook.yml")
+        self.assertIn(
+            "      run: sh .config/lefthook/python.sh -B scripts/ci/comment_proof_policy.py", block
+        )
+
+    def test_make_wiring(self) -> None:
+        """Keep the policy and its tests in the Make target that CI runs."""
+        text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+        recipe = text.partition("\nci-policy-test:")[2].partition("\n\n")[0].splitlines()
+        self.assertIn("\t@python3 -B scripts/ci/comment_proof_policy.py", recipe)
+        self.assertIn("\t@python3 -B scripts/ci/comment_proof_policy_test.py", recipe)
+
+
+if __name__ == "__main__":
+    main()

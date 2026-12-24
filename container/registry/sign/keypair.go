@@ -74,7 +74,7 @@ func (k *keyPair) GetKeyAlgorithm() string {
 	case signature.ED25519:
 		return "ED25519"
 	case signature.MLDSA:
-		return "" // sigstore-go v1.3.0 names no ML-DSA family for Fulcio requests
+		return "" // sigstore-go v1.3.0 makes no ML-DSA key pair, so it sets no family name (TestSigstoreMakesNoMLDSAKeyPair)
 	default:
 		return ""
 	}

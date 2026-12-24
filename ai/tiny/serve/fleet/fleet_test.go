@@ -7,12 +7,14 @@ package fleet_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 
@@ -298,6 +300,22 @@ func TestSubmit_rejectsQueueNameOverRiverLimit(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "64 bytes")
 	require.Zero(t, ins.calls)
+}
+
+// TestRiverQueueNameLimit shows River's own limit, which maxQueueNameBytes mirrors.
+func TestRiverQueueNameLimit(t *testing.T) {
+	t.Parallel()
+	newClient := func(size int) error {
+		_, err := river.NewClient(riverpgxv5.New(nil), &river.Config{
+			Queues:  map[string]river.QueueConfig{strings.Repeat("a", size): {MaxWorkers: 1}},
+			Workers: river.NewWorkers(),
+		})
+		return err
+	}
+	const tooLong = "queue name cannot be longer than 64"
+	require.ErrorContains(t, newClient(65), tooLong)
+	// Without a database pool the accepted name still ends in an error, but a later one.
+	require.NotContains(t, fmt.Sprint(newClient(64)), tooLong)
 }
 
 func TestPredictArgs_kindStable(t *testing.T) {
