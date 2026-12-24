@@ -19,6 +19,32 @@ from unittest import TestCase, main
 import release_smoke
 
 
+def binary_entry(
+    name: str, goos: str = "linux", goarch: str = "amd64", path: str | None = None
+) -> dict[str, object]:
+    """Return one Binary artifact entry; path defaults to the GoReleaser v1 layout."""
+    suffix = ".exe" if goos == "windows" else ""
+    return {
+        "name": name,
+        "path": f"dist/{name}_{goos}_{goarch}_v1/{name}{suffix}" if path is None else path,
+        "goos": goos,
+        "goarch": goarch,
+        "type": "Binary",
+        "extra": {"ID": name},
+    }
+
+
+def binary_pair(goos: str = "linux", goarch: str = "amd64") -> list[dict[str, object]]:
+    """Return the golusoris and golusoris-mcp entries for one target."""
+    return [binary_entry("golusoris", goos, goarch), binary_entry("golusoris-mcp", goos, goarch)]
+
+
+def matching_runner(path: str) -> tuple[int, str]:
+    """Report version 1.2.3 under the name of the binary at path."""
+    name = "golusoris-mcp" if "golusoris-mcp" in path else "golusoris"
+    return 0, f"{name} version 1.2.3"
+
+
 class ReleaseSmokeTest(TestCase):
     """Test suite for release_smoke.py."""
 
@@ -51,24 +77,7 @@ class ReleaseSmokeTest(TestCase):
         mcp: tuple[int, str],
     ) -> tuple[int, str, str]:
         """The four two-binary Linux cases share one artifact list and fake runner."""
-        self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_linux_amd64_v1/golusoris",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_linux_amd64_v1/golusoris-mcp",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
-        ])
+        self.write_artifacts(binary_pair())
 
         def fake_runner(path: str) -> tuple[int, str]:
             """Routes each binary path to its scripted result."""
@@ -81,6 +90,17 @@ class ReleaseSmokeTest(TestCase):
             runner=fake_runner,
         )
 
+    def assert_both_binaries_pass(self, version: str, target: str) -> None:
+        """Run the smoke for target and require both binaries to report version 1.2.3."""
+        code, out, err = self.run_smoke(
+            ["--version", version, "--target", target, "--dist", str(self.dist_dir)],
+            runner=matching_runner,
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("release-smoke: golusoris version 1.2.3\n", out)
+        self.assertIn("release-smoke: golusoris-mcp version 1.2.3\n", out)
+        self.assertEqual(err, "")
+
     def test_positive_linux_amd64(self) -> None:
         core_out = "golusoris version 1.2.3 (commit abc1234, built 2026-10-13T00:00:00Z)"
         mcp_out = "golusoris-mcp version 1.2.3"
@@ -91,70 +111,12 @@ class ReleaseSmokeTest(TestCase):
         self.assertEqual(err, "")
 
     def test_positive_windows_arm64(self) -> None:
-        self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_windows_arm64_v1/golusoris.exe",
-                "goos": "windows",
-                "goarch": "arm64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_windows_arm64_v1/golusoris-mcp.exe",
-                "goos": "windows",
-                "goarch": "arm64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
-        ])
-
-        def fake_runner(path: str) -> tuple[int, str]:
-            name = "golusoris-mcp" if "golusoris-mcp" in path else "golusoris"
-            return 0, f"{name} version 1.2.3"
-
-        code, out, err = self.run_smoke(
-            ["--version", "1.2.3", "--target", "windows/arm64", "--dist", str(self.dist_dir)],
-            runner=fake_runner,
-        )
-        self.assertEqual(code, 0)
-        self.assertIn("release-smoke: golusoris version 1.2.3\n", out)
-        self.assertIn("release-smoke: golusoris-mcp version 1.2.3\n", out)
-        self.assertEqual(err, "")
+        self.write_artifacts(binary_pair("windows", "arm64"))
+        self.assert_both_binaries_pass("1.2.3", "windows/arm64")
 
     def test_positive_darwin_amd64(self) -> None:
-        self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_darwin_amd64_v1/golusoris",
-                "goos": "darwin",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_darwin_amd64_v1/golusoris-mcp",
-                "goos": "darwin",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
-        ])
-
-        def fake_runner(path: str) -> tuple[int, str]:
-            name = "golusoris-mcp" if "golusoris-mcp" in path else "golusoris"
-            return 0, f"{name} version 1.2.3"
-
-        code, out, err = self.run_smoke(
-            ["--version", "v1.2.3", "--target", "darwin/amd64", "--dist", str(self.dist_dir)],
-            runner=fake_runner,
-        )
-        self.assertEqual(code, 0)
-        self.assertIn("release-smoke: golusoris version 1.2.3\n", out)
-        self.assertIn("release-smoke: golusoris-mcp version 1.2.3\n", out)
-        self.assertEqual(err, "")
+        self.write_artifacts(binary_pair("darwin", "amd64"))
+        self.assert_both_binaries_pass("v1.2.3", "darwin/amd64")
 
     def test_dev_version(self) -> None:
         code, _, err = self.run_two_binaries(
@@ -184,16 +146,7 @@ class ReleaseSmokeTest(TestCase):
         self.assertIn("1 of 2 binaries failed", err)
 
     def test_binary_missing_for_target(self) -> None:
-        self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_linux_amd64_v1/golusoris",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-        ])
+        self.write_artifacts([binary_entry("golusoris")])
 
         def fake_runner(path: str) -> tuple[int, str]:
             del path
@@ -209,30 +162,9 @@ class ReleaseSmokeTest(TestCase):
 
     def test_two_binaries_for_one_target(self) -> None:
         self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_linux_amd64_v1/golusoris",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_linux_amd64_v2/golusoris",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_linux_amd64_v1/golusoris-mcp",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
+            binary_entry("golusoris"),
+            binary_entry("golusoris", path="dist/golusoris_linux_amd64_v2/golusoris"),
+            binary_entry("golusoris-mcp"),
         ])
 
         def fake_runner(path: str) -> tuple[int, str]:
@@ -266,24 +198,7 @@ class ReleaseSmokeTest(TestCase):
 
     def _assert_invalid_artifact_path(self, path: str) -> None:
         """Keep artifact setup and rejection assertions identical for invalid paths."""
-        self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": path,
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_linux_amd64_v1/golusoris-mcp",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
-        ])
+        self.write_artifacts([binary_entry("golusoris", path=path), binary_entry("golusoris-mcp")])
         code, _, err = self.run_smoke(
             ["--version", "v1.2.3", "--target", "linux/amd64", "--dist", str(self.dist_dir)],
         )
@@ -311,24 +226,7 @@ class ReleaseSmokeTest(TestCase):
         self.assertIn("empty version in tag 'v'", err)
 
     def test_timeout(self) -> None:
-        self.write_artifacts([
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_linux_amd64_v1/golusoris",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_linux_amd64_v1/golusoris-mcp",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
-        ])
+        self.write_artifacts(binary_pair())
 
         def fake_runner(path: str) -> tuple[int, str]:
             raise subprocess.TimeoutExpired(cmd=[path, "--version"], timeout=30)
@@ -341,24 +239,8 @@ class ReleaseSmokeTest(TestCase):
         self.assertIn("--version failed", err)
 
     def test_artifacts_boundary_1024_ok(self) -> None:
-        entries: list[dict[str, object]] = [
-            {
-                "name": "golusoris",
-                "path": "dist/golusoris_linux_amd64_v1/golusoris",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris"},
-            },
-            {
-                "name": "golusoris-mcp",
-                "path": "dist/golusoris-mcp_linux_amd64_v1/golusoris-mcp",
-                "goos": "linux",
-                "goarch": "amd64",
-                "type": "Binary",
-                "extra": {"ID": "golusoris-mcp"},
-            },
-        ]
+        """An artifact list at the 1024-entry limit is accepted."""
+        entries: list[dict[str, object]] = binary_pair()
         entries.extend([
             {
                 "name": f"archive-{idx}",
@@ -372,19 +254,7 @@ class ReleaseSmokeTest(TestCase):
         ])
         self.assertEqual(len(entries), 1024)
         self.write_artifacts(entries)
-
-        def fake_runner(path: str) -> tuple[int, str]:
-            name = "golusoris-mcp" if "golusoris-mcp" in path else "golusoris"
-            return 0, f"{name} version 1.2.3"
-
-        code, out, err = self.run_smoke(
-            ["--version", "v1.2.3", "--target", "linux/amd64", "--dist", str(self.dist_dir)],
-            runner=fake_runner,
-        )
-        self.assertEqual(code, 0)
-        self.assertIn("release-smoke: golusoris version 1.2.3\n", out)
-        self.assertIn("release-smoke: golusoris-mcp version 1.2.3\n", out)
-        self.assertEqual(err, "")
+        self.assert_both_binaries_pass("v1.2.3", "linux/amd64")
 
     def test_artifacts_boundary_1025_refused(self) -> None:
         entries = [

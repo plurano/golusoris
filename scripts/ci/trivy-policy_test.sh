@@ -47,15 +47,24 @@ check_go_package_exception() {
 	check_expiry "$vex" "$product" "$package" "$today"
 }
 
+# shellcheck source=scripts/ci/pillow-vex-exception.sh
+. "$repo_root/scripts/ci/pillow-vex-exception.sh"
+
+# Set refusal_status to the exit code that a case requires; any failure passes without it.
 expect_refusal() {
-	local want="$1" check="$2" output
+	local want="$1" check="$2" output status=0
 	shift 2
-	if output="$("$check" "$@" 2>&1)"; then
+	output="$("$check" "$@" 2>&1)" || status=$?
+	if ((status == 0)); then
 		printf 'OpenVEX policy accepted a case it must refuse: %s\n' "$want" >&2
 		exit 1
 	fi
 	if [[ "$output" != *"$want"* ]]; then
 		printf 'OpenVEX policy refused for another reason: got "%s", want "%s"\n' "$output" "$want" >&2
+		exit 1
+	fi
+	if ((status != ${refusal_status:-$status})); then
+		printf 'OpenVEX policy refused "%s" with exit %d, want %d\n' "$want" "$status" "$refusal_status" >&2
 		exit 1
 	fi
 }
@@ -86,6 +95,56 @@ jq --arg id "$openpgp_product" 'del(.statements[] | select(any(.products[]; .["@
 	"$vex_file" >"$fixture_dir/no-openpgp-vex.json"
 expect_refusal 'no statement for' check_go_package_exception \
 	"$fixture_dir/no-openpgp-vex.json" "$openpgp_product" "$openpgp_package" "$graph_dependencies" "$policy_date"
+
+check_pillow_exception "$vex_file" "$repo_root"
+(
+	# Keep the fixture independent of the calling hook's index and Git configuration.
+	for git_var in "${!GIT_@}"; do unset "$git_var"; done
+	export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
+	readonly tree="$fixture_dir/python" pillow_vex="$fixture_dir/pillow-vex.json"
+	git init -q "$tree"
+	cat >"$pillow_vex" <<'JSON'
+{"statements": [{
+  "vulnerability": {"name": "GHSA-fixture"},
+  "products": [{"@id": "pkg:pypi/pillow@13.0.0"}],
+  "status": "not_affected"
+}]}
+JSON
+	printf 'class MyImageMathHelper: pass\n' >"$tree/helper.py"
+	printf 'ImageMath\n' >"$tree/notes.txt"
+	printf 'from PIL import ImageMath\n' >"$tree/example.py"
+	git -C "$tree" add helper.py notes.txt
+	check_pillow_exception "$pillow_vex" "$tree"
+	# The release job runs the script itself, which checks the repository it lies in.
+	mkdir -p "$tree/scripts/ci" "$tree/.trivy"
+	cp "$repo_root/scripts/ci/pillow-vex-exception.sh" "$tree/scripts/ci/"
+	cp "$pillow_vex" "$tree/.trivy/openvex.json"
+	bash "$tree/scripts/ci/pillow-vex-exception.sh" >/dev/null
+	git -C "$tree" add example.py
+	refusal_status=1 expect_refusal 'GHSA-fixture exception is stale: example.py' bash "$tree/scripts/ci/pillow-vex-exception.sh"
+	refusal_status=1 expect_refusal 'GHSA-fixture exception is stale: example.py' check_pillow_exception "$pillow_vex" "$tree"
+
+	jq '.statements[0].products[0]["@id"] = "pkg:pypi/pillow-helper@1"' "$pillow_vex" >"$fixture_dir/no-pillow.json"
+	check_pillow_exception "$fixture_dir/no-pillow.json" "$tree"
+	jq '.statements[0].status = "affected"' "$pillow_vex" >"$fixture_dir/affected.json"
+	check_pillow_exception "$fixture_dir/affected.json" "$tree"
+
+	printf 'from PIL import Image\n' >"$tree/example.py"
+	printf 'from PIL import _imagingmath\n' >"$tree/types.pyi"
+	git -C "$tree" add types.pyi
+	expect_refusal 'GHSA-fixture exception is stale: types.pyi' check_pillow_exception "$pillow_vex" "$tree"
+
+	# Stop Git discovering a parent repository when TMPDIR is inside a worktree.
+	printf 'gitdir: missing\n' >"$fixture_dir/.git"
+	refusal_status=3 expect_refusal 'git grep failed' check_pillow_exception "$pillow_vex" "$fixture_dir"
+	printf '{' >"$fixture_dir/broken.json"
+	refusal_status=3 expect_refusal 'jq: ' check_pillow_exception "$fixture_dir/broken.json" "$tree"
+	for name in null '""' '" "' 7 '["GHSA-fixture"]'; do
+		jq --argjson name "$name" '.statements[0].vulnerability.name = $name' "$pillow_vex" >"$fixture_dir/unnamed.json"
+		refusal_status=3 expect_refusal 'has no advisory ID' check_pillow_exception "$fixture_dir/unnamed.json" "$tree"
+	done
+)
 
 write_fake() {
 	local body="$1"

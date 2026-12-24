@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-PACT_GO_VERSION = "2.9.1"
+PACT_GO_VERSION = "2.9.2"
 FFI_VERSION = "0.5.12"
 RELEASE_BASE = (
     "https://github.com/pact-foundation/pact-reference/releases/download/"

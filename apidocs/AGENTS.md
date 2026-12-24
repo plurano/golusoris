@@ -59,8 +59,8 @@ docs-only mounting validates OpenAPI without MCP tool conversion.
 
 ## Scalar bundle
 
-`apidocs/embed/scalar.js` pins `@scalar/api-reference`. Renovate bumps
-`SCALAR_VERSION` on `renovate/` branches; `regenerate.yml` runs
+`apidocs/embed/scalar.js` pins `@scalar/api-reference`. Renovate bump
+`SCALAR_VERSION` on `renovate/**` -> `regenerate.yml` -> Horistes regenerate action ->
 `scripts/ci/regenerate.py write` -> `scripts/ci/scalar-bundle-update.sh regenerate`
 (tarball sha512 checked, bundle + `SCALAR_RELEASED` + `docs/upstream` pins
 rewritten); merge train commits artifact signed (plurano/horistes ADR-0032).

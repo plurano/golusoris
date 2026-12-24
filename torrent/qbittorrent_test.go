@@ -253,6 +253,7 @@ func TestMapQBittorrentState(t *testing.T) {
 		{"stalledUP", StateSeeding},
 		{"downloading", StateDownloading},
 		{"metaDL", StateDownloading},
+		{"forcedMetaDL", StateDownloading},
 		{"moving", StateUnknown},
 	}
 	for _, tc := range cases {

@@ -18,8 +18,9 @@ scene := threed.NewScene()    // *core.Node root; add meshes/lights/cameras
 err = app.Run(scene)          // blocks on the g3n render loop; first render error
 ```
 
-`threed.Scene` is alias for g3n `core.Node`. g3n v0.2 owns single global
-window via `app.App()` — title/size are g3n-managed, not constructor args.
+`threed.Scene` is alias for g3n `core.Node`. g3n owns single global
+window via `app.App(width, height, title)`; `NewApp` passes former g3n defaults
+(800x600, "G3N Application"), not constructor args.
 
 ## Why g3n/engine
 

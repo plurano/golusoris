@@ -101,20 +101,6 @@ for {
 }
 ```
 
-## Integration tests
-
-`nats_test.go` contains testcontainers-backed tests (require Docker):
-
-| Test | What it asserts |
-| --- | --- |
-| `TestIntegration_ConnectAndPing` | fx lifecycle connects; `Conn().IsConnected()` is true |
-| `TestIntegration_PublishSubscribe` | core pub/sub delivers one message end-to-end |
-| `TestIntegration_JetStreamAvailable` | `JetStream()` returns non-nil context |
-| `TestIntegration_PublishCloudEventDedupes` | same event id twice -> one stored message per mode; decodes back |
-| `TestIntegration_PublishCloudEventWithoutStreamFails` | no bound stream -> PubAck error, not silent success |
-
-Use `testutil/nats.Start(t)` in downstream tests to spin fresh container.
-
 ## Don't
 
 - Don't use core `Publish` for work that must survive server restarts — use JetStream.
@@ -123,3 +109,9 @@ Use `testutil/nats.Start(t)` in downstream tests to spin fresh container.
 - Don't call `client.Conn()` to publish from multiple goroutines concurrently
  without understanding NATS connection thread-safety (it is safe, but
  callbacks run on single dispatch goroutine).
+
+## Rules behind the reference
+
+- Downstream tests: `testutil/nats.Start(t)`, fresh container each.
+
+Integration tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

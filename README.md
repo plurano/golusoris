@@ -11,7 +11,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
   <!-- README-STANDARD badge block: one group, fixed order -->
   <!-- 1 release/version -->
-  [![Release](https://img.shields.io/static/v1?label=release&message=v0.22.7&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/plurano/golusoris/releases) <!-- x-release-please-version -->
+  [![Release](https://img.shields.io/static/v1?label=release&message=v0.22.9&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/plurano/golusoris/releases) <!-- x-release-please-version -->
   <!-- 2 CI/build -->
   [![CI](https://github.com/plurano/golusoris/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/plurano/golusoris/actions/workflows/ci.yml)
   [![Release Build](https://github.com/plurano/golusoris/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/plurano/golusoris/actions/workflows/release.yml)
@@ -119,7 +119,7 @@ Prerequisites: [GitHub CLI (`gh`)](https://cli.github.com/) authenticated with
 and `shasum` (ships with Perl; Alpine Linux: `apk add perl-utils`).
 
 ```sh
-v=0.22.7 # x-release-please-version
+v=0.22.9 # x-release-please-version
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="golusoris_${v}_${os}_${arch}.tar.gz"
@@ -183,7 +183,7 @@ classDef decide fill:#111a35,stroke:#8b5cf6,stroke-width:2px,color:#e2e8f0
 | Module | Purpose | Key dep |
 | --- | --- | --- |
 | `core/config/` | koanf v2 — env + file + YAML, Kubernetes secret dirs, `*_FILE` env indirection, file-watch (ConfigMap hot-reload), SIGHUP hook | knadh/koanf/v2 |
-| `core/codec/yaml/` | fleet YAML codec — strict, bounded, atomic writes | go.yaml.in/yaml/v3 |
+| `core/codec/yaml/` | fleet YAML codec — strict, bounded, atomic writes | go.yaml.in/yaml/v4 |
 | `core/codec/jcs/` | RFC 8785 JSON canonicalisation for hashed/signed records — UTF-16 member order, ECMAScript numbers, refuses duplicate names, lone surrogates, invalid UTF-8 | stdlib |
 | `core/log/` | slog factory: tint (dev) / JSON (prod), podinfo attrs, OTel bridge | lmittmann/tint |
 | `core/errors/` | typed error codes, HTTP status mapping, RFC 9457 responses | go-faster/errors |

@@ -175,7 +175,7 @@ func mapQBittorrentState(s qbt.TorrentState) State {
 		return StateChecking
 	case qbt.TorrentStateUploading, qbt.TorrentStateStalledUp, qbt.TorrentStateForcedUp:
 		return StateSeeding
-	case qbt.TorrentStateDownloading, qbt.TorrentStateMetaDl,
+	case qbt.TorrentStateDownloading, qbt.TorrentStateMetaDl, qbt.TorrentStateForcedMetaDl,
 		qbt.TorrentStateStalledDl, qbt.TorrentStateForcedDl, qbt.TorrentStateAllocating:
 		return StateDownloading
 	case qbt.TorrentStateMoving, qbt.TorrentStateUnknown:

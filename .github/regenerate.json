@@ -1,0 +1,10 @@
+{
+  "schema": "horistes.regenerate.v1",
+  "passes": 1,
+  "commands": [
+    {
+      "argv": ["python3", "-B", "scripts/ci/regenerate.py", "write"],
+      "timeout": 1500
+    }
+  ]
+}

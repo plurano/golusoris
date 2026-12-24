@@ -352,6 +352,16 @@ class StopOnDraftJobsTest(unittest.TestCase):
             "missing: opened, synchronize, reopened, ready_for_review", messages[0]
         )
 
+    def assert_unreadable_types(self, on: str, expected_stripped: str) -> None:
+        """Require exactly one finding naming the unreadable types text of the on block."""
+        messages = self.check(workflow(on=on, uses=GATE))
+        self.assertEqual(len(messages), 1)
+        expected = (
+            f"pull_request types form not readable: {expected_stripped};"
+            " use a one-line flow list or a block sequence"
+        )
+        self.assertIn(expected, messages[0])
+
     def test_unreadable_types_forms_fail(self) -> None:
         """Negative: multiline flow, anchor, alias and folded types report unreadable form."""
         cases = (
@@ -365,13 +375,7 @@ class StopOnDraftJobsTest(unittest.TestCase):
         )
         for expected_stripped, on in cases:
             with self.subTest(stripped=expected_stripped):
-                messages = self.check(workflow(on=on, uses=GATE))
-                self.assertEqual(len(messages), 1)
-                expected = (
-                    f"pull_request types form not readable: {expected_stripped};"
-                    " use a one-line flow list or a block sequence"
-                )
-                self.assertIn(expected, messages[0])
+                self.assert_unreadable_types(on, expected_stripped)
 
     def test_inline_unreadable_types_forms_fail(self) -> None:
         """Negative: an inline mapping whose types value is an alias, anchor or scalar reports unreadable form."""
@@ -385,13 +389,7 @@ class StopOnDraftJobsTest(unittest.TestCase):
         )
         for expected_stripped, on in cases:
             with self.subTest(stripped=expected_stripped):
-                messages = self.check(workflow(on=on, uses=GATE))
-                self.assertEqual(len(messages), 1)
-                expected = (
-                    f"pull_request types form not readable: {expected_stripped};"
-                    " use a one-line flow list or a block sequence"
-                )
-                self.assertIn(expected, messages[0])
+                self.assert_unreadable_types(on, expected_stripped)
 
 
 if __name__ == "__main__":

@@ -44,6 +44,7 @@ select_pushed_files() {
 	done
 }
 
+# main runs the Semgrep registry scan on the pushed paths it selects.
 main() {
 	if [[ "${1:-}" != --pushed ]]; then
 		printf 'usage: %s --pushed [PATH...]\n' "${0##*/}" >&2
@@ -66,7 +67,7 @@ main() {
 		printf 'semgrep: docker is not available, skipping; CI security-scan Semgrep remains authoritative\n' >&2
 		return 0
 	fi
-	bash "$root/scripts/ci/semgrep-registry.sh" --files "${selected[@]}" || return $?
+	bash "$root/scripts/ci/semgrep-registry.sh" --files ${selected[@]+"${selected[@]}"} || return $?
 }
 
 main "$@"

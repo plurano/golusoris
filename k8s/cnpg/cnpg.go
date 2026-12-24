@@ -6,8 +6,8 @@
 // dynamic client, without importing the CNPG module, and turns backup
 // health into a statuspage check.
 //
-// Field names follow CNPG v1.30.1 api/v1/cluster_types.go and
-// cluster_conditions.go: status.lastSuccessfulBackup (RFC3339, set only for
+// Field names follow cluster_types.go and cluster_conditions.go of
+// CNPG v1.30.1: status.lastSuccessfulBackup (RFC3339, set only for
 // in-tree backup methods; deprecated and unset for backup plugins such as
 // Barman Cloud) and status.conditions of type LastBackupSucceeded (reasons
 // LastBackupSucceeded, LastBackupFailed, BackupStarted) and

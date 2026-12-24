@@ -15,7 +15,7 @@ require (
 	github.com/Khan/genqlient v0.8.1
 	github.com/Masterminds/semver/v3 v3.5.0
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/autobrr/go-qbittorrent v1.19.0
+	github.com/autobrr/go-qbittorrent v1.20.0
 	github.com/autobrr/go-rtorrent v1.13.0
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.29
@@ -50,12 +50,12 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.20.1
-	github.com/golusoris/goenvoy/arr/sonarr v1.6.2
-	github.com/golusoris/goenvoy/arr/v2 v2.6.3
-	github.com/golusoris/goenvoy/metadata v1.4.5
-	github.com/golusoris/goenvoy/metadata/anime/anilist v1.3.7
-	github.com/golusoris/goenvoy/metadata/tracking/trakt v1.3.9
-	github.com/golusoris/goenvoy/metadata/video/tmdb v1.3.6
+	github.com/golusoris/goenvoy/arr/sonarr v1.6.3
+	github.com/golusoris/goenvoy/arr/v2 v2.7.1
+	github.com/golusoris/goenvoy/metadata v1.4.6
+	github.com/golusoris/goenvoy/metadata/anime/anilist v1.3.9
+	github.com/golusoris/goenvoy/metadata/tracking/trakt v1.3.11
+	github.com/golusoris/goenvoy/metadata/video/tmdb v1.3.9
 	github.com/golusoris/golusoris/core v0.12.1
 	github.com/google/uuid v1.6.0
 	github.com/grafana/grafana-foundation-sdk/go v0.0.22
@@ -171,7 +171,6 @@ require (
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261006220739-8c912ac31dd4 // indirect
 	github.com/ClickHouse/ch-go v0.76.0 // indirect
-	github.com/Masterminds/semver v1.5.0 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/STARRY-S/zip v0.2.3 // indirect
 	github.com/agnivade/levenshtein v1.2.2 // indirect

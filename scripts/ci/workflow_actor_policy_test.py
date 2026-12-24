@@ -71,6 +71,15 @@ _NEW_FAILURES: dict[str, tuple[str, ...]] = {
 
 
 class WorkflowActorPolicyTest(unittest.TestCase):
+    def assert_findings_at(self, findings: list[str], expected: tuple[tuple[int, str], ...]) -> None:
+        """Require one security-scan.yml finding per expected line and job, in order."""
+        self.assertEqual(len(findings), len(expected))
+        for idx, (lineno, job) in enumerate(expected):
+            self.assertTrue(
+                findings[idx].startswith(f".github/workflows/security-scan.yml:{lineno}:{job}:"),
+                findings[idx],
+            )
+
     def test_z_long_continuation_indent_is_bounded(self) -> None:
         prefix = _FIXTURE_PREFIX + "    name: safe\n"
         expected = policy._check_lines(_FIXTURE_NAME, prefix + "      safe\n")
@@ -550,15 +559,7 @@ class WorkflowActorPolicyTest(unittest.TestCase):
             "    'if': ${{ !startsWith(github.head_ref, 'renovate/') }}\n"
         )
         findings = policy.check(".github/workflows/security-scan.yml", text)
-        self.assertEqual(len(findings), 2)
-        self.assertTrue(
-            findings[0].startswith(".github/workflows/security-scan.yml:5:semgrep:"),
-            findings[0],
-        )
-        self.assertTrue(
-            findings[1].startswith(".github/workflows/security-scan.yml:7:trivy:"),
-            findings[1],
-        )
+        self.assert_findings_at(findings, ((5, "semgrep"), (7, "trivy")))
 
     def test_explicit_indent_block_scalar_if_fails(self) -> None:
         text = (
@@ -571,15 +572,7 @@ class WorkflowActorPolicyTest(unittest.TestCase):
             "      !startsWith(github.head_ref, 'renovate/')\n"
         )
         findings = policy.check(".github/workflows/security-scan.yml", text)
-        self.assertEqual(len(findings), 2)
-        self.assertTrue(
-            findings[0].startswith(".github/workflows/security-scan.yml:6:semgrep:"),
-            findings[0],
-        )
-        self.assertTrue(
-            findings[1].startswith(".github/workflows/security-scan.yml:9:trivy:"),
-            findings[1],
-        )
+        self.assert_findings_at(findings, ((6, "semgrep"), (9, "trivy")))
 
     def test_jobs_key_with_space_before_colon_fails(self) -> None:
         text = (
@@ -593,14 +586,7 @@ class WorkflowActorPolicyTest(unittest.TestCase):
         )
         findings = policy.check(".github/workflows/security-scan.yml", text)
         expected = ((5, "lint"), (7, "trivy"), (9, "audit"))
-        self.assertEqual(len(findings), len(expected))
-        for idx, (lineno, job) in enumerate(expected):
-            self.assertTrue(
-                findings[idx].startswith(
-                    f".github/workflows/security-scan.yml:{lineno}:{job}:"
-                ),
-                findings[idx],
-            )
+        self.assert_findings_at(findings, expected)
         tab_top = policy.check(
             ".github/workflows/security-scan.yml",
             'on:\n  push:\n"jobs"\t:\n  lint:\n    if: github.actor_id != 29139614\n',
@@ -725,15 +711,7 @@ class WorkflowActorPolicyTest(unittest.TestCase):
             "        run: echo ok\n"
         )
         findings = policy.check(".github/workflows/security-scan.yml", text)
-        self.assertEqual(len(findings), 2)
-        self.assertTrue(
-            findings[0].startswith(".github/workflows/security-scan.yml:5:semgrep:"),
-            findings[0],
-        )
-        self.assertTrue(
-            findings[1].startswith(".github/workflows/security-scan.yml:7:semgrep:"),
-            findings[1],
-        )
+        self.assert_findings_at(findings, ((5, "semgrep"), (7, "semgrep")))
 
     def test_step_actor_env_and_default_actor_env_vars_fail(self) -> None:
         text = (
@@ -840,16 +818,10 @@ class WorkflowActorPolicyTest(unittest.TestCase):
         )
         findings = policy.check(".github/workflows/security-scan.yml", text)
         expected = ((5, "semgrep"), (7, "trivy"), (9, "trivy"), (10, "trivy"))
-        self.assertEqual(len(findings), len(expected))
-        for idx, (lineno, job) in enumerate(expected):
-            self.assertTrue(
-                findings[idx].startswith(
-                    f".github/workflows/security-scan.yml:{lineno}:{job}:"
-                ),
-                findings[idx],
-            )
+        self.assert_findings_at(findings, expected)
 
     def test_indent_then_chomping_block_scalar_if_actor_id_fails(self) -> None:
+        """Actor checks are found in block scalars with indent and chomping marks."""
         text = (
             "on:\n  pull_request:\n"
             "jobs:\n  semgrep:\n"
@@ -860,15 +832,7 @@ class WorkflowActorPolicyTest(unittest.TestCase):
             "      github.actor_id != 29139614\n"
         )
         findings = policy.check(".github/workflows/security-scan.yml", text)
-        self.assertEqual(len(findings), 2)
-        self.assertTrue(
-            findings[0].startswith(".github/workflows/security-scan.yml:6:semgrep:"),
-            findings[0],
-        )
-        self.assertTrue(
-            findings[1].startswith(".github/workflows/security-scan.yml:9:trivy:"),
-            findings[1],
-        )
+        self.assert_findings_at(findings, ((6, "semgrep"), (9, "trivy")))
         run_blocks = policy.check(
             ".github/workflows/release-go.yml",
             "on:\n  push:\njobs:\n  goreleaser:\n    steps:\n"

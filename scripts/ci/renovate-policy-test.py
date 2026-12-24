@@ -496,6 +496,51 @@ def test_localstack_hold(config: dict[str, object]) -> bool:
     return True
 
 
+K8S_HOLD_MODULES = [
+    "k8s.io/api",
+    "k8s.io/apiextensions-apiserver",
+    "k8s.io/apimachinery",
+    "k8s.io/client-go",
+    "k8s.io/dynamic-resource-allocation",
+]
+
+
+def k8s_hold_valid(config: dict[str, object], gomod: str) -> bool:
+    """Require the k8s.io limit that belongs to the controller-runtime line in the root go.mod."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list):
+        return False
+    holds = [
+        rule
+        for rule in rules
+        if isinstance(rule, dict)
+        and rule.get("matchDatasources") == ["go"]
+        and rule.get("matchPackageNames") == K8S_HOLD_MODULES
+        and rule.get("allowedVersions") == "<0.38"
+    ]
+    return len(holds) == 1 and "\tsigs.k8s.io/controller-runtime v0.25." in gomod
+
+
+def test_k8s_hold(config: dict[str, object], gomod: str) -> bool:
+    """Report a k8s.io limit that is missing or outlived its controller-runtime line."""
+    if not k8s_hold_valid(config, gomod):
+        print(
+            "renovate.json must hold k8s.io below v0.38 while go.mod requires controller-runtime v0.25; "
+            "raise both together",
+            file=sys.stderr,
+        )
+        return False
+    mutated = json.loads(json.dumps(config))
+    mutated["packageRules"] = [
+        rule for rule in mutated["packageRules"] if rule.get("matchPackageNames") != K8S_HOLD_MODULES
+    ]
+    newer = gomod.replace("sigs.k8s.io/controller-runtime v0.25.", "sigs.k8s.io/controller-runtime v0.26.")
+    if k8s_hold_valid(mutated, gomod) or k8s_hold_valid(config, newer):
+        print("k8s.io hold negative control was accepted", file=sys.stderr)
+        return False
+    return True
+
+
 def own_module_names_covered(names: object) -> bool:
     """Ensure matchPackageNames covers the root module and submodules without matching external packages."""
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
@@ -1691,6 +1736,7 @@ def main() -> int:
         test_negative_controls(config, contents),
         test_core_indirect_rule(config, core_gomod),
         test_localstack_hold(config),
+        test_k8s_hold(config, (ROOT / "go.mod").read_text(encoding="utf-8")),
         test_own_module_rule(config),
         test_own_module_worktree_ignored(),
         test_own_module_dangling_symlink(),

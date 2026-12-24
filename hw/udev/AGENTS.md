@@ -37,6 +37,8 @@ Idiomatic Go binding over libudev's netlink monitor with context-aware
  goroutine. Drain `Events()` promptly.
 - go-udev epoll failure ends monitor: go-udev sends one error, closes both
   channels; `Events()` closes, error not surfaced.
-- After `Events()` closes, forwarder drains both go-udev channels, max 2 s.
-  go-udev sender checks cancel at next epoll wake (1 s). Send pending past
-  drain deadline still blocks inside go-udev.
+- After `Events()` closes, drain both go-udev channels until devices close
+  or 2 s idle. Each device or error restarts idle timer. Sender checks
+  cancellation at next epoll wake (1 s), only once queue empty. No
+  total limit: endless event storm keeps forwarder draining. Sender silent
+  over 2 s, then sending, still blocks inside go-udev.

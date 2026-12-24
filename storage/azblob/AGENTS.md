@@ -71,11 +71,4 @@ storage.azblob.concurrency  = 5        # 1..32 (SDK default is CPU-scaled: alway
   ADLS Gen2 hierarchical-namespace account lists out of byte order ->
   `storage.ErrListOrder`, never skips objects.
 
-## Tests
-
-- `internal_test.go`: option bounds, SAS headers, metadata names, expiry
-  rounding, user delegation via TLS httptest, credential chain build, copy
-  polling with fake clock.
-- `azblob_test.go`: `testutil/objstore.StartAzurite` + `RunConformance`
-  (`PresignEnforced`, `URLFetchable`), staged-block unseekable upload, MD5
-  enforcement.
+Tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

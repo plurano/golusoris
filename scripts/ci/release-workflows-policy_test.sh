@@ -339,16 +339,23 @@ def read_steps(lines):
     return steps
 
 
-def approval_steps_read_prs_created(lines):
+def check_approval_steps(lines):
+    """Require the shared action by commit and bind its input on every call."""
+    action = "plurano/horistes/actions/release-pr-ci"
     expected = "${{ needs.release-please.outputs.prs_created == 'true' }}"
-    approvals = [
-        mappings.get("env", {})
-        for properties, mappings in map(read_caller, read_steps(lines))
-        if "scripts/ci/release-pr-ci.sh" in properties.get("run", "")
-    ]
-    return bool(approvals) and all(
-        env.get("RELEASE_PR_EXPECTED") == expected for env in approvals
-    )
+    pin_error = "release-pr-ci does not call the shared horistes action by commit"
+    approvals = []
+    for properties, mappings in map(read_caller, read_steps(lines)):
+        name, _, ref = properties.get("uses", "").partition("@")
+        if name != action:
+            continue
+        if not re.fullmatch(r"[0-9a-f]{40}", ref):
+            fail(pin_error)
+        approvals.append(mappings.get("with", {}))
+    if not approvals:
+        fail(pin_error)
+    if any(inputs.get("expected") != expected for inputs in approvals):
+        fail("release-pr-ci does not read prs_created from the shared workflow")
 
 
 with open(sys.argv[1], encoding="utf-8") as handle:
@@ -368,8 +375,7 @@ if (
     fail("release-please does not pass the release app id and key")
 if inputs.get("issues_permission") not in ('""', "''"):
     fail("release-please asks for the issues permission the release app lacks")
-if not approval_steps_read_prs_created(jobs["release-pr-ci:"]):
-    fail("release-pr-ci does not read prs_created from the shared workflow")
+check_approval_steps(jobs["release-pr-ci:"])
 PY
 )"
 readonly release_please_caller_check
@@ -388,6 +394,7 @@ check_release_please_workflow() {
 	python3 -B -c "$release_please_caller_check" "$workflow" || return 1
 }
 
+# Refuse a release-please config that breaks the tagging, draft or package-scope contract.
 check_release_please_config() {
 	local config="$1"
 	python3 -B - "$config" <<'PY' || return 1
@@ -408,6 +415,9 @@ if config.get("include-component-in-tag") is not False:
     problems.append("top-level include-component-in-tag must be false")
 if packages["."].get("draft") is not True:
     problems.append("root package draft must be true for the GoReleaser draft")
+# Why: core is its own module and release; a core-only commit must not bump the root version.
+if "core" not in packages["."].get("exclude-paths", []):
+    problems.append("root package must exclude core from its commits")
 if packages["core"].get("draft") is not True:
     problems.append("core package draft must be true so core tags never take releases/latest")
 core = packages.get("core", {})
@@ -422,11 +432,10 @@ for pkg_name, expected_keys in {
         "include-v-in-tag": True,
         "include-component-in-tag": False,
         "component": None,
+        "package-name": None,  # Why: release-please leaves root-only release PRs untagged (#1457).
         "tag-separator": None,
     },
-    "core": {
-        "include-v-in-tag": True,
-    },
+    "core": {"include-v-in-tag": True},
 }.items():
     pkg = packages.get(pkg_name, {})
     for key, expected_val in expected_keys.items():
@@ -735,6 +744,24 @@ expect_failure 'root package draft must be true' \
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
     c = json.load(src)
+del c["packages"]["."]["exclude-paths"]
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    json.dump(c, dst)' \
+	"$release_please_config" "$negative_config"
+expect_failure 'root package must exclude core from its commits' \
+	check_release_please_tagging "$negative_config" "$release_please"
+python3 -B -c 'import json,sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    c = json.load(src)
+c["packages"]["."]["package-name"] = "golusoris"
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    json.dump(c, dst)' \
+	"$release_please_config" "$negative_config"
+expect_failure '. package must not set package-name' \
+	check_release_please_tagging "$negative_config" "$release_please"
+python3 -B -c 'import json,sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    c = json.load(src)
 c["packages"]["core"]["draft"] = False
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
@@ -829,24 +856,32 @@ rewrite_release_please_workflow '^      issues_permission: .*$' '      issues_pe
 expect_failure 'release-please asks for the issues permission the release app lacks' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
-rewrite_release_please_workflow '^(          RELEASE_PR_EXPECTED: .*)prs_created' '\1prs-created'
-expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
-	check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow '^          RELEASE_PR_EXPECTED: .*\n' '' '^  release-please:$' \
-	"  release-please:\n    # needs.release-please.outputs.prs_created == 'true'"
-expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
-	check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow '^          RELEASE_PR_EXPECTED:' '          UNUSED:'
-expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
-	check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow "^(          RELEASE_PR_EXPECTED: .*)'true'" "\\1'false'"
-expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
-	check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow \
-	'^(          persist-credentials: false\n)((?:.*\n){3})(          RELEASE_PR_EXPECTED: .*\n)' \
-	'\1        env:\n\3\2'
-expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
-	check_release_please_tagging "$release_please_config" "$negative"
+refuse_approval_change() {
+	local reason="$1"
+	shift
+	rewrite_release_please_workflow "$@"
+	expect_failure "$reason" check_release_please_tagging "$release_please_config" "$negative"
+}
+
+approval_pin='release-pr-ci does not call the shared horistes action by commit'
+approval_input='release-pr-ci does not read prs_created from the shared workflow'
+approval_step='^(      - uses: plurano/horistes/actions/release-pr-ci@)[0-9a-f]{40}$'
+for ref in main v1; do
+	refuse_approval_change "$approval_pin" "$approval_step" "\\1$ref"
+done
+refuse_approval_change "$approval_pin" \
+	'^(      - uses: plurano/horistes/actions/release-pr-ci@[0-9a-f]{39})[0-9a-f]$' '\1'
+refuse_approval_change "$approval_pin" "$approval_step" '      - uses: example/other@main'
+refuse_approval_change "$approval_pin" "$approval_step" '\1main\n\g<0>'
+refuse_approval_change "$approval_input" '^          expected: .*\n' ''
+refuse_approval_change "$approval_input" '^          expected:' '          unused:'
+refuse_approval_change "$approval_input" '^(          expected: .*)prs_created' '\1prs-created'
+refuse_approval_change "$approval_input" "^(          expected: .*)'true'" "\\1'false'"
+refuse_approval_change "$approval_input" '^(          expected: .*)$' '        env:\n\1'
+refuse_approval_change "$approval_input" '^          expected:' '          # expected:'
+refuse_approval_change "$approval_input" \
+	'^(      - uses: .*\n)(        with:\n          repository: .*\n)(          expected: .*\n)' \
+	'\1\2\3\1\2'
 
 rewrite_release_please_workflow
 check_release_please_tagging "$release_please_config" "$negative"
@@ -855,13 +890,9 @@ rewrite_release_please_workflow \
 check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^(    uses: plurano/horistes/.*)$' '\1 # main'
 check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow '^(          GH_TOKEN: .*\n)(          RELEASE_PR_EXPECTED: .*\n)' '\2\1'
+rewrite_release_please_workflow '^(          repository: .*\n)(          expected: .*\n)' '\2\1'
 check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow '^        run: (bash scripts/ci/release-pr-ci\.sh .*)$' '        run: |\n          \1'
+rewrite_release_please_workflow "$approval_step" '\g<0> # pinned'
 check_release_please_tagging "$release_please_config" "$negative"
-rewrite_release_please_workflow '^        run: (bash scripts/ci/release-pr-ci\.sh .*)$' '        run: >-\n          \1' \
-	'^          RELEASE_PR_EXPECTED:' '          UNUSED:'
-expect_failure 'release-pr-ci does not read prs_created from the shared workflow' \
-	check_release_please_tagging "$release_please_config" "$negative"
 
 printf 'release workflow policy tests passed\n'

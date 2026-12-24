@@ -3,8 +3,8 @@
   "@id": "https://github.com/golusoris/golusoris/security/vex/2026-09-19",
   "author": "https://github.com/golusoris",
   "timestamp": "2026-09-19T20:56:00Z",
-  "last_updated": "2026-11-22T10:03:31Z",
-  "version": 7,
+  "last_updated": "2026-12-22T08:00:00Z",
+  "version": 8,
   "statements": [
     {
       "vulnerability": {
@@ -20,6 +20,22 @@
       "justification": "vulnerable_code_not_present",
       "impact_statement": "The advisory covers the unmaintained package golang.org/x/crypto/openpgp in every release of the module and has no fixed version. No module of this repository has that package in its import graph (31 modules listed with go list -deps -test on 2026-10-18); the policy test rechecks the root and core graphs, and the reachability scan of every module rejects a call into it. Category D, renewed 2026-10-18 after re-review: OSV still lists no fixed version (record modified 2026-07-10).",
       "status_notes": "expires: 2027-02-15"
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-rr9w-vmjp-9cg9",
+        "aliases": ["CVE-2026-137940"]
+      },
+      "timestamp": "2026-12-22T08:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:pypi/pillow@13.0.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "The advisory covers a crash in ImageMath integer division and modulo in Pillow through 13.0.0. No fixed release is available. The TFLite sidecar uses only Image.open, load, convert and resize for image preprocessing, and refuses anything but PNG and JPEG before decoding. No repository code references ImageMath or _imagingmath. Of the nine wheels locked for the sidecar, only Pillow itself contains either name. Category A. Remove this statement when the lock moves to a Pillow release that fixes the advisory.",
+      "status_notes": "expires: 2027-01-16"
     }
   ]
 }

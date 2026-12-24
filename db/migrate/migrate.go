@@ -44,7 +44,8 @@ import (
 
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5" // registers pgx5 scheme
-	_ "github.com/golang-migrate/migrate/v4/source/file"     // registers the file:// source for Options.Path
+	"github.com/golang-migrate/migrate/v4/source"
+	_ "github.com/golang-migrate/migrate/v4/source/file" // registers the file:// source for Options.Path
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/fx"
 
@@ -85,13 +86,22 @@ type Migrator struct {
 	// latest is the newest source version; hasLatest is false for an empty source.
 	latest    uint
 	hasLatest bool
+	// src reads the dirty migration for the repair; pg is nil for non-PostgreSQL drivers.
+	src source.Driver
+	pg  *pgTarget
 }
 
-// Up runs all pending migrations. ErrNoChange is treated as success. A clean
+// Up runs all pending migrations. ErrNoChange is treated as success. On
+// PostgreSQL a dirty version whose migration only builds indexes CONCURRENTLY
+// is repaired first: the invalid indexes the interrupted build left are
+// dropped and the version steps back one, so the build runs again. A clean
 // database already past the newest source version is left as it is with a
 // warning, so the previous release still starts during a rolling upgrade or
 // rollback.
 func (m *Migrator) Up() error {
+	if err := m.reconcileConcurrentIndex(); err != nil {
+		return err
+	}
 	if err := m.m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		if m.toleratesNewer(err) {
 			return nil
@@ -266,7 +276,7 @@ func Open(opts Options, databaseURL string, logger *slog.Logger) (*Migrator, err
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("db/migrate: open: %w", err), src.Close())
 	}
-	return &Migrator{m: m, logger: logger, latest: latest, hasLatest: hasLatest}, nil
+	return &Migrator{m: m, logger: logger, latest: latest, hasLatest: hasLatest, src: src, pg: newPGTarget(databaseURL)}, nil
 }
 
 // fileSourceURL builds the URL golang-migrate's file source parses. It joins
@@ -297,8 +307,10 @@ func isDriveAbsolute(path string) bool {
 }
 
 // pgxToMigrateURL rewrites a pgx-style DSN ("postgres://...") into the
-// pgx5:// scheme expected by the golang-migrate pgx/v5 driver. Other schemes
-// pass through unchanged.
+// pgx5:// scheme expected by the golang-migrate pgx/v5 driver and adds a
+// lock_timeout of one minute to every pgx5 URL whose DSN sets none, so a
+// migration blocked by another session's lock fails instead of waiting
+// forever. Other schemes pass through unchanged.
 func pgxToMigrateURL(dsn string) (string, error) {
 	u, err := url.Parse(dsn)
 	if err != nil {
@@ -309,6 +321,9 @@ func pgxToMigrateURL(dsn string) (string, error) {
 	}
 	if u.Scheme == "postgres" || u.Scheme == "postgresql" {
 		u.Scheme = "pgx5"
+	}
+	if u.Scheme == "pgx5" {
+		withDefaultLockTimeout(u)
 	}
 	return u.String(), nil
 }
@@ -332,7 +347,7 @@ func Bind(lc fx.Lifecycle, m *Migrator, opts Options, logger *slog.Logger) {
 			if !opts.Auto {
 				return nil
 			}
-			if err := m.Up(); err != nil {
+			if err := m.Up(); err != nil { //nolint:contextcheck // golang-migrate Up takes no context; the dirty repair carries its own bound (reconcileTimeout)
 				return errors.Join(err, m.Close())
 			}
 			return nil
