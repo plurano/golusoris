@@ -385,7 +385,7 @@ expect_wiring_rejection action-without-restore install-cgo-libs/action.yml \
 expect_wiring_rejection action-without-archive-dir install-cgo-libs/action.yml \
 	'/APT_ARCHIVE_DIR:/d'
 
-# The cases below edit aliases, and the identity policy parses the YAML either way.
+# The identity policy parses the YAML, so a second run of its cases would add nothing; many edit aliases.
 if [[ "${WORKFLOWS_EXPANDED:-}" == 1 ]]; then
 	printf 'system package install and verify policy tests passed, without the planted identity cases\n'
 	exit 0
@@ -409,6 +409,16 @@ expect_identity_rejection() {
 }
 expect_identity_rejection step-removed 'gosec: no identity check step' \
 	'/^  gosec:$/,/^  vuln:$/{/- \*verify-called-workflow$/d}'
+expect_identity_rejection step-twice 'gosec: identity check twice' \
+	'/^  gosec:$/,/^  vuln:$/s/- \*verify-called-workflow$/&\n      - *verify-called-workflow/'
+expect_identity_rejection step-not-second 'gosec: identity check must directly follow' \
+	'/^  gosec:$/,/^  vuln:$/s/- \*verify-called-workflow$/- run: "true"\n      &/'
+expect_identity_rejection no-helper 'build: expected a helper checkout' \
+	'/^  build:$/,/^  spectral:$/{/- \*checkout-package-script$/d}'
+expect_identity_rejection no-helper-spectral 'spectral: expected a helper checkout' \
+	'/- name: Check out pinned vacuum authority$/,/persist-credentials/d'
+expect_identity_rejection first-step-other 'gosec: identity check must directly follow' \
+	'/^  gosec:$/,/^  vuln:$/s/- \*checkout$/- run: "true"/'
 expect_identity_rejection step-after-helper 'vuln: identity check must stand before the first helper checkout' \
 	'/^  vuln:$/,/^  test:$/{/- \*verify-called-workflow$/d;s/- \*checkout-package-script$/&\n      - *verify-called-workflow/}'
 # shellcheck disable=SC2016 # Plant literal GitHub expressions.
@@ -465,6 +475,14 @@ expect_identity_rejection job-default-shell 'spectral.defaults.run.shell: a defa
 	'/^  spectral:$/a\    defaults:\n      run:\n        shell: bash -n {0}'
 expect_identity_rejection workflow-default-shell 'defaults.run.shell: a default shell is not allowed' \
 	'/^jobs:$/i\defaults:\n  run:\n    shell: sh'
+# A variable set for all steps can change how bash reads the pinned script.
+expect_identity_rejection job-shell-options 'jobs.gosec.env.SHELLOPTS: variable for all steps' \
+	'/^  gosec:$/a\    env:\n      SHELLOPTS: noexec'
+expect_identity_rejection workflow-bash-env 'env.BASH_ENV: variable for all steps' \
+	'/^jobs:$/i\env:\n  BASH_ENV: other.sh'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection job-env-expression 'jobs.gosec.env: variable for all steps' \
+	'/^  gosec:$/a\    env: ${{ fromJSON(inputs.x) }}'
 expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}"
 expect_identity_rejection spectral-continues 'spectral: no pinned identity check step' \
 	's/^        id: workflow-source$/&\n        continue-on-error: true/'
@@ -487,5 +505,31 @@ expect_loose_helper_rejection helper-block-condition build \
 # shellcheck disable=SC2016 # Plant against literal GitHub expressions.
 expect_identity_rejection helper-other-revision 'helper checkout does not take the checked revision' \
 	's/ref: ${{ fromJSON(toJSON(job)).workflow_sha }}/ref: main/'
+expect_identity_rejection helper-no-revision 'helper checkout does not take the checked revision' \
+	'/ref: .*workflow_sha }}$/d'
+expect_identity_rejection helper-revision-twice 'helper checkout does not take the checked revision' \
+	's/^\( *\)ref: .*workflow_sha }}$/&\n\1REF: main/'
+
+# expect_identity_status STATUS TEXT COMMAND...: usage and read errors are not a pass.
+expect_identity_status() {
+	local want="$1" text="$2" output status=0
+	shift 2
+	output="$("$@" 2>&1)" || status=$?
+	if ((status != want)) || [[ "$output" != *"$text"* ]]; then
+		printf 'identity check: exit %d, want %d with "%s": %s\n' "$status" "$want" "$text" "$output" >&2
+		exit 1
+	fi
+}
+readonly identity_policy="$repo_root/scripts/ci/workflow_identity_policy.py"
+printf '\377' >"$suite_root/not-utf8.yml"
+expect_identity_status 3 'usage:' python3 -B "$identity_policy"
+expect_identity_status 3 'read:' python3 -B "$identity_policy" "$suite_root/missing.yml"
+expect_identity_status 3 'read:' python3 -B "$identity_policy" "$suite_root/not-utf8.yml"
+expect_identity_status 3 'read:' env PYTHONPATH="$repo_root/scripts/ci" python3 -B -c '
+import subprocess, sys, unittest.mock
+import workflow_identity_policy as policy
+stopped = subprocess.TimeoutExpired("parser", 1)
+with unittest.mock.patch.object(policy, "scalars", side_effect=stopped):
+    sys.exit(policy.main(sys.argv[1:]))' "$repo_root/.github/workflows/ci-go.yml"
 
 printf 'system package install and verify policy tests passed\n'

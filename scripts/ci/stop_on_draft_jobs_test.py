@@ -401,25 +401,45 @@ class StopOnDraftJobsTest(unittest.TestCase):
         self.assertIn(expected, messages[0])
 
     def test_unreadable_types_forms_fail(self) -> None:
-        """Negative: multiline flow, anchor, alias and folded types report unreadable form."""
+        """Negative: multiline flow and folded types report unreadable form."""
         cases = (
             (
                 "types: [opened,",
                 "on:\n  pull_request:\n    types: [opened,\n      synchronize]",
             ),
-            ("types: &t [opened]", "on:\n  pull_request:\n    types: &t [opened]"),
-            ("types: *t", "on:\n  pull_request:\n    types: *t"),
             ("types: >", "on:\n  pull_request:\n    types: >\n      opened"),
         )
         for expected_stripped, on in cases:
             with self.subTest(stripped=expected_stripped):
                 self.assert_unreadable_types(on, expected_stripped)
 
+    def test_trigger_behind_an_alias_is_read(self) -> None:
+        """Negative: an aliased trigger or types list counts as written out."""
+        full = "[opened, synchronize, reopened, ready_for_review]"
+        trigger = "x: &on\n  pull_request:\n    types: " + full + "\non: *on"
+        messages = self.check(workflow(on=trigger, uses="actions/checkout@v7"))
+        self.assertEqual(len(messages), 1)
+        self.assertIn("job build must run the stop-on-draft action", messages[0])
+        types = "x: &types {}\non:\n  pull_request:\n    types: *types"
+        self.assertEqual(self.check(workflow(on=types.format(full))), [])
+        messages = self.check(workflow(on=types.format("[opened]")))
+        self.assertEqual(len(messages), 1)
+        self.assertIn("missing: synchronize, reopened, ready_for_review", messages[0])
+
+    def test_unknown_types_alias_names_the_alias(self) -> None:
+        """Negative: the message names the alias that has no anchor, not the types form."""
+        for on, reason in (
+            ("on:\n  pull_request:\n    types: *t", "value alias *t has no earlier value anchor"),
+            ("on: {pull_request: {types: *t}}", "anchor or alias form not read: on:"),
+        ):
+            with self.subTest(on):
+                messages = self.check(workflow(on=on))
+                self.assertEqual(len(messages), 1)
+                self.assertIn(reason, messages[0])
+
     def test_inline_unreadable_types_forms_fail(self) -> None:
-        """Negative: an inline mapping whose types value is an alias, anchor or scalar reports unreadable form."""
+        """Negative: an inline mapping whose types value is a scalar reports unreadable form."""
         cases = (
-            ("types: *events", "on: {pull_request: {types: *events}}"),
-            ("types: &t [opened]", "on: {pull_request: {types: &t [opened]}}"),
             (
                 "types: opened",
                 "on: {pull_request: {branches: [main], types: opened}}",

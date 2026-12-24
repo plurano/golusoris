@@ -5,8 +5,14 @@
 # Runs `make ci-policy-test` on a copy of the repository in which every workflow
 # alias is written out. A policy test that reads a workflow line by line cannot
 # see what an alias stands for; on the copy it reads the same text GitHub runs.
+# `steps: *name`, a whole step list, stays: its steps stand once, at the anchor.
 # Usage: policy-tests-expanded.sh [REPOSITORY]
 set -euo pipefail
+
+# A git hook exports GIT_DIR; inherited, it points the copy at the real repository.
+names="$(git rev-parse --local-env-vars)"
+# shellcheck disable=SC2086 # One variable name per line.
+unset $names
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${1:-$script_dir/../..}" && pwd)"
@@ -15,7 +21,11 @@ trap 'rm -rf "$work"' EXIT
 copy="$work/repository"
 
 # The working tree as it is: tracked files plus new ones that are not ignored.
-git -C "$root" ls-files -z --cached --others --exclude-standard >"$work/files"
+# A tracked file deleted without staging is still listed; it has nothing to copy.
+git -C "$root" ls-files -z --cached --others --exclude-standard |
+	while IFS= read -r -d '' file; do
+		if [[ -e "$root/$file" || -L "$root/$file" ]]; then printf '%s\0' "$file"; fi
+	done >"$work/files"
 mkdir "$copy"
 tar -C "$root" --null -T "$work/files" -cf "$work/files.tar"
 tar -C "$copy" -xf "$work/files.tar"

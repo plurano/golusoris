@@ -298,13 +298,11 @@ def unreadable_types(path: Path, form: str) -> str:
 def violations(path: Path) -> list[str]:
     """Return one message per applicable job without stop-on-draft first."""
     lines = path.read_text(encoding="utf-8").splitlines()
-    trigger = pr_trigger(lines)
     try:
         lines = workflow_aliases.expand(lines)
     except ValueError as err:
-        if trigger.unreadable:
-            return [unreadable_types(path, trigger.unreadable)]
         return [f"{path.name}: {err}"]
+    trigger = pr_trigger(lines)
     if not trigger.present:
         return []
     found = jobs(lines)

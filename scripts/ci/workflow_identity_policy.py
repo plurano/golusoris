@@ -75,6 +75,9 @@ SPECTRAL_REVISION = (
 # One side of `&&` in a condition: no function, no negation, no `||`.
 CONJUNCT = re.compile(r"[\w.-]+(?: (?:==|!=) '[^'&|]*')?")
 STEP_PATH = 4
+# Names a workflow or job may set for all steps. Others, as BASH_ENV or SHELLOPTS, can change what
+# the pinned script does.
+SHARED_NAMES = frozenset({("GO_TOOL",)})
 
 Step = dict[tuple[str, ...], str]
 
@@ -94,6 +97,18 @@ def default_shells(items: list[dict]) -> list[str]:
         for item in items
         if not item["key"] and item["path"][-3:] == ["defaults", "run", "shell"]
     ]
+
+
+def shared_env(items: list[dict]) -> list[str]:
+    """Return a finding per workflow or job variable that is not on the list."""
+    found = []
+    for item in items:
+        path = item["path"]
+        inner = path[2:] if path[0] == "jobs" else path
+        if item["key"] or not inner or inner[0] != "env" or tuple(inner[1:]) in SHARED_NAMES:
+            continue
+        found.append(f"{'.'.join(path)}: variable for all steps is not on the list")
+    return found
 
 
 def jobs(items: list[dict]) -> dict[str, list[Step]]:
@@ -205,6 +220,7 @@ def findings(text: str) -> list[str]:
     missing = sorted({*CONDITIONS, "spectral"} - helpers.keys())
     return [
         *default_shells(items),
+        *shared_env(items),
         *filter(None, checked),
         *(f"{name}: expected a helper checkout" for name in missing),
     ]

@@ -10,9 +10,8 @@ import contextlib
 import io
 import subprocess  # Only its error type is raised here. # nosec B404
 import tempfile
-import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 import workflow_actor_policy
 from workflow_aliases import aliased_steps, content, expand, main, scalars
@@ -193,6 +192,16 @@ class WorkflowAliasesTest(unittest.TestCase):
             with self.subTest(lines), self.assertRaises(ValueError):
                 expand(lines)
 
+    def test_aliases_of_aliases_stop_at_the_bound(self) -> None:
+        """Negative: text that doubles with every line is refused before it is written."""
+        values = ["a0: &a0", "  k: x"]
+        for level in range(1, 60):
+            values += [f"a{level}: &a{level}", f"  l: *a{level - 1}", f"  r: *a{level - 1}"]
+        steps = [*STEPS, "      - &one", "        run: |", "          " + "x" * 4096]
+        for lines in (values, steps + ["      - *one"] * 300, ["a: &a " + "x" * 4096] + ["b: *a"] * 300):
+            with self.subTest(lines[0]), self.assertRaisesRegex(ValueError, "write out more than"):
+                expand(lines)
+
     def test_alias_left_beside_its_anchor_is_refused(self) -> None:
         """Negative: text that parses the same is still refused when an alias stays in it."""
         both = scalars([*STEPS, "      - &one", "        run: y", "      - *one"])
@@ -200,6 +209,12 @@ class WorkflowAliasesTest(unittest.TestCase):
             aliased_steps(both)
         with self.assertRaisesRegex(ValueError, "not written out at b"):
             aliased_steps(scalars(["a: &x one", "b: *x"]))
+
+    def test_step_list_alias_in_another_form_is_refused(self) -> None:
+        """Negative: a whole step list behind an alias is kept only in the form readers know."""
+        lines = [*STEPS[:-1], "    steps: &all", "      - run: x", "  b:", "    ? steps", "    : *all"]
+        with self.assertRaisesRegex(ValueError, "not written out in a step list"):
+            expand(lines)
 
     def test_block_mark_on_its_own_line_starts_text(self) -> None:
         """Boundary: YAML reads an alias look-alike behind such a mark as text."""
@@ -245,7 +260,7 @@ class CommandTest(unittest.TestCase):
             self.assertEqual(result[:2], (3, ""))
             self.assertIn("usage:", result[2])
         failed = subprocess.TimeoutExpired("parser", 1)
-        with mock.patch.object(workflow_actor_policy, "_parse_document", side_effect=failed):
+        with unittest.mock.patch.object(workflow_actor_policy, "_parse_document", side_effect=failed):
             stopped = self.run_on(b"a: &n x\n")
         for result in (self.run_main("/no/such/file.yml"), self.run_on(b"\xff"), stopped):
             self.assertEqual(result[:2], (3, ""))

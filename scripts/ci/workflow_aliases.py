@@ -34,6 +34,8 @@ BLOCK_SCALAR = re.compile(
     rf"^(?P<prefix>\s*(?:- +)*)(?P<key>{KEY}\s+)?(?:&{NAME}\s+)?[|>][-+0-9]*\s*(?:#.*)?$"
 )
 STEP_INDENT = 6
+# An alias of aliases doubles the text; this bound stops it long before memory does.
+MAX_COPIED = 1 << 20
 # YAML writes every anchor and alias with one of these signs in front of its name.
 SIGN = re.compile(r"[&*]\S")
 CONTENT = ("path", "text", "key", "style")
@@ -66,6 +68,7 @@ class Expander:
         self.values: dict[str, Value] = {}
         self.open: list[Open] = []
         self.names: set[str] = set()
+        self.copied = 0  # characters written for aliases
         self.kept = 0  # `steps: *name` lines left as they are
         self.dash = False
         self.scalar: int | None = None  # column that block scalar text stands behind
@@ -88,6 +91,12 @@ class Expander:
             else:
                 self.values[anchor.name] = Value(anchor.head, anchor.indent, body)
 
+    def charge(self, lines: list[str], extra: int) -> None:
+        """Count the text an alias is about to write; refuse it above the bound."""
+        self.copied += sum(len(line) + extra + 1 for line in lines)
+        if self.copied > MAX_COPIED:
+            raise ValueError(f"aliases write out more than {MAX_COPIED} characters")
+
     def step(self, line: str) -> bool:
         """Read a step anchor or alias line; False for any other line."""
         anchor = STEP_ANCHOR.match(line)
@@ -101,6 +110,7 @@ class Expander:
             return False
         if alias.group(1) not in self.steps:
             raise ValueError(f"step alias *{alias.group(1)} has no earlier step anchor")
+        self.charge(self.steps[alias.group(1)], 0)
         self.out.extend(self.steps[alias.group(1)])
         return True
 
@@ -110,6 +120,7 @@ class Expander:
             raise ValueError(f"value alias *{name} has no earlier value anchor")
         stored = self.values[name]
         shift = len(prefix) - stored.indent
+        self.charge([stored.head, *stored.body], max(shift, 0))
         self.out.append(f"{prefix}{key}: {stored.head}".rstrip())
         self.out.extend(
             " " * (len(text) - len(text.lstrip(" ")) + shift) + text.lstrip(" ") if text else ""

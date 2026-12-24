@@ -6,6 +6,11 @@
 # reads its workflow line by line and allows a single `id-token: write`.
 set -euo pipefail
 
+# A git hook exports GIT_DIR; inherited, it points the fixture at the real repository.
+names="$(git rev-parse --local-env-vars)"
+# shellcheck disable=SC2086 # One variable name per line.
+unset $names
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
@@ -53,3 +58,19 @@ fi
 expect 1 'policy ran, expanded=1' 'permission behind an alias' <<<"$planted"
 expect 1 'has no earlier value anchor' 'unknown alias' <<<$'a: *missing'
 expect 0 'nothing to run again' 'no alias' <<<$'a:\n  id-token: write\n  id-token: write'
+
+# A caller that exports GIT_DIR, as git hooks do, keeps its index.
+printf 'a: &level read\nb:\n  id-token: write\n  contents: *level\n' >"$workflow"
+git -C "$fixture" add .github Makefile
+before="$(git -C "$fixture" write-tree)"
+GIT_DIR="$fixture/.git" bash "$script_dir/policy-tests-expanded.sh" "$fixture" >/dev/null
+if [[ "$(git -C "$fixture" write-tree)" != "$before" ]]; then
+	printf 'policy-tests-expanded: changed the index of the repository it was given\n' >&2
+	exit 1
+fi
+
+# A tracked file deleted without staging does not stop the run.
+printf 'gone\n' >"$fixture/gone"
+git -C "$fixture" add gone
+rm "$fixture/gone"
+bash "$script_dir/policy-tests-expanded.sh" "$fixture" >/dev/null
