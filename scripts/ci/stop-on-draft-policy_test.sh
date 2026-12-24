@@ -167,8 +167,7 @@ neg_job_missing="$suite_root/job-missing.yml"
 python3 - "$repo_root/.github/workflows/ci.yml" "$neg_job_missing" <<'PY'
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines(keepends=True)
-first = next(i for i, line in enumerate(lines) if "/stop-on-draft@" in line)
-del lines[first - 1 : first + 1]
+del lines[lines.index("      - *stop-on-draft\n")]
 open(sys.argv[2], "w", encoding="utf-8").writelines(lines)
 PY
 expect_failure 'must run the stop-on-draft action as its first step' check_stop_on_draft_usage "$neg_job_missing"
