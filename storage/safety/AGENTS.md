@@ -26,7 +26,7 @@ Hardens user uploads before they reach `storage.Bucket`. Four independent concer
 - GIF: sum all frame pixels before `gif.DecodeAll` (decode bomb).
 - Fetch deadlines use `context.WithTimeout`; deliberately not the injectable clock.
 - `CheckDeclaredType` flags actual disagreement only: empty declared type or unmatched `Detection` -> nil. Unparseable declaration -> `ErrDeclaredTypeInvalid`, never raw-string fallback.
-- `Detect` buffer follows reader length, never preallocates `maxHeaderBytes`.
+- `Detect` preallocates `maxHeaderBytes`, or reader's `Len()` when smaller; reads never pass `maxHeaderBytes`.
 - Keys: dot, empty, trailing slash, backslash, control/null, Windows-invalid/ADS characters, per-component trailing space/dot, device names (`CON`/`NUL`/...) fail on every host OS: Linux-validated key stays safe on Windows. Local-disk backends should also enforce with `os.Root`.
 - SSRF guard = `net.Dialer.Control` hook under instrumented transport; never replaces client. IANA deny set, no hand-rolled `net.IP.IsPrivate`.
 - Secure defaults stay: `allowed_schemes` `["https"]`, `allow_private` false, `max_redirects` 3, `max_bytes` 32 MiB, `timeout` 15s, `max_pixels` 40000000, `keys.max_len` 1024.

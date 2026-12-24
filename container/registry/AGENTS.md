@@ -18,7 +18,7 @@ OCI/Docker registry client over [google/go-containerregistry](https://github.com
 - Every network method takes `context.Context` and is also bounded by `Options.Timeout` (default 30s, HISS-02).
 - Artifacts: nothing time-dependent in manifest, identical input -> identical digest. Digest push target -> `ErrInvalidArtifact`. `Blob.Name` = single local path element.
 - Pull: caps + names checked before any write; blob hashed while streamed to temp file, renamed only after digest match, else `ErrDigestMismatch`.
-- Layout = untrusted input: every read hashed, digest shape checked before path use, symlinked blob refused. Lock is per `*Layout`: no other process or `*Layout` writes same dir during `GC`.
+- Layout = untrusted input: every read hashed, digest shape checked before path use, symlinked blob refused. One writer process per layout; lock is per `*Layout`: no other process or `*Layout` writes same dir during `GC`.
 - Copy + referrer walks: explicit bounded stack, children before index. Foreign layers skipped. Referrers of referrers not copied.
 - `Client.Delete`: digest ref only; tag or bare repo -> `ErrInvalidArtifact` before I/O. Tree over `max_referrers` or forged `subject` -> nothing deleted. Deepest referrer first, subject last. 404 = `Absent`, no error (retry safe). Index children + their referrers stay.
 - `Layout.Delete` / `GC`: any read, digest or walk error -> nothing changed. Removal only through `os.Root`.

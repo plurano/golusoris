@@ -35,6 +35,6 @@ Presign contract: `ValidatePresignPut` = one validator for every backend. TTL `M
 - `List` limits: 1000 per page; local call 65536 directory entries -> found so far or `ErrListWorkLimit`; S3 256 empty pages. `List` omits content type + metadata: call `Stat`.
 - Keys: canonical, <= 1024 bytes. S3 bounds: `part_size` + `multipart_threshold` 5 MiB..5 GiB (defaults 8 / 16 MiB), `concurrency` 1..32 (default 5); fx AWS config load <= 15s.
 - `Delete` idempotent. Failed multipart `Put` / `Copy` aborted. S3 body cap = 10000 x `part_size`; peak buffer per Put = (`concurrency`+1) x `part_size`.
-- `web_identity_token_file` needs `role_arn`, no static keys; token file re-read every refresh. `URL` signs without checking object exists.
+- `web_identity_token_file` needs `role_arn`, no static keys; token file re-read every refresh. `URL` never checks that object exists (any backend).
 
 Backend list, bucket interface and S3 backend: [REFERENCE.md](REFERENCE.md). Read before changing this package.

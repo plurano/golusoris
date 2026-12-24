@@ -41,11 +41,11 @@ other golang-migrate database URL whose driver program registers.
 
 ## Rules behind the reference
 
-- Dirty repair never drops a valid index, never clears a foreign comment on migrations table; unparsed next down blocks repair.
+- Dirty repair never drops a valid index. Foreign comment on migrations table (operator's, other version) -> no repair, comment kept; unparsed next down blocks repair.
 - Windows drive path -> `file://C:/dir`, not `file:///C:/dir`; UNC -> `file:////server/share`. `fileSourceURLFor(path, windows)` pure: test Windows rows on every OS.
 - `lock_timeout` key in any case, or `options` naming it, counts as set. Default also bounds advisory lock + CONCURRENTLY waits.
-- Repair needs evidence: up migration only builds indexes CONCURRENTLY + at least one named index invalid. Lock via `pg_try_advisory_lock`; held lock, valid index, no invalid index or other statement -> dirty error kept.
+- First repair needs evidence (resume by marker does not): up migration only builds indexes CONCURRENTLY + at least one named index invalid. Lock = driver's own advisory lock via `pg_try_advisory_lock`, id from URL path (`DatabaseName`, not `current_database()`), `current_schema()`, migrations table; held lock, valid index, no invalid index or other statement -> dirty error kept.
 - Next version down that may invalidate one of indexes, unparsed or oversized -> dirty error kept. Statement scan: dollar quote, backslash in literal, unterminated quote/comment -> no repair.
-- Marker `golusoris-repair <N>` set before drops, cleared in step-back transaction; exact dirty N resumes. Names clipped to 63 bytes on UTF-8 boundary before compare.
+- Marker `golusoris-repair <N>` set before drops, cleared in step-back transaction; exact dirty N -> later `Up` resumes without invalid-index evidence. Names clipped to 63 bytes on UTF-8 boundary before compare.
 
 Conventions and pinned upstream: [REFERENCE.md](REFERENCE.md). Read before changing this package.
