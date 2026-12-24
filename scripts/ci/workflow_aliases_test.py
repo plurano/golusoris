@@ -6,72 +6,20 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import subprocess  # Only its error type is raised here. # nosec B404
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import workflow_actor_policy
-from workflow_aliases import aliased_steps, expand, scalars
+from workflow_aliases import aliased_steps, content, expand, main, scalars
 
 STEPS = ["jobs:", "  a:", "    steps:"]
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
-READS_ALIASES = ("workflow_aliases", "workflow_actor_policy")
-
-# Scripts that name the workflows directory and do not use the expander or the YAML parser.
-# A reason says why an alias cannot hide anything from them; a list names the workflows they
-# read line by line, and the test below holds each of those free of aliases.
-RAW_READERS: dict[str, str | list[str]] = {
-    "scripts/ci/actionlint.sh": "actionlint parses the YAML itself",
-    "scripts/ci/ci_scope.py": "path patterns only",
-    "scripts/ci/composite-actions-policy_test.sh": "forbidden text; an alias only repeats read text",
-    "scripts/ci/docker_mirror_order_test.py": "fixtures for a policy that parses",
-    "scripts/ci/pull_test_images_test.py": "directory name in a fixture",
-    "scripts/ci/release-workflows-policy_test.sh": [
-        "rebuild-on-base.yml",
-        "release-build.yml",
-        "release-go.yml",
-        "release-please.yml",
-        "release.yml",
-        "sbom.yml",
-    ],
-    "scripts/ci/renovate-policy-test.py": "Renovate reads the raw text with the same patterns",
-    "scripts/ci/require-green-ci.sh": "forge API path only",
-    "scripts/ci/require-green-ci_test.sh": "forge API path only",
-    "scripts/ci/sarif-upload-policy_test.sh": "fixtures for a policy that expands",
-    "scripts/ci/security-gates_test.sh": "comment only",
-    "scripts/ci/semgrep-registry-policy_test.sh": ["security-scan.yml"],
-    "scripts/ci/shell_flake_policy_test.py": "fixtures for a policy that parses",
-    "scripts/ci/shellcheck-hook_test.sh": "fixtures only",
-    "scripts/ci/shellcheck-policy_test.sh": "fixtures only",
-    "scripts/ci/shellcheck.sh": "suppression comments; each stands in the raw text",
-    "scripts/ci/sqlite-stall-probe-policy_test.sh": ["sqlite-stall-probe.yml"],
-    "scripts/ci/stop-on-draft-policy_test.sh": "drives a policy that expands",
-    "scripts/ci/template-workflows-policy_test.sh": "fixtures only",
-    "scripts/ci/template-workflows.sh": "reads the templates, and refuses any `uses:` it cannot match",
-    "scripts/ci/tiny-litert-sidecar-publish-policy_test.sh": ["tiny-litert-sidecar-image.yml"],
-    "scripts/ci/tiny-trainer-locks-policy_test.sh": ["tiny-trainer-images.yml"],
-    "scripts/ci/tiny-trainer-publish-policy_test.sh": ["tiny-trainer-images.yml"],
-    "scripts/ci/tiny-trainer-verify-image.sh": "signer identity string only",
-    "scripts/ci/windows-panic-rescan.py": "forge API path only",
-    "scripts/ci/windows-panic-rescan_test.py": "forge API path only",
-    "scripts/ci/workflow-concurrency-policy-test.py": "refuses anchors and aliases in what it reads",
-    "scripts/ci/workflow_actor_policy.py": "the parser module itself",
-    "scripts/hiss/semgrep-fixtures.sh": "comment only",
-    "scripts/hooks/shellcheck.sh": "suppression comments; each stands in the raw text",
-}
-
-
-def raw_readers(root: Path) -> set[str]:
-    """Return the scripts under root that name a workflows directory but never expand or parse."""
-    found = set()
-    for path in sorted((root / "scripts").rglob("*")):
-        if path.suffix not in {".py", ".sh", ".go"} or not path.is_file():
-            continue
-        text = path.read_text(encoding="utf-8")
-        if "workflows" in text and not any(name in text for name in READS_ALIASES):
-            found.add(path.relative_to(root).as_posix())
-    return found
 
 
 def parsed(lines: list[str]) -> list[tuple]:
@@ -147,6 +95,24 @@ class WorkflowAliasesTest(unittest.TestCase):
         lines = ["a: &n |", "  echo", "  # last", "# outside", "b: *n"]
         self.assertEqual(expand(lines)[-3:], ["b: |", "  echo", "  # last"])
         self.assertEqual(parsed(expand(lines)), parsed(lines))
+
+    def test_comments_and_blank_lines_do_not_end_a_block(self) -> None:
+        """Boundary: a comment in column 0 stays inside its block, one behind the block does not."""
+        lines = ["s:", "  a: &n", "    x: 1", "", "# mid", "    y: 2", "# behind", "  b:", "    c: *n"]
+        body = ["    c:", "      x: 1", "", "  # mid", "      y: 2"]
+        self.assertEqual(expand(lines)[-5:], body)
+
+    def test_text_the_parser_cannot_read_is_refused(self) -> None:
+        """Negative: broken YAML with an anchor is an error; without one it is not this check."""
+        with self.assertRaisesRegex(ValueError, "did not find expected"):
+            expand(["a: &n x", "b: [one"])
+        self.assertEqual(expand(["b: [one"]), ["b: [one"])
+
+    def test_comparison_sees_place_and_quoting(self) -> None:
+        """Negative: the same words at another place or in quotes are other content."""
+        base = content(scalars(["a:", "  b: 1", "c: 2"]))
+        self.assertNotEqual(content(scalars(["a:", "  b: 1", "  c: 2"])), base)
+        self.assertNotEqual(content(scalars(["a:", "  b: 1", "c: '2'"])), base)
 
     def test_unknown_aliases_are_refused(self) -> None:
         """Negative: a step or value alias needs an earlier anchor of its own kind."""
@@ -240,27 +206,50 @@ class WorkflowAliasesTest(unittest.TestCase):
         lines = ["a: x", "b:", "  |", "  k: *x"]
         self.assertEqual(expand(lines), lines)
 
-    def test_every_raw_reader_is_listed(self) -> None:
-        """Positive: a script that reads workflows without the expander states why it may."""
-        self.assertEqual(raw_readers(ROOT), set(RAW_READERS))
+    def test_anchor_behind_a_tag_is_refused(self) -> None:
+        """Negative: a type tag in front of an anchor does not hide it from the reader."""
+        with self.assertRaisesRegex(ValueError, "form not read"):
+            expand(["a: !!str &x write", "b: y"])
 
-    def test_new_raw_reader_is_found(self) -> None:
-        """Negative: a new script that greps a workflow is reported, one that expands it is not."""
-        with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory, "scripts", "new")
-            folder.mkdir(parents=True)
-            read = "grep -q cosign .github/workflows/ci.yml"
-            (folder / "raw.sh").write_text(read, encoding="utf-8")
-            (folder / "good.sh").write_text(f"python3 workflow_aliases.py | {read}", encoding="utf-8")
-            self.assertEqual(raw_readers(Path(directory)), {"scripts/new/raw.sh"})
 
-    def test_workflows_read_line_by_line_have_no_aliases(self) -> None:
-        """Positive: adding an alias to one of these workflows needs its reader changed first."""
-        for reader, names in RAW_READERS.items():
-            for name in names if isinstance(names, list) else ():
-                with self.subTest(reader=reader, workflow=name):
-                    lines = (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
-                    self.assertEqual(expand(lines), lines)
+class CommandTest(unittest.TestCase):
+    """Exercise the command line: output, exit codes and messages."""
+
+    def run_main(self, *argv: str) -> tuple[int, str, str]:
+        """Run the command and return its exit code, output and error text."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def run_on(self, content: bytes) -> tuple[int, str, str]:
+        """Run the command on a file with this content."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "one.yml"
+            path.write_bytes(content)
+            return self.run_main(str(path))
+
+    def test_result_is_printed(self) -> None:
+        """Positive: the expanded text goes to standard output."""
+        self.assertEqual(self.run_on(b"a: &n x\nb: *n\n"), (0, "a: x\nb: x\n", ""))
+
+    def test_refused_form_exits_1(self) -> None:
+        """Negative: a form that is not read prints no text."""
+        code, out, err = self.run_on(b"b: *n\n")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("has no earlier value anchor", err)
+
+    def test_usage_and_read_errors_exit_3(self) -> None:
+        """Negative: a wrong call, a missing file, other text and a failed parser are not a pass."""
+        for result in (self.run_main(), self.run_main("a", "b")):
+            self.assertEqual(result[:2], (3, ""))
+            self.assertIn("usage:", result[2])
+        failed = subprocess.TimeoutExpired("parser", 1)
+        with mock.patch.object(workflow_actor_policy, "_parse_document", side_effect=failed):
+            stopped = self.run_on(b"a: &n x\n")
+        for result in (self.run_main("/no/such/file.yml"), self.run_on(b"\xff"), stopped):
+            self.assertEqual(result[:2], (3, ""))
+            self.assertIn("workflow_aliases: read:", result[2])
 
 
 if __name__ == "__main__":

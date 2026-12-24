@@ -761,7 +761,7 @@ jobs:
   policy:
     name: CI policy tests
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - *stop-on-draft
       - *checkout-full
@@ -779,6 +779,9 @@ jobs:
       - *install-shellcheck
       - name: Run the CI script policy tests
         run: make ci-policy-test
+      # Scripts that read a workflow line by line see what stands behind an alias only here.
+      - name: Run them again with every workflow alias written out
+        run: make ci-policy-test-expanded
       # Runs for bot PRs and the merge queue, which the dco job skips.
       - name: Refuse git conflict comment lines in the commits under test
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'

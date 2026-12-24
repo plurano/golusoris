@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+# Runs policy-tests-expanded.sh on a small repository whose one policy test
+# reads its workflow line by line and allows a single `id-token: write`.
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fixture="$(mktemp -d)"
+trap 'rm -rf "$fixture"' EXIT
+workflow="$fixture/.github/workflows/a.yml"
+mkdir -p "$fixture/.github/workflows"
+git -C "$fixture" init -q
+# shellcheck disable=SC2016 # Make expands these, not this shell.
+printf 'ci-policy-test:\n\t@echo "policy ran, expanded=$(WORKFLOWS_EXPANDED)"\n\t@test "$$(grep -c "id-token: write" .github/workflows/a.yml)" = 1\n' >"$fixture/Makefile"
+
+# expect STATUS TEXT NAME: run on the workflow given on stdin and compare.
+expect() {
+	local want="$1" text="$2" name="$3" output status=0
+	cat >"$workflow"
+	cp "$workflow" "$fixture/before"
+	output="$(bash "$script_dir/policy-tests-expanded.sh" "$fixture" 2>&1)" || status=$?
+	if ! cmp -s "$workflow" "$fixture/before"; then
+		printf 'policy-tests-expanded %s: changed the repository it was given\n' "$name" >&2
+		exit 1
+	fi
+	if [[ "$((status != 0))" -ne "$want" ]] || ! grep -Fq "$text" <<<"$output"; then
+		printf 'policy-tests-expanded %s: exit %s, want %s with "%s":\n%s\n' "$name" "$status" "$want" "$text" "$output" >&2
+		exit 1
+	fi
+}
+
+expect 0 'policy ran, expanded=1' 'harmless alias' <<'YAML'
+a:
+  id-token: write
+  contents: &level read
+b:
+  contents: *level
+YAML
+
+planted='a:
+  id-token: write
+  contents: &level write
+b:
+  id-token: *level'
+# The second permission stands behind an alias: the raw text hides it.
+printf '%s\n' "$planted" >"$workflow"
+if ! make -s -C "$fixture" ci-policy-test >/dev/null; then
+	printf 'the raw reader must miss the aliased permission, or this test proves nothing\n' >&2
+	exit 1
+fi
+expect 1 'policy ran, expanded=1' 'permission behind an alias' <<<"$planted"
+expect 1 'has no earlier value anchor' 'unknown alias' <<<$'a: *missing'
+expect 0 'nothing to run again' 'no alias' <<<$'a:\n  id-token: write\n  id-token: write'

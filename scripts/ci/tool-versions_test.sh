@@ -848,8 +848,11 @@ expect_go_tool_rejection() {
 expect_go_tool_rejection wrong-module 's|GO_TOOL: github.com/joelanford/go-apidiff@|GO_TOOL: example.com/other@|'
 # shellcheck disable=SC2016 # The expression edits the literal workflow text.
 expect_go_tool_rejection wrong-install 's|go install "$GO_TOOL"|go install "$OTHER_TOOL"|'
-expect_go_tool_rejection unknown-alias 's|- \*install-go-tool|- *missing|'
-expect_go_tool_rejection missing-step 's|- \*install-go-tool|- run: "true"|'
+# policy-tests-expanded.sh runs this file on workflows that have no alias to plant in.
+if [[ "${WORKFLOWS_EXPANDED:-}" != 1 ]]; then
+	expect_go_tool_rejection unknown-alias 's|- \*install-go-tool|- *missing|'
+	expect_go_tool_rejection missing-step 's|- \*install-go-tool|- run: "true"|'
+fi
 
 direct_apidiff_workflows=(
 	"$repo_root/.github/workflows/ci.yml"

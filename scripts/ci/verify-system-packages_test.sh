@@ -367,12 +367,15 @@ expect_wiring_rejection caller-script ci-go.yml \
 expect_wiring_rejection install-ungated ci-go.yml \
 	's|if \[\[ "$INSTALL_SYSTEM_PACKAGES" == true \]\]; then|if true; then|'
 # Aliases: the real files are the passing case; a wrong anchored step and unknown aliases fail.
-expect_wiring_rejection alias-to-wrong-script ci-go.yml \
-	's|run: \*provide-system-packages-script|run: \&other-script "true"|'
-expect_wiring_rejection unknown-value-alias ci-go.yml \
-	's|run: \*provide-system-packages-script|run: *missing|'
-expect_wiring_rejection unknown-step-alias ci-go.yml \
-	'0,\|- \*checkout-package-script|s||- *missing|'
+# policy-tests-expanded.sh runs this file on workflows that have no alias to plant in.
+if [[ "${WORKFLOWS_EXPANDED:-}" != 1 ]]; then
+	expect_wiring_rejection alias-to-wrong-script ci-go.yml \
+		's|run: \*provide-system-packages-script|run: \&other-script "true"|'
+	expect_wiring_rejection unknown-value-alias ci-go.yml \
+		's|run: \*provide-system-packages-script|run: *missing|'
+	expect_wiring_rejection unknown-step-alias ci-go.yml \
+		'0,\|- \*checkout-package-script|s||- *missing|'
+fi
 # Only the identity policy finds this one: it fails when check_wiring stops running that policy.
 # shellcheck disable=SC2016 # Plant against the literal runtime variable.
 expect_wiring_rejection identity-policy-wired ci-go.yml \
@@ -381,6 +384,12 @@ expect_wiring_rejection action-without-restore install-cgo-libs/action.yml \
 	'/uses: actions\/cache\/restore@/d'
 expect_wiring_rejection action-without-archive-dir install-cgo-libs/action.yml \
 	'/APT_ARCHIVE_DIR:/d'
+
+# The cases below edit aliases, and the identity policy parses the YAML either way.
+if [[ "${WORKFLOWS_EXPANDED:-}" == 1 ]]; then
+	printf 'system package install and verify policy tests passed, without the planted identity cases\n'
+	exit 0
+fi
 
 # Planted identity cases: each fails for its stated reason.
 expect_identity_rejection() {

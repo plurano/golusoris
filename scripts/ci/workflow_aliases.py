@@ -29,7 +29,7 @@ STEP_ALIAS = re.compile(rf"^      - \*{NAME}\s*(?:#.*)?$")
 VALUE_ANCHOR = re.compile(rf"^(\s*(?:- )?)([\w-]+): +&{NAME}(?: +(.*))?$")
 VALUE_ALIAS = re.compile(rf"^(\s*(?:- )?)([\w-]+): +\*{NAME}\s*(?:#.*)?$")
 # Where a node starts, optionally inside a flow collection: any anchor or alias not read above.
-OTHER_FORM = re.compile(rf"^\s*(?:- +)*(?:{KEY}\s+)?(?:[\[{{](?:.*[\[{{,:])?\s*)?[&*][^\s&*]")
+OTHER_FORM = re.compile(rf"^\s*(?:- +)*(?:{KEY}\s+)?(?:[\[{{](?:.*[\[{{,:])?\s*)?(?:!\S*\s+)?[&*][^\s&*]")
 BLOCK_SCALAR = re.compile(
     rf"^(?P<prefix>\s*(?:- +)*)(?P<key>{KEY}\s+)?(?:&{NAME}\s+)?[|>][-+0-9]*\s*(?:#.*)?$"
 )

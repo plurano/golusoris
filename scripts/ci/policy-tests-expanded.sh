@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+# Runs `make ci-policy-test` on a copy of the repository in which every workflow
+# alias is written out. A policy test that reads a workflow line by line cannot
+# see what an alias stands for; on the copy it reads the same text GitHub runs.
+# Usage: policy-tests-expanded.sh [REPOSITORY]
+set -euo pipefail
+
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "${1:-$script_dir/../..}" && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+copy="$work/repository"
+
+# The working tree as it is: tracked files plus new ones that are not ignored.
+git -C "$root" ls-files -z --cached --others --exclude-standard >"$work/files"
+mkdir "$copy"
+tar -C "$root" --null -T "$work/files" -cf "$work/files.tar"
+tar -C "$copy" -xf "$work/files.tar"
+
+changed=0
+for workflow in "$copy"/.github/workflows/*.y*ml; do
+	python3 -B "$script_dir/workflow_aliases.py" "$workflow" >"$work/expanded"
+	if ! cmp -s "$workflow" "$work/expanded"; then
+		cp "$work/expanded" "$workflow"
+		changed=$((changed + 1))
+	fi
+done
+if [[ "$changed" -eq 0 ]]; then
+	printf 'policy-tests-expanded: no workflow has an alias, nothing to run again\n'
+	exit 0
+fi
+
+# Some policy tests list the files git tracks.
+git -C "$copy" init -q
+git -C "$copy" add -A
+printf 'policy-tests-expanded: %d workflows with aliases written out\n' "$changed"
+WORKFLOWS_EXPANDED=1 make -C "$copy" ci-policy-test
