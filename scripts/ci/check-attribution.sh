@@ -5,7 +5,8 @@
 
 # check-attribution.sh fails when a commit message or pull request text credits a
 # model or coding tool: a Co-authored-by / Generated-by / Assisted-by trailer, or a
-# "Generated with <tool>" footer. People and bots that are not coding tools pass.
+# "Generated with <tool>" footer. People pass; of the bots, only the update and release
+# bots that the merge queue names as co-authors do.
 #
 #   check-attribution.sh BASE HEAD       every commit in BASE..HEAD, bot commits included
 #   check-attribution.sh --message FILE  one commit-message file (comment lines dropped)
@@ -20,22 +21,35 @@ readonly names='claude[[:space:]-]*(code|opus|sonnet|haiku|fable|[0-9][0-9.]*)|c
 readonly domains='anthropic\.com|openai\.com|cursor\.com|aider\.chat'
 readonly refused="${lead}((.*[^[:alnum:]])?(${names})([^[:alnum:]]|\$)|.*@([a-z0-9-]+\\.)*(${domains})([^[:alnum:].-]|\$))"
 
+# A co-author line that names any [bot] account must be exactly one of these identities.
+readonly bot_coauthor='^[[:space:]]*co-authored-by:.*\[bot\]'
+readonly accepted_bots='29139614\+renovate|49699333\+dependabot|41898282\+github-actions|342223998\+plurano-merge-train'
+readonly accepted_bot_line="[[:space:]]*co-authored-by:[^<>,]*<(${accepted_bots})\\[bot\\]@users\\.noreply\\.github\\.com>[[:space:]]*"
+
 usage() {
 	printf 'usage: check-attribution.sh BASE HEAD | --message FILE | --text\n' >&2
 	exit 2
 }
 
-# report PREFIX reads text on standard input and prints one finding per refused line.
-report() {
-	local prefix="$1" hits status=0
-	hits="$(tr -d '\r' | grep -aiE "$refused")" || status=$?
+# search ARGS... greps standard input; finding no line is not an error.
+search() {
+	local status=0
+	grep -aiE "$@" || status=$?
 	if ((status > 1)); then
 		printf 'check-attribution.sh: the pattern search failed with exit %d\n' "$status" >&2
-		exit 2
+		return 2
 	fi
-	[[ -n "$hits" ]] || return 0
-	printf '%s\n' "$hits" | awk -v prefix="$prefix" \
-		'{ print "::error::" prefix "model or coding-tool attribution is not allowed: " $0 }'
+}
+
+# report PREFIX reads text on standard input and prints one finding per refused line.
+report() {
+	local prefix="$1" text tools bots
+	text="$(tr -d '\r')"
+	tools="$(search -e "$refused" <<< "$text")" || exit 2
+	bots="$(search -e "$bot_coauthor" <<< "$text" | search -vxe "$accepted_bot_line")" || exit 2
+	[[ -n "$tools$bots" ]] || return 0
+	printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
+		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }'
 	return 1
 }
 
