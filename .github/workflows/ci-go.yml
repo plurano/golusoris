@@ -157,66 +157,53 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
     timeout-minutes: 10
-    defaults: &in-working-directory
+    defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
-    env:
-      GO_TOOL: mvdan.cc/gofumpt@${{ inputs.gofumpt-version }}
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - &verify-called-workflow
-        name: &verify-called-workflow-name Verify called workflow identity
-        shell: bash
-        env: &workflow-identity-env
-          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
-          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
-        run: &verify-called-workflow-script |
-          set -euo pipefail
-          # Helper scripts must come from this workflow's revision, not the caller's tree.
-          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
-            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::called workflow revision identity is unavailable"
-            exit 1
-          fi
-      - &checkout-package-script
-        name: Check out golusoris system-package script
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
-        with: &system-script-source
+        with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
-      - &provide-system-packages
-        name: Provide system packages
+      - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
-        env: &system-packages-env
+        env:
           SYSTEM_PACKAGES: ${{ inputs.system-packages }}
           INSTALL_SYSTEM_PACKAGES: ${{ inputs.install-system-packages }}
-        run: &provide-system-packages-script |
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
           set -euo pipefail
           ci_root="${GITHUB_WORKSPACE}/.golusoris-ci"
           # go-apidiff refuses a dirty tree, so the helper checkout never outlives this step.
           trap 'rm -rf "$ci_root"' EXIT
+          # The script must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
           read -r -a packages <<< "$SYSTEM_PACKAGES"
           mode=()
           if [[ "$INSTALL_SYSTEM_PACKAGES" == true ]]; then
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - &setup-go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
           cache-dependency-path: ${{ inputs.working-directory != '.' && format('{0}/go.sum', inputs.working-directory) || '' }}
-      - &checkout-retry-helper
-        name: Check out golusoris retry helper
+      - name: Check out golusoris retry helper
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
         with:
@@ -226,18 +213,21 @@ jobs:
           sparse-checkout-cone-mode: false
           path: .golusoris-retry
           persist-credentials: false
-      - &install-go-tool
-        name: Install Go tool
+      - name: Check gofumpt formatting
+        env:
+          GOFUMPT_VERSION: ${{ inputs.gofumpt-version }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
         run: |
           set -euo pipefail
           retry_root="${GITHUB_WORKSPACE}/.golusoris-retry"
           trap 'rm -rf "$retry_root"' EXIT
-          bash "$retry_root/scripts/ci/retry.sh" go install "$GO_TOOL"
-      - name: Check gofumpt formatting
-        env:
-          GOFUMPT_VERSION: ${{ inputs.gofumpt-version }}
-        run: |
-          set -euo pipefail
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          bash "$retry_root/scripts/ci/retry.sh" go install "mvdan.cc/gofumpt@${GOFUMPT_VERSION}"
           gofumpt_version="$(gofumpt -version)"
           grep -Fq "${GOFUMPT_VERSION} " <<<"$gofumpt_version"
           unformatted=$(gofumpt -l .)
@@ -263,13 +253,52 @@ jobs:
     permissions:
       contents: read
       security-events: write
-    defaults: *in-working-directory
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
-      - *checkout
-      - *verify-called-workflow
-      - *checkout-package-script
-      - *provide-system-packages
-      - *setup-go
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out golusoris system-package script
+        if: ${{ inputs.system-packages != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/verify-system-packages.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-ci
+          persist-credentials: false
+      - name: Provide system packages
+        if: ${{ inputs.system-packages != '' }}
+        shell: bash
+        env:
+          SYSTEM_PACKAGES: ${{ inputs.system-packages }}
+          INSTALL_SYSTEM_PACKAGES: ${{ inputs.install-system-packages }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          ci_root="${GITHUB_WORKSPACE}/.golusoris-ci"
+          # go-apidiff refuses a dirty tree, so the helper checkout never outlives this step.
+          trap 'rm -rf "$ci_root"' EXIT
+          # The script must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          read -r -a packages <<< "$SYSTEM_PACKAGES"
+          mode=()
+          if [[ "$INSTALL_SYSTEM_PACKAGES" == true ]]; then
+            mode=(--install)
+          fi
+          bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: true
+          cache-dependency-path: ${{ inputs.working-directory != '.' && format('{0}/go.sum', inputs.working-directory) || '' }}
       - name: Check out golusoris gosec guard
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
@@ -289,11 +318,19 @@ jobs:
         env:
           GOSEC_VERSION: ${{ inputs.gosec-version }}
           GOSEC_XTOOLS_VERSION: ${{ inputs.gosec-xtools-version }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
         run: |
           set -euo pipefail
           gosec_root="${GITHUB_WORKSPACE}/.golusoris-gosec"
           # Remove the helper checkout even when the scan fails so later gates see a clean tree.
           trap 'rm -rf "$gosec_root"' EXIT
+          # The guard must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
           # gosec's own x/tools pin cannot read Go 1.27.2 export data; build it against a newer one.
           bash "$gosec_root/scripts/ci/install-gosec.sh"
           # One gating scan writes SARIF and logs findings. testdata is excluded
@@ -321,22 +358,77 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
     timeout-minutes: 10
-    defaults: *in-working-directory
-    env:
-      GO_TOOL: golang.org/x/vuln/cmd/govulncheck@${{ inputs.govulncheck-version }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
-      - *checkout
-      - *verify-called-workflow
-      - *checkout-package-script
-      - *provide-system-packages
-      - *setup-go
-      - *checkout-retry-helper
-      - *install-go-tool
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out golusoris system-package script
+        if: ${{ inputs.system-packages != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/verify-system-packages.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-ci
+          persist-credentials: false
+      - name: Provide system packages
+        if: ${{ inputs.system-packages != '' }}
+        shell: bash
+        env:
+          SYSTEM_PACKAGES: ${{ inputs.system-packages }}
+          INSTALL_SYSTEM_PACKAGES: ${{ inputs.install-system-packages }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          ci_root="${GITHUB_WORKSPACE}/.golusoris-ci"
+          # go-apidiff refuses a dirty tree, so the helper checkout never outlives this step.
+          trap 'rm -rf "$ci_root"' EXIT
+          # The script must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          read -r -a packages <<< "$SYSTEM_PACKAGES"
+          mode=()
+          if [[ "$INSTALL_SYSTEM_PACKAGES" == true ]]; then
+            mode=(--install)
+          fi
+          bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: true
+          cache-dependency-path: ${{ inputs.working-directory != '.' && format('{0}/go.sum', inputs.working-directory) || '' }}
+      - name: Check out golusoris retry helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/retry.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-retry
+          persist-credentials: false
       - name: govulncheck
         env:
           GOVULNCHECK_VERSION: ${{ inputs.govulncheck-version }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
         run: |
           set -euo pipefail
+          retry_root="${GITHUB_WORKSPACE}/.golusoris-retry"
+          trap 'rm -rf "$retry_root"' EXIT
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          bash "$retry_root/scripts/ci/retry.sh" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
           govulncheck_version="$(govulncheck -version)"
           grep -Fq "Scanner: govulncheck@${GOVULNCHECK_VERSION}" <<<"$govulncheck_version"
           govulncheck ./...
@@ -359,25 +451,52 @@ jobs:
           - os: ${{ inputs.runs-on }}
             toolchain: module
             primary: true
-    defaults: *in-working-directory
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
-      - *checkout
-      - name: *verify-called-workflow-name
-        if: ${{ inputs.system-packages != '' && runner.os == 'Linux' }}
-        shell: bash
-        env: *workflow-identity-env
-        run: *verify-called-workflow-script
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' && runner.os == 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
-        with: *system-script-source
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/verify-system-packages.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-ci
+          persist-credentials: false
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' && runner.os == 'Linux' }}
         shell: bash
-        env: *system-packages-env
-        run: *provide-system-packages-script
-      - *setup-go
+        env:
+          SYSTEM_PACKAGES: ${{ inputs.system-packages }}
+          INSTALL_SYSTEM_PACKAGES: ${{ inputs.install-system-packages }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          ci_root="${GITHUB_WORKSPACE}/.golusoris-ci"
+          # go-apidiff refuses a dirty tree, so the helper checkout never outlives this step.
+          trap 'rm -rf "$ci_root"' EXIT
+          # The script must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          read -r -a packages <<< "$SYSTEM_PACKAGES"
+          mode=()
+          if [[ "$INSTALL_SYSTEM_PACKAGES" == true ]]; then
+            mode=(--install)
+          fi
+          bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: true
+          cache-dependency-path: ${{ inputs.working-directory != '.' && format('{0}/go.sum', inputs.working-directory) || '' }}
       # The engine audit cannot read the input, so this step holds it to the 30m per-package bound.
       - name: Bound the test timeout
         shell: bash
@@ -456,17 +575,52 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
     timeout-minutes: 60
-    defaults: *in-working-directory
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
-      - *checkout
-      - name: *verify-called-workflow-name
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check out golusoris system-package script
+        if: ${{ inputs.system-packages != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/verify-system-packages.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-ci
+          persist-credentials: false
+      - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
-        env: *workflow-identity-env
-        run: *verify-called-workflow-script
-      - *checkout-package-script
-      - *provide-system-packages
-      - *setup-go
+        env:
+          SYSTEM_PACKAGES: ${{ inputs.system-packages }}
+          INSTALL_SYSTEM_PACKAGES: ${{ inputs.install-system-packages }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          ci_root="${GITHUB_WORKSPACE}/.golusoris-ci"
+          # go-apidiff refuses a dirty tree, so the helper checkout never outlives this step.
+          trap 'rm -rf "$ci_root"' EXIT
+          # The script must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          read -r -a packages <<< "$SYSTEM_PACKAGES"
+          mode=()
+          if [[ "$INSTALL_SYSTEM_PACKAGES" == true ]]; then
+            mode=(--install)
+          fi
+          bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: true
+          cache-dependency-path: ${{ inputs.working-directory != '.' && format('{0}/go.sum', inputs.working-directory) || '' }}
       - name: Check module metadata
         run: go mod tidy -diff
       - run: go build ./...
@@ -486,7 +640,7 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
-      - *checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Resolve called workflow source
         id: workflow-source
         env:
@@ -557,19 +711,79 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
     timeout-minutes: 10
-    defaults: *in-working-directory
-    env:
-      GO_TOOL: github.com/joelanford/go-apidiff@${{ inputs.apidiff-version }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - *verify-called-workflow
-      - *checkout-package-script
-      - *provide-system-packages
-      - *setup-go
-      - *checkout-retry-helper
-      - *install-go-tool
+      - name: Check out golusoris system-package script
+        if: ${{ inputs.system-packages != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/verify-system-packages.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-ci
+          persist-credentials: false
+      - name: Provide system packages
+        if: ${{ inputs.system-packages != '' }}
+        shell: bash
+        env:
+          SYSTEM_PACKAGES: ${{ inputs.system-packages }}
+          INSTALL_SYSTEM_PACKAGES: ${{ inputs.install-system-packages }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          ci_root="${GITHUB_WORKSPACE}/.golusoris-ci"
+          # go-apidiff refuses a dirty tree, so the helper checkout never outlives this step.
+          trap 'rm -rf "$ci_root"' EXIT
+          # The script must come from this workflow's revision, not the caller's tree.
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          read -r -a packages <<< "$SYSTEM_PACKAGES"
+          mode=()
+          if [[ "$INSTALL_SYSTEM_PACKAGES" == true ]]; then
+            mode=(--install)
+          fi
+          bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: true
+          cache-dependency-path: ${{ inputs.working-directory != '.' && format('{0}/go.sum', inputs.working-directory) || '' }}
+      - name: Check out golusoris retry helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        # toJSON round trip: actionlint 1.7.12 does not type job.workflow_* yet.
+        with:
+          repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          sparse-checkout: scripts/ci/retry.sh
+          sparse-checkout-cone-mode: false
+          path: .golusoris-retry
+          persist-credentials: false
+      - name: Install apidiff
+        env:
+          GO_COMPAT_TOOL_VERSION: ${{ inputs.apidiff-version }}
+          WORKFLOW_REPOSITORY: ${{ fromJSON(toJSON(job)).workflow_repository }}
+          WORKFLOW_SHA: ${{ fromJSON(toJSON(job)).workflow_sha }}
+        run: |
+          set -euo pipefail
+          retry_root="${GITHUB_WORKSPACE}/.golusoris-retry"
+          trap 'rm -rf "$retry_root"' EXIT
+          if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
+            ! "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::called workflow revision identity is unavailable"
+            exit 1
+          fi
+          bash "$retry_root/scripts/ci/retry.sh" go install "github.com/joelanford/go-apidiff@${GO_COMPAT_TOOL_VERSION}"
       - name: Run apidiff vs previous tag (informational pre-1.0)
         env:
           APIDIFF_BASE_REF: ${{ inputs.apidiff-base-ref }}

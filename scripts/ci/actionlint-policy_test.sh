@@ -777,13 +777,8 @@ sed '/run: scripts\/ci\/go-modules.sh verify/d' \
 expect_failure_matching 'cache writer build does not verify every module before saving' \
 	check_go_cache_writer_contract "$cache_warm_negative"
 
-# The ci-go.yml mutations below edit the steps as written out.
-reusable_expanded="$suite_root/ci-go-expanded.yml"
-python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$repo_root/.github/workflows/ci-go.yml" \
-	>"$reusable_expanded"
-
 reusable_cache_reader_negative="$suite_root/ci-go-cache-reader-without-writer.yml"
-python3 - "$reusable_expanded" "$reusable_cache_reader_negative" <<'PY'
+python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_reader_negative" <<'PY'
 import pathlib
 import sys
 
@@ -797,7 +792,7 @@ expect_failure_matching 'reusable cache reader lint does not depend on build' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_reader_negative"
 
 reusable_cache_key_negative="$suite_root/ci-go-cache-key-drift.yml"
-python3 - "$reusable_expanded" "$reusable_cache_key_negative" <<'PY'
+python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_key_negative" <<'PY'
 import pathlib
 import sys
 
@@ -814,7 +809,7 @@ expect_failure_matching 'reusable setup-go cache users do not share one cache ke
 	check_reusable_go_cache_writer_contract "$reusable_cache_key_negative"
 
 reusable_cache_duplicate_negative="$suite_root/ci-go-cache-duplicate-setup.yml"
-python3 - "$reusable_expanded" "$reusable_cache_duplicate_negative" <<'PY'
+python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_duplicate_negative" <<'PY'
 import pathlib
 import sys
 
@@ -841,7 +836,7 @@ expect_failure_matching 'reusable setup-go cache user build is duplicated' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_duplicate_negative"
 
 reusable_cache_timeout_negative="$suite_root/ci-go-cache-writer-short-timeout.yml"
-python3 - "$reusable_expanded" "$reusable_cache_timeout_negative" <<'PY'
+python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_timeout_negative" <<'PY'
 import pathlib
 import sys
 
