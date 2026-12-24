@@ -7,15 +7,20 @@
 The result reads as if every aliased step and value were written where it is used. Forms read:
 a step (`- &name` alone, `- *name`) and a mapping value (`key: &name ...`, `key: *name`).
 Any other anchor or alias form, an alias with no earlier anchor and an anchor name used twice are
-errors. Block scalar text is copied as written. `steps: *name` stays for its own reader.
+errors. Block scalar text is copied as written. `steps: *name` stays for its own reader. The YAML
+parser of the actor policy reads the text before and after: a result with other content, or with an
+alias left in it, is an error, so a form this file misreads fails too.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess  # Only the parser's error types; the actor policy runs it. # nosec B404
 import sys
 from pathlib import Path
 from typing import NamedTuple
+
+import workflow_actor_policy
 
 NAME = r"([^\s\[\]{},]+)"
 KEY = r"[^\s:#&*\[{][^:#]*:"
@@ -29,6 +34,9 @@ BLOCK_SCALAR = re.compile(
     rf"^(?P<prefix>\s*(?:- +)*)(?P<key>{KEY}\s+)?(?:&{NAME}\s+)?[|>][-+0-9]*\s*(?:#.*)?$"
 )
 STEP_INDENT = 6
+# YAML writes every anchor and alias with one of these signs in front of its name.
+SIGN = re.compile(r"[&*]\S")
+CONTENT = ("path", "text", "key", "style")
 
 
 class Value(NamedTuple):
@@ -58,6 +66,7 @@ class Expander:
         self.values: dict[str, Value] = {}
         self.open: list[Open] = []
         self.names: set[str] = set()
+        self.kept = 0  # `steps: *name` lines left as they are
         self.dash = False
         self.scalar: int | None = None  # column that block scalar text stands behind
 
@@ -118,6 +127,7 @@ class Expander:
         elif not alias and OTHER_FORM.match(line):
             raise ValueError(f"anchor or alias form not read: {line.strip()}")
         else:
+            self.kept += bool(alias)
             self.out.append(line)
 
     def anchor(self, line: str, prefix: str, key: str, name: str, head: str) -> None:
@@ -169,11 +179,46 @@ def scalar_column(line: str) -> int | None:
     return len(prefix) if match.group("key") else max(prefix.rfind("-"), 0)
 
 
+def scalars(lines: list[str]) -> list[dict]:
+    """Return every key and value a YAML parser reads from the lines."""
+    document = workflow_actor_policy._parse_document("".join(f"{line}\n" for line in lines))
+    if document["error"]:
+        raise ValueError(document["error"])
+    return workflow_actor_policy._document_scalars(document)
+
+
+def content(items: list[dict]) -> list[list]:
+    """Return what the keys and values say, without where they stand."""
+    return [[item[field] for field in CONTENT] for item in items]
+
+
+def aliased_steps(items: list[dict]) -> int:
+    """Count the step lists that are one alias; refuse an alias anywhere else."""
+    whole: dict[tuple[str, ...], bool] = {}
+    for item in items:
+        path = item["path"]
+        if "steps" in path[:-1]:
+            steps = tuple(path[: path.index("steps") + 1])
+            if whole.setdefault(steps, item["alias"]) == item["alias"]:
+                continue
+        elif not item["alias"]:
+            continue
+        raise ValueError(f"alias not written out at {'.'.join(path)}")
+    return sum(whole.values())
+
+
 def expand(lines: list[str]) -> list[str]:
     """Return lines with every step and value alias written out."""
     expander = Expander()
     for line in lines:
         expander.read(line)
+    if not any(map(SIGN.search, lines)):
+        return expander.out
+    result = scalars(expander.out)
+    if content(result) != content(scalars(lines)):
+        raise ValueError("anchor or alias form not read: the expanded text has other content")
+    if aliased_steps(result) != expander.kept:
+        raise ValueError("alias not written out in a step list")
     return expander.out
 
 
@@ -190,7 +235,7 @@ def main(argv: list[str]) -> int:
         return 3
     try:
         text = expand_text(Path(argv[0]))
-    except (OSError, UnicodeDecodeError) as err:
+    except (OSError, UnicodeDecodeError, subprocess.SubprocessError) as err:
         sys.stderr.write(f"workflow_aliases: read: {err}\n")
         return 3
     except ValueError as err:

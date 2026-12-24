@@ -234,7 +234,8 @@ check_wiring() {
 	local name source workflows="$suite_root/expanded"
 	# Count steps as GitHub runs them: with every YAML alias written out.
 	rm -rf "$workflows" && mkdir -p "$workflows"
-	for source in "$1"/*.yml; do
+	for source in "$1"/*.yml "$1"/*.yaml; do
+		[[ -e "$source" ]] || continue
 		python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$source" >"$workflows/${source##*/}" || return 1
 	done
 	for name in ci portability release; do
@@ -347,6 +348,16 @@ expect_wiring_rejection() {
 }
 expect_wiring_rejection inline-cgo portability.yml \
 	's|uses: \./\.github/actions/install-cgo-libs|run: sudo apt-get install -y libudev-dev|'
+# GitHub runs .yaml workflows too.
+yaml_workflows="$suite_root/inline-cgo-yaml"
+mkdir -p "$yaml_workflows"
+cp -R "$repo_root/.github/workflows/." "$yaml_workflows/"
+check_wiring "$yaml_workflows"
+printf 'jobs:\n  a:\n    steps:\n      - run: sudo apt-get install -y libudev-dev\n' >"$yaml_workflows/extra.yaml"
+if check_wiring "$yaml_workflows" >/dev/null 2>&1; then
+	printf 'workflow wiring check accepted a .yaml workflow that inlines the cgo header list\n' >&2
+	exit 1
+fi
 expect_wiring_rejection sweep-without-cgo ci.yml \
 	'0,\|uses: \./\.github/actions/install-cgo-libs|s||run: "true"|'
 # shellcheck disable=SC2016 # Plant the literal caller-workspace path.
@@ -401,7 +412,7 @@ expect_identity_rejection conditional-narrowed 'build: identity check condition'
 expect_identity_rejection regex-loosened 'identity check step differs' \
 	'/"$WORKFLOW_SHA" =~/s/{40}/+/'
 # shellcheck disable=SC2016 # Plant against the literal runtime variable.
-expect_identity_rejection spectral-loosened 'spectral: no identity check step' \
+expect_identity_rejection spectral-loosened 'spectral: no pinned identity check step' \
 	'/"$sha" =~/s/{40}/+/'
 
 # A helper checkout added to the build job must not run when the identity check is skipped.
@@ -435,8 +446,17 @@ expect_extra_job_rejection step-shallow \
 expect_extra_job_rejection step-deep \
 	'extra:\n    steps:\n          - uses: >-\n              actions/checkout@v7\n            with:\n              repository: example/helper'
 expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}"
-expect_identity_rejection spectral-continues 'spectral: no identity check step' \
+expect_identity_rejection spectral-continues 'spectral: no pinned identity check step' \
 	's/^        id: workflow-source$/&\n        continue-on-error: true/'
+# The resolve step is pinned whole: a changed result or an early exit is a finding.
+# shellcheck disable=SC2016 # Plant against literal runtime variables.
+expect_identity_rejection spectral-other-output 'spectral: no pinned identity check step' \
+	'/printf .repository=/s/"$sha"/"main"/'
+# shellcheck disable=SC2016 # Plant against literal runtime variables.
+expect_identity_rejection spectral-overwritten 'spectral: no pinned identity check step' \
+	's/^          printf .repository=.*$/          sha=main\n&/'
+expect_identity_rejection spectral-early-exit 'spectral: no pinned identity check step' \
+	'/id: workflow-source$/,/set -euo pipefail/s/set -euo pipefail/&\n          exit 0/'
 # A condition continued on the next line is read whole, as GitHub reads it.
 expect_loose_helper_rejection helper-continued-condition build \
 	"        if: inputs.system-packages != ''\\n          || always()\\n"

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import workflow_actor_policy
-from workflow_aliases import expand
+from workflow_aliases import aliased_steps, expand, scalars
 
 STEPS = ["jobs:", "  a:", "    steps:"]
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
@@ -144,8 +144,42 @@ class WorkflowAliasesTest(unittest.TestCase):
             "        paths: ['**/*.go', \"*.md\"]",
             "        run: a && b 2>&1",
             "        if: ${{ a && b }}",
-            "        steps: *shared",
         ]
+        self.assertEqual(expand(lines), lines)
+
+    def test_alias_of_a_whole_step_list_is_kept(self) -> None:
+        """Boundary: `steps: *name` has its own reader; one that stands in for a step has none."""
+        lines = [*STEPS[:2], "    steps: &shared", "      - run: x", "  b:", "    steps: *shared"]
+        self.assertEqual(expand(lines), lines)
+
+    def test_misread_forms_are_refused(self) -> None:
+        """Negative: the parser finds what the line reader misread, so no wrong text comes out."""
+        step = [*STEPS, "      - run:"]
+        for lines in (
+            ["a: &p x", "b: &q [*p]", "c: *q"],
+            ["a: &p x", "b: [one,", "  *p]"],
+            ["a: &p x", "c#d: *p"],
+            ["a: &n x", "b: 'one", "  k: *n", "  two'"],
+            ["a: &x old", "b: !!str &x new", "c: *x"],
+            ["a: &x old", "b: !!str |", "  k: *x"],
+            ["a: &x |+", "  text", "", "", "b: *x"],
+            [*step, "         |", "         x", "      - &one", "        run: y", "      - *one"],
+            ["x: &one {run: y}", *step, "         |", "         x", "      - *one"],
+        ):
+            with self.subTest(lines), self.assertRaises(ValueError):
+                expand(lines)
+
+    def test_alias_left_beside_its_anchor_is_refused(self) -> None:
+        """Negative: text that parses the same is still refused when an alias stays in it."""
+        both = scalars([*STEPS, "      - &one", "        run: y", "      - *one"])
+        with self.assertRaisesRegex(ValueError, "not written out at jobs.a.steps"):
+            aliased_steps(both)
+        with self.assertRaisesRegex(ValueError, "not written out at b"):
+            aliased_steps(scalars(["a: &x one", "b: *x"]))
+
+    def test_block_mark_on_its_own_line_starts_text(self) -> None:
+        """Boundary: YAML reads an alias look-alike behind such a mark as text."""
+        lines = ["a: x", "b:", "  |", "  k: *x"]
         self.assertEqual(expand(lines), lines)
 
 

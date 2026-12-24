@@ -48,10 +48,25 @@ if [[ ! "$WORKFLOW_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ || \
 fi
 """,
 }
-SPECTRAL_CHECKS = (
-    'if [[ ! "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then',
-    'if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then',
-)
+SPECTRAL_STEP: dict[tuple[str, ...], str] = {
+    ("name",): "Resolve called workflow source",
+    ("id",): "workflow-source",
+    ("env",): NESTED,
+    ("env", "JOB_CONTEXT"): "${{ toJSON(job) }}",
+    ("run",): r"""set -euo pipefail
+repository="$(jq -r '.workflow_repository // ""' <<<"$JOB_CONTEXT")"
+sha="$(jq -r '.workflow_sha // ""' <<<"$JOB_CONTEXT")"
+if [[ ! "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "called workflow repository identity is unavailable" >&2
+  exit 1
+fi
+if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "called workflow revision identity is unavailable" >&2
+  exit 1
+fi
+printf 'repository=%s\nsha=%s\n' "$repository" "$sha" >> "$GITHUB_OUTPUT"
+""",
+}
 SHARED_REVISION = (CALLED % "repository", CALLED % "sha")
 SPECTRAL_REVISION = (
     "${{ steps.workflow-source.outputs.repository }}",
@@ -147,17 +162,9 @@ def check_shared(name: str, steps: list[Step], first_helper: int) -> str | None:
 
 def check_spectral(steps: list[Step], first_helper: int) -> str | None:
     """Return the finding for the job that resolves the identity in its own step."""
-    for step in steps[:first_helper]:
-        lines = step.get(("run",), "").splitlines()
-        if (
-            step.get(("id",)) == "workflow-source"
-            and step.get(("shell",), "bash") == "bash"
-            and not step.keys() & {("if",), ("continue-on-error",)}
-            and all(check in lines for check in SPECTRAL_CHECKS)
-            and lines.count("  exit 1") == len(SPECTRAL_CHECKS)
-        ):
-            return None
-    return "spectral: no identity check step in front of the helper checkout"
+    if SPECTRAL_STEP in steps[:first_helper]:
+        return None
+    return "spectral: no pinned identity check step in front of the helper checkout"
 
 
 def check_job(name: str, steps: list[Step], first_helper: int) -> str | None:
