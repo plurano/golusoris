@@ -11,23 +11,6 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 Small set of cryptographic primitives: argon2id password hashing, AES-GCM
 symmetric encryption, and secure-random helpers. Stateless functions work directly; `crypto.Module` provides configured hasher and encryptor helpers.
 
-## Key API
-
-| Symbol | Purpose |
-| --- | --- |
-| `HashPassword(plain)` | argon2id hash with `DefaultPasswordParams`, returns PHC string |
-| `HashPasswordWith(plain, *argon2id.Params)` | hash with custom params |
-| `VerifyPassword(plain, hash)` | returns `(match, needsRehash, err)` |
-| `DefaultPasswordParams` | argon2id defaults (64 MiB, t=3, p=2) at or above the OWASP minimum |
-| `Seal(key, plaintext)` | AES-GCM encrypt → `nonce‖ciphertext` |
-| `Open(key, sealed)` | AES-GCM decrypt |
-| `RandomBytes(n)` | n cryptographically-secure random bytes |
-| `SecureToken(n)` | hex-encoded random token (2n chars) over `RandomBytes` |
-| `NewPasswordHasher(maxConcurrent)` · `TryHash`/`Hash` | load-shed bounded argon2id; `TryHash` returns `ErrBusy` when saturated |
-| `NewEncryptor(key)` · `Seal`/`Open` | fixed-key encryptor (no per-call key) |
-| `Module` | fx-provides `*PasswordHasher` (`crypto.hasher.max_concurrent`, default GOMAXPROCS) + `*Encryptor` (`crypto.key`: required hex AES key) |
-| `ErrBusy` · `ErrShortCiphertext` | hasher saturated · `Open` input too short |
-
 ## Threat model / usage caveats
 
 - **Keys.** `Seal`/`Open` take raw 16/24/32-byte AES key — caller owns key
@@ -53,3 +36,10 @@ symmetric encryption, and secure-random helpers. Stateless functions work direct
 - Don't reuse a key+nonce pair, and don't reimplement nonce generation.
 - Don't compare password hashes with `==`; always use `VerifyPassword`.
 - Don't roll your own cipher mode here — if AES-GCM doesn't fit, raise ADR.
+
+## Rules behind the reference
+
+- `PasswordHasher.TryHash` returns `ErrBusy` when saturated: shed load, no unbounded wait. `Module` requires `crypto.key` (hex AES key).
+- `DefaultPasswordParams` stay at or above OWASP minimum.
+
+Key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.
