@@ -130,19 +130,19 @@ run_audit_container() {
 }
 
 # Validate before Docker, then apply waivers only to individual reported findings.
+# A scope drops the locks of other images, but never the lock of pip-audit, which runs in the release job.
 audit_locks() {
 	local root="$1" scope="${2-}" audit_home="$tiny_trainer_lock_tmp/audit"
-	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock)
+	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock) targets=("${LOCK_TARGETS[@]}")
 	local -a lock_args=()
 	local target lock ignores scripts status=0
 	if [[ -n "$scope" ]]; then
-		locks=("$scope/requirements.lock")
+		targets=("$scope")
 		lock_args=(--scoped)
-	else
-		for target in "${LOCK_TARGETS[@]}"; do
-			locks+=("$target/requirements.lock")
-		done
 	fi
+	for target in "${targets[@]}"; do
+		locks+=("$target/requirements.lock")
+	done
 	for lock in "${locks[@]}"; do
 		lock_args+=(--lock "$lock")
 	done
@@ -267,7 +267,7 @@ main() {
 }
 
 # Validate the target list and Dockerfiles before running the selected mode.
-# A scoped audit reads one lock only, so another image's Dockerfile cannot block it.
+# A scoped audit reads no Dockerfile, so another image's cannot block it.
 process_locks() {
 	local mode="$1" root="$2" failure="$3" scope="$4"
 	local index target python_version cutoff work version name
@@ -275,7 +275,7 @@ process_locks() {
 	local -a versions=()
 	if [[ -n "$scope" ]]; then
 		audit_locks "$root" "$scope" || return $?
-		printf 'tiny trainer locks: audit (%s only)\n' "$scope" || return 3
+		printf 'tiny trainer locks: audit (%s and pip-audit)\n' "$scope" || return 3
 		return 0
 	fi
 	for target in "${targets[@]}"; do

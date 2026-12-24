@@ -330,16 +330,20 @@ if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lo
 	fail_audit_case "boundary" "expected only the first lock, got $audit_status ($(cat "$audit_err"))"
 fi
 
-# A scoped audit scans one image lock, so findings in the other locks cannot block that image.
+# A scoped audit scans the locks of one image and of pip-audit, so findings in another image cannot block that image.
+scoped_calls() {
+	printf '%s\n' "$1/$audit_lock" "$1/$2"
+}
 assert_scoped_audit() {
 	local case_name="$1" lock="$2" expected="$3"
 	shift 3
 	audit_scope="${lock%/requirements.lock}" run_audit_case "$@"
-	if ((audit_status != expected)) || [[ "$(cat "$stub_call_log")" != "$stub_audit_src/$lock" ]]; then
+	if ((audit_status != expected)) || [[ "$(cat "$stub_call_log")" != "$(scoped_calls "$stub_audit_src" "$lock")" ]]; then
 		fail_audit_case "$case_name" "expected exit $expected for $lock, got $audit_status ($(cat "$stub_call_log" "$audit_err"))"
 	fi
 }
-assert_scoped_audit "scoped clean" "$sidecar_lock" 0 "$gemma_lock"$'\tCVE-gemma' "$audit_lock"$'\tCVE-first'
+assert_scoped_audit "scoped clean" "$sidecar_lock" 0 "$gemma_lock"$'\tCVE-gemma'
+assert_scoped_audit "scoped pip-audit finding" "$sidecar_lock" 1 "$audit_lock"$'\tCVE-first'
 assert_scoped_audit "scoped finding" "$sidecar_lock" 1 "$sidecar_lock"$'\tCVE-sidecar'
 assert_scoped_audit "scoped trainer" "$gemma_lock" 1 "$gemma_lock"$'\tCVE-gemma'
 
@@ -347,8 +351,8 @@ assert_scoped_audit "scoped trainer" "$gemma_lock" 1 "$gemma_lock"$'\tCVE-gemma'
 : >"$stub_call_log"
 : >"$stub_flagged_file"
 scoped_out="$(stub_audit_src="$repo_root" TMPDIR="$suite_root" main --audit "${sidecar_lock%/requirements.lock}")"
-if [[ "$(cat "$stub_call_log")" != "$repo_root/$sidecar_lock" ]] ||
-	[[ "$scoped_out" != *"tiny trainer locks: audit (${sidecar_lock%/requirements.lock} only)" ]]; then
+if [[ "$(cat "$stub_call_log")" != "$(scoped_calls "$repo_root" "$sidecar_lock")" ]] ||
+	[[ "$scoped_out" != *"tiny trainer locks: audit (${sidecar_lock%/requirements.lock} and pip-audit)" ]]; then
 	fail_audit_case "main scoped" "got $(cat "$stub_call_log"): $scoped_out"
 fi
 
@@ -356,7 +360,7 @@ fi
 tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
 : >"$stub_call_log"
 if ! process_locks --audit "$stub_audit_src" 3 "${sidecar_lock%/requirements.lock}" >"$audit_out" 2>"$audit_err" ||
-	[[ "$(cat "$stub_call_log")" != "$stub_audit_src/$sidecar_lock" ]]; then
+	[[ "$(cat "$stub_call_log")" != "$(scoped_calls "$stub_audit_src" "$sidecar_lock")" ]]; then
 	fail_audit_case "scoped without Dockerfiles" "got $(cat "$stub_call_log" "$audit_err")"
 fi
 printf '%s\n' "$sidecar_lock"$'\tCVE-sidecar' >"$stub_flagged_file"

@@ -50,15 +50,21 @@ check_go_package_exception() {
 # shellcheck source=scripts/ci/pillow-vex-exception.sh
 . "$repo_root/scripts/ci/pillow-vex-exception.sh"
 
+# Set refusal_status to the exit code that a case requires; any failure passes without it.
 expect_refusal() {
-	local want="$1" check="$2" output
+	local want="$1" check="$2" output status=0
 	shift 2
-	if output="$("$check" "$@" 2>&1)"; then
+	output="$("$check" "$@" 2>&1)" || status=$?
+	if ((status == 0)); then
 		printf 'OpenVEX policy accepted a case it must refuse: %s\n' "$want" >&2
 		exit 1
 	fi
 	if [[ "$output" != *"$want"* ]]; then
 		printf 'OpenVEX policy refused for another reason: got "%s", want "%s"\n' "$output" "$want" >&2
+		exit 1
+	fi
+	if ((status != ${refusal_status:-$status})); then
+		printf 'OpenVEX policy refused "%s" with exit %d, want %d\n' "$want" "$status" "$refusal_status" >&2
 		exit 1
 	fi
 }
@@ -116,8 +122,8 @@ JSON
 	cp "$pillow_vex" "$tree/.trivy/openvex.json"
 	bash "$tree/scripts/ci/pillow-vex-exception.sh" >/dev/null
 	git -C "$tree" add example.py
-	expect_refusal 'GHSA-fixture exception is stale: example.py' bash "$tree/scripts/ci/pillow-vex-exception.sh"
-	expect_refusal 'GHSA-fixture exception is stale: example.py' check_pillow_exception "$pillow_vex" "$tree"
+	refusal_status=1 expect_refusal 'GHSA-fixture exception is stale: example.py' bash "$tree/scripts/ci/pillow-vex-exception.sh"
+	refusal_status=1 expect_refusal 'GHSA-fixture exception is stale: example.py' check_pillow_exception "$pillow_vex" "$tree"
 
 	jq '.statements[0].products[0]["@id"] = "pkg:pypi/pillow-helper@1"' "$pillow_vex" >"$fixture_dir/no-pillow.json"
 	check_pillow_exception "$fixture_dir/no-pillow.json" "$tree"
@@ -131,7 +137,11 @@ JSON
 
 	# Stop Git discovering a parent repository when TMPDIR is inside a worktree.
 	printf 'gitdir: missing\n' >"$fixture_dir/.git"
-	expect_refusal 'git grep failed' check_pillow_exception "$pillow_vex" "$fixture_dir"
+	refusal_status=3 expect_refusal 'git grep failed' check_pillow_exception "$pillow_vex" "$fixture_dir"
+	printf '{' >"$fixture_dir/broken.json"
+	refusal_status=3 expect_refusal 'jq: ' check_pillow_exception "$fixture_dir/broken.json" "$tree"
+	jq 'del(.statements[0].vulnerability.name)' "$pillow_vex" >"$fixture_dir/unnamed.json"
+	refusal_status=3 expect_refusal 'has no advisory ID' check_pillow_exception "$fixture_dir/unnamed.json" "$tree"
 )
 
 write_fake() {
