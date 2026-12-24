@@ -61,6 +61,6 @@ can run both), but neither depends on other.
 
 ## Rules behind the reference
 
-- `New` builds `Registration` without connecting; connection only on `Stub.Start` / `.Run`. Unit tests use `fakeStub`, never real containerd socket.
+- `New` builds `Registration` without connecting; connection only on `Stub.Start` / `.Run`. Unit tests use `fakeStub`, never open real containerd socket.
 
 Key surface and testing: [REFERENCE.md](REFERENCE.md). Read before changing this package.
