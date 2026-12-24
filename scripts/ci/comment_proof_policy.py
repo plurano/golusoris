@@ -120,6 +120,8 @@ def package_tests(directory: Path) -> frozenset[str]:
     """Return the Test functions in directory that go test can run."""
     found: set[str] = set()
     for path in directory.glob("*_test.go"):
+        if path.is_symlink():  # Its target may lie outside the checkout.
+            continue
         source = path.read_text(encoding="utf-8-sig")
         if path.name.startswith(("_", ".")) or any(map(NEVER_BUILT.fullmatch, header_comments(source))):
             continue

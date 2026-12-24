@@ -255,6 +255,18 @@ class CommentProofPolicyTest(TestCase):
                 self.check(f"// gobot v2.6.0 does this ({test})", code)
                 (self.root / name).unlink()
 
+    def test_linked_proof_is_skipped(self) -> None:
+        """Take no proof from a linked test file, and do not fail on a link without a target."""
+        outside = self.root.parent / "outside.txt"
+        outside.write_text("package app\n\nfunc TestLinked(t *testing.T) {}\n", encoding="utf-8")
+        try:
+            (self.root / "linked_test.go").symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"symlinks unsupported: {error}")
+        self.check("// gobot v2.6.0 does this (TestLinked)", 1)
+        outside.unlink()
+        self.check("// gobot v2.6.0 does this (TestLinked)", 1)
+
     def test_nearest_module(self) -> None:
         """Read the requirements of the nested module, not those of the root."""
         self.write("sub/go.mod", "module example.test/sub\n\ngo 1.27\n")
