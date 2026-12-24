@@ -26,6 +26,7 @@ Registry credential chain behind `container/registry`'s injectable `authn.Keycha
 
 ## Rules behind the reference
 
+- Rejected, do not swap in: ggcr `google.Keychain` (silent anonymous fallback) and `k8schain`, `amazon-ecr-credential-helper`, `cloud.google.com/go/auth`, `docker-credential-acr-env`.
 - `StaticFiles`: secret files re-read per lookup (rotation), 64 KiB cap. Chain order: static -> cloud (cached) -> `authn.DefaultKeychain`; first match wins.
 - Cloud host patterns stay disjoint: fx value-group order carries no meaning.
 - Don't use ggcr `google.Keychain`: silent anonymous fallback, first resolution cached forever, execs `gcloud`.

@@ -39,8 +39,7 @@ symmetric encryption, and secure-random helpers. Stateless functions work direct
 
 ## Rules behind the reference
 
-- `crypto.key` required (hex AES key) by `Module`.
-- `PasswordHasher.TryHash` returns `ErrBusy` when saturated: shed load, no unbounded wait. `crypto.key` = required hex AES key.
+- `PasswordHasher.TryHash` returns `ErrBusy` when saturated: shed load, no unbounded wait. `Module` requires `crypto.key` (hex AES key).
 - `DefaultPasswordParams` stay at or above OWASP minimum.
 
 Key API: [REFERENCE.md](REFERENCE.md). Read before changing this package.

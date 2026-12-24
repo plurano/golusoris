@@ -25,6 +25,6 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 ## Rules behind the reference
 
-- RBAC: `Key Vault Crypto User` on key (Managed HSM: `Managed HSM Crypto User`), no more.
+- RBAC on key: `Key Vault Crypto User` (needed: keys/read + keys/sign/action); Managed HSM: `Managed HSM Crypto User`.
 
 API, RBAC and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

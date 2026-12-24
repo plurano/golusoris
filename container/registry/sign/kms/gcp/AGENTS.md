@@ -28,6 +28,6 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 ## Rules behind the reference
 
-- IAM: `roles/cloudkms.signerVerifier` on key, no more. `https` endpoint with private CA needs `Transport`.
+- IAM on key: `roles/cloudkms.signerVerifier`, or only `cloudkms.cryptoKeyVersions.useToSign` + `cloudkms.cryptoKeyVersions.viewPublicKey`. `https` endpoint with private CA needs `Transport`.
 
 API, IAM and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

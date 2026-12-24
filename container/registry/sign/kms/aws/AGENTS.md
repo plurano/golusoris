@@ -27,6 +27,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 ## Rules behind the reference
 
-- IAM: `kms:GetPublicKey` + `kms:Sign` on one key, no more.
+- IAM on key: `kms:GetPublicKey` + `kms:Sign`.
+- `RyukImage` in lockstep with root `internal/testimages` (`TestRyukMatchesRootPin`).
 
 API, IAM policy and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.
