@@ -47,25 +47,8 @@ check_go_package_exception() {
 	check_expiry "$vex" "$product" "$package" "$today"
 }
 
-# The Pillow exception relies on tracked Python code never referencing ImageMath.
-check_pillow_exception() {
-	local vex="$1" root="$2" ids files status=0
-	ids="$(jq -er '
-		[.statements[] | select(.status == "not_affected" and
-			any(.products[]; .["@id"] | test("^pkg:pypi/pillow(@|$)"; "i")))
-			| .vulnerability.name // error("OpenVEX Pillow statement has no advisory ID")] | join(", ")
-	' "$vex")" || return 1
-	if [[ -z "$ids" ]]; then
-		return 0
-	fi
-	files="$(git -C "$root" grep -l -w -F -e ImageMath -e _imagingmath -- '*.py' '*.pyi')" || status=$?
-	case "$status" in
-		0) printf 'OpenVEX %s exception is stale: %s references ImageMath or _imagingmath\n' "$ids" "$files" >&2 ;;
-		1) return 0 ;;
-		*) printf 'OpenVEX %s git grep failed (exit %d)\n' "$ids" "$status" >&2 ;;
-	esac
-	return 1
-}
+# shellcheck source=scripts/ci/pillow-vex-exception.sh
+. "$repo_root/scripts/ci/pillow-vex-exception.sh"
 
 expect_refusal() {
 	local want="$1" check="$2" output

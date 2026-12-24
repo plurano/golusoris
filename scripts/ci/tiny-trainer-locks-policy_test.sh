@@ -263,7 +263,7 @@ run_audit_case() {
 		printf '%s\n' '{"dependencies":[{"name":"pip-audit","version":"1","vulns":[]}],"fixes":[]}' \
 			>"$tiny_trainer_lock_tmp/audit/reports/0.json"
 	fi
-	audit_locks "$stub_audit_src" >"$audit_out" 2>"$audit_err" || audit_status=$?
+	audit_locks "$stub_audit_src" "${audit_scope:-}" >"$audit_out" 2>"$audit_err" || audit_status=$?
 	if [[ -s "$stub_ignore_log" ]]; then
 		fail_audit_case "arguments" "unexpected --ignore-vuln: $(cat "$stub_ignore_log")"
 	fi
@@ -330,6 +330,43 @@ if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lo
 	fail_audit_case "boundary" "expected only the first lock, got $audit_status ($(cat "$audit_err"))"
 fi
 
+# A scoped audit scans one image lock, so findings in the other locks cannot block that image.
+assert_scoped_audit() {
+	local case_name="$1" lock="$2" expected="$3"
+	shift 3
+	audit_scope="${lock%/requirements.lock}" run_audit_case "$@"
+	if ((audit_status != expected)) || [[ "$(cat "$stub_call_log")" != "$stub_audit_src/$lock" ]]; then
+		fail_audit_case "$case_name" "expected exit $expected for $lock, got $audit_status ($(cat "$stub_call_log" "$audit_err"))"
+	fi
+}
+assert_scoped_audit "scoped clean" "$sidecar_lock" 0 "$gemma_lock"$'\tCVE-gemma' "$audit_lock"$'\tCVE-first'
+assert_scoped_audit "scoped finding" "$sidecar_lock" 1 "$sidecar_lock"$'\tCVE-sidecar'
+assert_scoped_audit "scoped trainer" "$gemma_lock" 1 "$gemma_lock"$'\tCVE-gemma'
+
+# main passes the scope on and names it.
+: >"$stub_call_log"
+: >"$stub_flagged_file"
+scoped_out="$(stub_audit_src="$repo_root" TMPDIR="$suite_root" main --audit "${sidecar_lock%/requirements.lock}")"
+if [[ "$(cat "$stub_call_log")" != "$repo_root/$sidecar_lock" ]] ||
+	[[ "$scoped_out" != *"tiny trainer locks: audit (${sidecar_lock%/requirements.lock} only)" ]]; then
+	fail_audit_case "main scoped" "got $(cat "$stub_call_log"): $scoped_out"
+fi
+
+# Expect usage and exit 2 before Docker starts.
+assert_usage_refused() {
+	local status=0
+	: >"$stub_docker_args"
+	TMPDIR="$suite_root" main "$@" >"$audit_out" 2>"$audit_err" || status=$?
+	if ((status != 2)) || [[ -s "$stub_docker_args" ]] || ! grep -q '^usage: ' "$audit_err"; then
+		fail_audit_case "usage $*" "expected exit 2 before Docker, got $status ($(cat "$audit_err"))"
+	fi
+}
+assert_usage_refused --audit ai/tiny/trainers/unknown
+assert_usage_refused --audit ''
+assert_usage_refused --audit ai/tiny/trainers/gemma ai/tiny/trainers/litert
+assert_usage_refused --check ai/tiny/trainers/gemma
+assert_usage_refused --bogus
+
 # Write a VEX file whose only statement covers pillow 13.0.0 and expires on $1.
 write_pillow_vex() {
 	cat >"$stub_vex" <<EOF
@@ -386,6 +423,7 @@ fi
 assert_four_audited_locks "second advisory"
 
 write_pillow_vex 2000-01-01
+assert_scoped_audit "expired waiver of another image" "$gemma_lock" 0
 assert_vex_refused "GHSA-rr9w-vmjp-9cg9 expired on 2000-01-01"
 write_pillow_vex 2099-12-31
 printf 'pillow==13.1.0\n' >"$stub_audit_src/$sidecar_lock"
@@ -398,21 +436,23 @@ workflow_job() {
 	awk -v job="  $2:" '/^  [^ #]/ { on = ($0 == job) } on' "$1"
 }
 
-audit_run=$'        shell: bash\n        run: bash scripts/ci/tiny-trainer-locks.sh --audit\n\n'
-contracts_audit=$'      - name: Audit hash-locked dependencies\n'"$audit_run"
-publish_audit=$'      - name: Audit hash-locked dependencies before publishing\n'"$audit_run"
+audit_run=$'        shell: bash\n        run: bash scripts/ci/tiny-trainer-locks.sh --audit'
+contracts_if=$'        if: github.event_name != \'push\' && !inputs.publish\n'
+publish_if=$'        if: steps.existing.outputs.exists != \'true\'\n'
+contracts_audit_head=$'      - name: Audit hash-locked dependencies\n'"$contracts_if$audit_run"
+publish_audit_head=$'      - name: Audit hash-locked dependencies before publishing\n'"$publish_if$audit_run"
 publish_build=$'      - name: Build and push multi-arch candidate by digest\n'
 
-# Matching the whole step leaves no room for a condition or an ignored failure.
+# Matching the whole step leaves no room for another condition, another scope or an ignored failure.
 check_workflow_audits() {
 	local contracts publish
 	# The sentinel keeps the blank line that ends the job.
 	contracts="$(workflow_job "$1" contracts && printf x)"
 	publish="$(workflow_job "$1" publish && printf x)"
 	if [[ "$contracts" != *"$contracts_audit"* ]]; then
-		printf 'contracts must run the plain audit step\n'
+		printf 'contracts must run the exact audit step\n'
 	elif [[ "$publish" != *"$publish_audit$publish_build"* ]]; then
-		printf 'publish must run the plain audit step directly before the push\n'
+		printf 'publish must run the exact audit step directly before the push\n'
 	elif [[ "${publish%%"$publish_audit"*}" == *'uses: docker/build-push-action@'* ]]; then
 		printf 'publish must not push before the audit\n'
 	elif grep -Eq '^    continue-on-error:' <<<"$contracts$publish"; then
@@ -446,23 +486,34 @@ EOF
 
 for name in tiny-litert-sidecar-image tiny-trainer-images; do
 	workflow="$repo_root/.github/workflows/$name.yml"
+	# shellcheck disable=SC2016 # The workflow expression stays literal.
+	contracts_scope='' publish_scope=' "ai/tiny/trainers/${{ matrix.trainer }}"'
+	if [[ "$name" == tiny-litert-sidecar-image ]]; then
+		contracts_scope=" ${sidecar_lock%/requirements.lock}"
+		publish_scope="$contracts_scope"
+	fi
+	contracts_audit="$contracts_audit_head$contracts_scope"$'\n\n'
+	publish_audit="$publish_audit_head$publish_scope"$'\n\n'
 	refusal="$(check_workflow_audits "$workflow")"
 	if [[ -n "$refusal" ]]; then
 		printf '%s: %s\n' "$workflow" "$refusal" >&2
 		exit 1
 	fi
-	refusal='publish must run the plain audit step directly before the push'
+	refusal='publish must run the exact audit step directly before the push'
 	step="${publish_audit%$'\n'}"
 	assert_workflow_refused "$workflow" "$publish_audit" '' "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit$publish_build" "$publish_build$publish_audit" "$refusal"
 	assert_workflow_refused "$workflow" "$step" "$step"$'        continue-on-error: true\n' "$refusal"
-	assert_workflow_refused "$workflow" "$step" "$step"$'        if: false\n' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit" "${publish_audit/"$publish_if"/}" "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit" "$publish_audit_head"$' ai/tiny/other\n\n' "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit" \
 		$'      - uses: docker/build-push-action@v0\n\n'"$publish_audit" 'publish must not push before the audit'
 	step="${contracts_audit%$'\n'}"
-	refusal='contracts must run the plain audit step'
+	refusal='contracts must run the exact audit step'
 	assert_workflow_refused "$workflow" "$contracts_audit" '' "$refusal"
-	assert_workflow_refused "$workflow" "$step" "$step"$'        if: false\n' "$refusal"
+	assert_workflow_refused "$workflow" "$step" "$step"$'        continue-on-error: true\n' "$refusal"
+	assert_workflow_refused "$workflow" "$contracts_audit" "${contracts_audit/"$contracts_if"/}" "$refusal"
+	assert_workflow_refused "$workflow" "$contracts_audit" "$contracts_audit_head"$' ai/tiny/other\n\n' "$refusal"
 	assert_workflow_refused "$workflow" $'\n  contracts:\n' $'\n  contracts:\n    if: false\n' \
 		'contracts must not be conditional'
 	for job in contracts publish; do

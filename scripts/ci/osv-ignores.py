@@ -378,12 +378,17 @@ def read_lock_pins(root: Path, locks: list[str]) -> LockPins:
     return pins
 
 
-def pinned_product(name: str, purl: str, pins: LockPins) -> tuple[str, str]:
-    """Require each product to match at least one audited lock."""
+def product_pin(name: str, purl: str) -> tuple[str, str]:
+    """Read the exact pin that a PyPI product names."""
     match = PYPI_PRODUCT.fullmatch(purl.removeprefix(PYPI_PREFIX))
     if not match:
         raise CheckError(f"VEX statement {name} requires an exact version: {purl}")
-    package, version = normalize_name(match[1]), match[2]
+    return normalize_name(match[1]), match[2]
+
+
+def pinned_product(name: str, purl: str, pins: LockPins) -> tuple[str, str]:
+    """Require each product to match at least one audited lock."""
+    package, version = product_pin(name, purl)
     if (package, version) not in pins:
         raise CheckError(f"stale VEX statement {name}: no lock pins {package}=={version}")
     return package, version
@@ -400,7 +405,12 @@ def pip_advisory_id(stmt: dict[str, Any], today: datetime.date) -> str:
 
 
 def pip_waivers(
-    statements: list[dict[str, Any]], locks: list[str], pins: LockPins, today: datetime.date
+    statements: list[dict[str, Any]],
+    locks: list[str],
+    pins: LockPins,
+    today: datetime.date,
+    *,
+    scoped: bool = False,
 ) -> Waivers:
     """Preserve lock, statement and product order while merging duplicate rows."""
     waivers: Waivers = {lock: {} for lock in locks}
@@ -408,6 +418,9 @@ def pip_waivers(
         if stmt["status"] != "not_affected":
             continue
         products = [p["@id"] for p in stmt["products"] if p["@id"].startswith(PYPI_PREFIX)]
+        if scoped:
+            name = stmt["vulnerability"]["name"]
+            products = [purl for purl in products if product_pin(name, purl) in pins]
         if not products:
             continue
         advisory = pip_advisory_id(stmt, today)
@@ -524,7 +537,7 @@ def run_pip(root: Path, args: argparse.Namespace) -> int:
         raise CheckError("pip-verdict requires --lock and --reports")
     statements = read_statements(root)
     pins = read_lock_pins(root, args.lock)
-    waivers = pip_waivers(statements, args.lock, pins, args.today)
+    waivers = pip_waivers(statements, args.lock, pins, args.today, scoped=args.scoped)
     if args.command == "pip-verdict":
         return pip_verdict(args.reports, args.lock, pins, waivers)
     for lock, rows in waivers.items():
@@ -825,6 +838,27 @@ def check_pip_case(
     return check_cli_case(repo, args, expected, error)
 
 
+def check_scoped_cases(repo: Path, data: dict[str, Any]) -> list[str]:
+    """A waiver for another lock must not matter, while one for this lock stays strict."""
+    args = ["pip-ignores", "--today", "2099-12-31", "--lock", "first.lock"]
+    rows = "first.lock\tfoo-bar\t1.20\tCVE-first\nfirst.lock\ta\t1\tPYSEC-second\n"
+    failures = check_cli_case(repo, args, error="no lock pins foo-bar==1.2.3")
+    failures.extend(check_cli_case(repo, [*args, "--scoped"], rows))
+    for name, expected, error in (
+        ("GHSA-fixture", rows, ""),
+        ("CVE-first", "", "CVE-first expired on 2000-01-01"),
+    ):
+        statements = [
+            stmt | {"status_notes": "expires: 2000-01-01"}
+            if stmt["vulnerability"]["name"] == name
+            else stmt
+            for stmt in data["statements"]
+        ]
+        (repo / VEX_PATH).write_text(json.dumps({"statements": statements}), encoding="utf-8")
+        failures.extend(check_cli_case(repo, [*args, "--scoped"], expected, error))
+    return failures
+
+
 def pip_refusal_cases(stmt: dict[str, Any]) -> list[tuple[str, str]]:
     """Plant a bad statement after a good one to detect partial output."""
     plants = [
@@ -889,6 +923,8 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
         "second.lock\tc\t3\tPYSEC-second\nsecond.lock\td\t4\tPYSEC-second\n"
     )
     failures.extend(check_pip_case(repo, expected, lock="./first.lock"))
+    failures.extend(check_scoped_cases(repo, data))
+    vex.write_text(json.dumps(data), encoding="utf-8")
     failures.extend(check_drift(repo, today=test_today))
     data["statements"][-1]["status_notes"] = "expires: 2099-12-31 junk"
     vex.write_text(json.dumps(data), encoding="utf-8")
@@ -909,7 +945,7 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     vex.unlink()
     failures.extend(check_pip_case(repo, error="OpenVEX file not found"))
     vex.write_text(original, encoding="utf-8")
-    return failures, len(cases) + 9, 3
+    return failures, len(cases) + 11, 5
 
 
 def pip_report_plants(dep: dict[str, Any], vuln: dict[str, Any]) -> list[str]:
@@ -1129,6 +1165,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reports", type=Path, help="Directory of numbered pip-audit reports")
     parser.add_argument(
         "--lock", action="append", default=[], help="Lock relative to root (repeatable)"
+    )
+    parser.add_argument(
+        "--scoped", action="store_true", help="Skip waivers for pins that no --lock contains"
     )
     parser.add_argument(
         "--root", type=Path, default=Path(__file__).resolve().parents[2]

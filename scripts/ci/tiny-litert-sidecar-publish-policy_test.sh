@@ -76,17 +76,14 @@ check_manifest_identity() {
 	fi
 }
 
-# A waiver can expire between merge and publication.
-check_contracts_audit() {
-	local path="$1"
-	if ! awk '
-		/^  [a-z0-9_-]+:/ { contracts = ($0 == "  contracts:"); audit = 0 }
-		contracts && /^      - / { audit = ($0 == "      - name: Audit hash-locked dependencies") }
-		audit && /^        (if|continue-on-error):/ { guarded = 1 }
-		audit && $0 == "        run: bash scripts/ci/tiny-trainer-locks.sh --audit" { runs++ }
-		END { exit (runs != 1 || guarded) }
-	' "$path"; then
-		printf '%s contracts must audit hash-locked dependencies unconditionally\n' "$path" >&2
+# The Pillow waiver holds only while tracked Python avoids ImageMath, so the released revision is checked.
+# tiny-trainer-locks-policy_test.sh covers the audit steps and the job-level conditions.
+check_contracts_pillow() {
+	local path="$1" contracts
+	local step=$'      - name: Check the Pillow exception against tracked Python code\n        shell: bash\n        run: bash scripts/ci/pillow-vex-exception.sh\n\n'
+	contracts="$(awk '/^  [^ #]/ { on = ($0 == "  contracts:") } on' "$path" && printf x)"
+	if [[ "$contracts" != *"$step"* ]]; then
+		printf '%s contracts must check the Pillow exception unconditionally\n' "$path" >&2
 		return 1
 	fi
 }
@@ -169,7 +166,7 @@ check_workflow() {
 	local path="$1" step
 	check_workflow_literals "$path" || return 1
 	check_publish_job_shape "$path" || return 1
-	check_contracts_audit "$path" || return 1
+	check_contracts_pillow "$path" || return 1
 	check_step_order "$path" \
 		"Select candidate digest" "Smoke exact publish candidate" \
 		"Verify release identity of every platform" "Tag verified candidate" \
@@ -257,13 +254,15 @@ without_contracts="$suite_root/without-contracts.yml"
 sed 's/needs: \[contracts, publish-policy\]/needs: [publish-policy]/' "$workflow" >"$without_contracts"
 expect_failure_msg 'publish must need contracts' check_workflow "$without_contracts"
 
-without_audit="$suite_root/without-audit.yml"
-sed '/tiny-trainer-locks.sh --audit/d' "$workflow" >"$without_audit"
-expect_failure_msg 'contracts must audit' check_workflow "$without_audit"
+without_pillow="$suite_root/without-pillow.yml"
+sed '/pillow-vex-exception.sh/d' "$workflow" >"$without_pillow"
+expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$without_pillow"
 
-conditional_audit="$suite_root/conditional-audit.yml"
-sed '/name: Audit hash-locked dependencies/a\        if: false' "$workflow" >"$conditional_audit"
-expect_failure_msg 'contracts must audit' check_workflow "$conditional_audit"
+for key in 'if: false' 'continue-on-error: true'; do
+	conditional_pillow="$suite_root/conditional-pillow.yml"
+	sed "/pillow-vex-exception.sh/a\\        $key" "$workflow" >"$conditional_pillow"
+	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
+done
 
 without_environment="$suite_root/without-environment.yml"
 sed '/environment: tiny-litert-sidecar-publish/d' "$workflow" >"$without_environment"
