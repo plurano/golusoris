@@ -72,7 +72,7 @@ class Expander:
         while self.open and indent <= self.open[-1].indent:
             anchor = self.open.pop()
             body = self.out[anchor.start :]
-            while body and (not body[-1].strip() or body[-1].lstrip().startswith("#")):
+            while body and after_body(body[-1], anchor.indent):
                 body.pop()
             if anchor.head is None:
                 self.steps[anchor.name] = body
@@ -143,12 +143,21 @@ class Expander:
         if in_scalar or not line.strip() or line.lstrip().startswith("#"):
             self.out.append(line)
             return
+        if self.open and self.open[-1].head is not None and indent == self.open[-1].indent:
+            if line.lstrip().startswith("-"):
+                raise ValueError(f"list at the column of its anchored key not read: {line.strip()}")
         self.close(indent)
         if self.dash:
             line = self.first_key(line, indent)
         self.scalar = scalar_column(line)
         if not self.step(line):
             self.value(line)
+
+
+def after_body(line: str, indent: int) -> bool:
+    """Report whether a line behind an anchored value is blank or a comment outside that value."""
+    text = line.lstrip(" ")
+    return not text or (text.startswith("#") and len(line) - len(text) <= indent)
 
 
 def scalar_column(line: str) -> int | None:

@@ -7,10 +7,22 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
+import workflow_actor_policy
 from workflow_aliases import expand
 
 STEPS = ["jobs:", "  a:", "    steps:"]
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
+
+def parsed(lines: list[str]) -> list[tuple]:
+    """Return what a YAML parser reads from the lines: every key and value with path and style."""
+    document = workflow_actor_policy._parse_document("".join(f"{line}\n" for line in lines))
+    if document["error"]:
+        raise ValueError(document["error"])
+    fields = ("path", "text", "key", "style")
+    return [tuple(map(str, map(item.get, fields))) for item in document["scalars"]]
 
 
 class WorkflowAliasesTest(unittest.TestCase):
@@ -49,6 +61,34 @@ class WorkflowAliasesTest(unittest.TestCase):
         ]
         moved = ["    env:", "      A: one", "    name: first", "      second"]
         self.assertEqual(expand(lines)[-4:], moved)
+
+    def test_every_workflow_parses_the_same_after_expansion(self) -> None:
+        """Positive: a YAML parser reads the same content before and after, for each real file."""
+        files = sorted(WORKFLOWS.glob("*.y*ml"))
+        self.assertGreater(len(files), 1)
+        for path in files:
+            with self.subTest(path.name):
+                lines = path.read_text(encoding="utf-8").splitlines()
+                self.assertEqual(parsed(expand(lines)), parsed(lines))
+
+    def test_parsed_comparison_sees_a_lost_value(self) -> None:
+        """Negative: the comparison above fails when expansion drops an anchored value."""
+        lines = ["a: &n", "  - x", "b: *n"]
+        self.assertEqual(parsed(expand(lines)), parsed(lines))
+        self.assertNotEqual(parsed(["a:", "  - x", "b:"]), parsed(lines))
+
+    def test_list_at_the_column_of_its_anchored_key_is_refused(self) -> None:
+        """Negative: YAML allows this form; reading it as an empty value would lose the list."""
+        for lines in (["a: &n", "- x"], ["s:", "  - needs: &n # why", "    - x"]):
+            with self.subTest(lines), self.assertRaisesRegex(ValueError, "column of its anchored"):
+                expand(lines)
+        self.assertEqual(expand(["s:", "  - a: &n x", "  - b: *n"]), ["s:", "  - a: x", "  - b: x"])
+
+    def test_last_comment_of_block_text_is_kept(self) -> None:
+        """Boundary: a `#` line inside anchored block text is text, one outside is a comment."""
+        lines = ["a: &n |", "  echo", "  # last", "# outside", "b: *n"]
+        self.assertEqual(expand(lines)[-3:], ["b: |", "  echo", "  # last"])
+        self.assertEqual(parsed(expand(lines)), parsed(lines))
 
     def test_unknown_aliases_are_refused(self) -> None:
         """Negative: a step or value alias needs an earlier anchor of its own kind."""

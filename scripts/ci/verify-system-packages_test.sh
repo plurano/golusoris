@@ -419,24 +419,33 @@ expect_loose_helper_rejection helper-other-condition build '        if: matrix.p
 expect_loose_helper_rejection helper-always-unconditional-job vuln '        if: always()\n'
 expect_loose_helper_rejection helper-always-spectral spectral "        if: \${{ !cancelled() }}\\n"
 
-# Forms the job and step reader does not know are errors, never silently skipped.
+# Every form YAML allows for a job or step is read, so none hides a helper checkout.
 expect_extra_job_rejection() {
-	expect_identity_rejection "$1" "$2" "\$a\\  $3"
+	expect_identity_rejection "$1" 'extra: helper checkout in a job with no identity rule' "\$a\\  $2"
 }
-expect_extra_job_rejection job-key-comment 'extra: helper checkout in a job with no identity rule' \
-	'extra: # new job\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          repository: example/helper'
-expect_extra_job_rejection job-key-quoted 'extra: helper checkout in a job with no identity rule' \
-	'"extra":\n    steps:\n      - uses: actions/checkout@v7\n        with: {repository: example/helper}'
-expect_extra_job_rejection job-key-flow 'job form not read: extra: {}' 'extra: {}'
-expect_extra_job_rejection steps-flow 'job key form not read: steps: []' 'extra:\n    steps: []'
-expect_extra_job_rejection step-flow 'step form not read: - {uses' \
-	'extra:\n    steps:\n      - {uses: actions/checkout@v7}'
-expect_extra_job_rejection step-shallow 'job key form not read: - uses' \
-	'extra:\n    steps:\n    - uses: actions/checkout@v7'
-expect_extra_job_rejection uses-quoted 'uses form not read' \
-	'extra:\n    steps:\n      - uses: "actions/checkout@v7"'
-expect_identity_rejection jobs-quoted 'jobs form not read' 's/^jobs:$/"jobs":/'
+readonly helper_step='uses: actions/checkout@v7\n        with:\n          repository: example/helper'
+expect_extra_job_rejection job-key-comment "extra: # new job\\n    steps:\\n      - $helper_step"
+expect_extra_job_rejection job-key-quoted "\"extra\":\\n    steps:\\n      - $helper_step"
+expect_extra_job_rejection job-key-flow \
+	'extra: {steps: [{uses: actions/checkout@v7, with: {repository: example/helper}}]}'
+expect_extra_job_rejection step-flow \
+	'extra:\n    steps:\n      - {"uses": "Actions/Checkout@v7", with: {REPOSITORY: example/helper}}'
+expect_extra_job_rejection step-shallow \
+	'extra:\n    steps:\n    - uses: actions/checkout@v7\n      with:\n        repository: example/helper'
+expect_extra_job_rejection step-deep \
+	'extra:\n    steps:\n          - uses: >-\n              actions/checkout@v7\n            with:\n              repository: example/helper'
+expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}"
 expect_identity_rejection spectral-continues 'spectral: no identity check step' \
 	's/^        id: workflow-source$/&\n        continue-on-error: true/'
+# A condition continued on the next line is read whole, as GitHub reads it.
+expect_loose_helper_rejection helper-continued-condition build \
+	"        if: inputs.system-packages != ''\\n          || always()\\n"
+expect_loose_helper_rejection helper-continued-after-expression vuln \
+	"        if: matrix.primary\\n          || always()\\n"
+expect_loose_helper_rejection helper-block-condition build \
+	"        if: >-\\n          inputs.system-packages != ''\\n          || always()\\n"
+# shellcheck disable=SC2016 # Plant against literal GitHub expressions.
+expect_identity_rejection helper-other-revision 'helper checkout does not take the checked revision' \
+	's/ref: ${{ fromJSON(toJSON(job)).workflow_sha }}/ref: main/'
 
 printf 'system package install and verify policy tests passed\n'
