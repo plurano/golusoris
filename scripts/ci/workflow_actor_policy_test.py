@@ -239,6 +239,18 @@ class WorkflowActorPolicyTest(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn(".github/workflows/security-scan.yml:5:semgrep:", findings[0])
 
+    def test_anchored_block_scalar_is_read_as_a_block(self) -> None:
+        """Positive, negative and unknown: an anchor does not change how a block is read."""
+        head = "on:\n  push:\njobs:\n  build:\n    steps:\n      - run: &script |\n"
+        tail = "      - run: *script\n"
+        name = ".github/workflows/ci.yml"
+        good = head + "          test -n a || \\\n            echo b\n" + tail
+        self.assertEqual(policy.check(name, good), [])
+        wrong = head + "          echo ${{ github.actor }}\n" + tail
+        self.assertTrue(policy.check(name, wrong))
+        unknown = head + "          true\n      - run: *missing\n"
+        self.assertTrue(policy.check(name, unknown))
+
     def test_block_scalar_if_naming_actor_fails(self) -> None:
         text = (
             "on:\n  pull_request:\n"

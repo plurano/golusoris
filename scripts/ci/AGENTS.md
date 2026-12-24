@@ -14,6 +14,8 @@ CI verification drivers, scripts, policy tests.
 | --- | --- |
 | `ci_scope.py` | Diff-aware CI scope calculator (`modules`, `files`, `any`) |
 | `cmd/workflow_actor_parser/` | Bounded YAML scalar and actionlint expression parser; actor-policy second barrier |
+| `workflow_aliases.py` | Writes workflow YAML anchors/aliases out for line-based readers; unknown step alias -> exit 1 |
+| `workflow_identity_policy.py` | Every `ci-go.yml` helper checkout has the called-workflow identity check in front; run by `verify-system-packages_test.sh` |
 
 Scope: stdlib rule below covers Python tools in this table; existing shell policy tests (`*_test.sh`) run via `make ci-policy-test`, except four with own make targets: `gci-hook-test`, `go-modules-test`, `helm-backup-restore`, `text-register-policy`.
 

@@ -33,10 +33,13 @@ jobs:
       SOAK_DURATION: ${{ inputs.duration || '2m' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
+      - &docker-hub-mirror
+        name: Pull Docker Hub images through mirror.gcr.io
         uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - uses: ./.github/actions/setup-go
-      - name: Verify Docker daemon is reachable
+      - &setup-go
+        uses: ./.github/actions/setup-go
+      - &docker-info
+        name: Verify Docker daemon is reachable
         run: docker info
       - name: Initialize summary table
         shell: bash
@@ -75,11 +78,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - uses: ./.github/actions/setup-go
-      - name: Verify Docker daemon is reachable
-        run: docker info
+      - *docker-hub-mirror
+      - *setup-go
+      - *docker-info
       - name: Measure examples/minimal against the Pulumi Fargate task size
         shell: bash
         env:

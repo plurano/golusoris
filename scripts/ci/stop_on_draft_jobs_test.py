@@ -211,6 +211,44 @@ class StopOnDraftJobsTest(unittest.TestCase):
         ])
         self.assertEqual(len(self.check(text)), 2)
 
+    def aliased_steps(self, first: str, alias: str = "first") -> list[str]:
+        """Check two jobs: build anchors its first step, lint repeats it by alias."""
+        text = "\n".join([
+            "on:",
+            "  pull_request:",
+            "    types: [opened, synchronize, reopened, ready_for_review]",
+            "jobs:",
+            "  build:",
+            "    runs-on: ubuntu-26.04",
+            "    steps:",
+            "      - &first",
+            "        name: First step",
+            f"        uses: {first}",
+            "  lint:",
+            "    runs-on: ubuntu-26.04",
+            "    steps:",
+            f"      - *{alias} # same gate",
+            "      - run: make lint",
+            "",
+        ])
+        return self.check(text)
+
+    def test_step_alias_to_gate_passes(self) -> None:
+        """Positive: a first step aliasing the anchored gate step is gated."""
+        self.assertEqual(self.aliased_steps(GATE), [])
+
+    def test_step_alias_to_wrong_step_fails(self) -> None:
+        """Negative: an alias to a step that is not the gate does not pass."""
+        messages = self.aliased_steps("actions/checkout@v7")
+        self.assertEqual(len(messages), 2)
+        self.assertIn("job lint must run the stop-on-draft action", messages[1])
+
+    def test_step_unknown_alias_fails(self) -> None:
+        """Negative: an alias no earlier step anchors is a failure."""
+        messages = self.aliased_steps(GATE, alias="missing")
+        self.assertEqual(len(messages), 1)
+        self.assertIn("step alias *missing has no earlier step anchor", messages[0])
+
     def test_flow_types_with_ready_for_review_passes(self) -> None:
         """Positive: flow types with ready_for_review and a gated job pass."""
         on = "on:\n  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]"

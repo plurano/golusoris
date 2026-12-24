@@ -795,12 +795,61 @@ if grep -Fq 'golang.org/x/exp/cmd/apidiff' "${apidiff_workflows[@]}"; then
 	printf 'workflow still uses export-bundle apidiff\n' >&2
 	exit 1
 fi
+# check_go_tool_job proves one ci-go.yml job names its tool pin in GO_TOOL and
+# runs the shared install step, read with every YAML alias written out.
+# shellcheck disable=SC2016 # Match literal shell and GitHub expressions in workflow YAML.
+check_go_tool_job() {
+	local workflow="$1" job="$2" module="$3" input="$4" expanded block
+	expanded="$(python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$workflow")" || return 1
+	block="$(awk -v job="  $job:" '/^  [^ #]/ { active = ($0 == job) } active' <<<"$expanded")"
+	grep -Fxq "      GO_TOOL: $module@\${{ inputs.$input }}" <<<"$block" &&
+		grep -Fxq '          bash "$retry_root/scripts/ci/retry.sh" go install "$GO_TOOL"' <<<"$block"
+}
+
+check_ci_go_api_checker() {
+	check_go_tool_job "$1" apidiff github.com/joelanford/go-apidiff apidiff-version
+}
+
 for workflow in "${apidiff_workflows[@]}"; do
-	if ! grep -Fq "github.com/joelanford/go-apidiff@\${GO_COMPAT_TOOL_VERSION}" "$workflow"; then
+	if [[ "$workflow" == */.github/workflows/ci-go.yml ]]; then
+		check_ci_go_api_checker "$workflow"
+	else
+		grep -Fq "github.com/joelanford/go-apidiff@\${GO_COMPAT_TOOL_VERSION}" "$workflow"
+	fi || {
 		printf 'workflow does not install the repository API checker pin: %s\n' "$workflow" >&2
+		exit 1
+	}
+done
+
+for tool_job in \
+	"lint mvdan.cc/gofumpt gofumpt-version" \
+	"vuln golang.org/x/vuln/cmd/govulncheck govulncheck-version"; do
+	read -r job module input <<<"$tool_job"
+	if ! check_go_tool_job "$repo_root/.github/workflows/ci-go.yml" "$job" "$module" "$input"; then
+		printf 'reusable workflow does not install the repository tool pin: %s\n' "$job" >&2
 		exit 1
 	fi
 done
+
+# Negative controls: a wrong pin, a wrong install command and an unknown alias fail.
+expect_go_tool_rejection() {
+	local name="$1" expression="$2" mutated
+	mutated="$install_suite/go-tool-$name.yml"
+	sed "$expression" "$repo_root/.github/workflows/ci-go.yml" >"$mutated"
+	if cmp -s "$repo_root/.github/workflows/ci-go.yml" "$mutated"; then
+		printf 'negative control %s did not mutate ci-go.yml\n' "$name" >&2
+		exit 1
+	fi
+	if check_ci_go_api_checker "$mutated" 2>/dev/null; then
+		printf 'API checker install check accepted negative control %s\n' "$name" >&2
+		exit 1
+	fi
+}
+expect_go_tool_rejection wrong-module 's|GO_TOOL: github.com/joelanford/go-apidiff@|GO_TOOL: example.com/other@|'
+# shellcheck disable=SC2016 # The expression edits the literal workflow text.
+expect_go_tool_rejection wrong-install 's|go install "$GO_TOOL"|go install "$OTHER_TOOL"|'
+expect_go_tool_rejection unknown-alias 's|- \*install-go-tool|- *missing|'
+expect_go_tool_rejection missing-step 's|- \*install-go-tool|- run: "true"|'
 
 direct_apidiff_workflows=(
 	"$repo_root/.github/workflows/ci.yml"

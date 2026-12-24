@@ -260,7 +260,14 @@ import re
 import sys
 
 path = pathlib.Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines()
+sys.path.insert(0, sys.argv[-1])
+sys.dont_write_bytecode = True
+import workflow_aliases
+
+try:
+    lines = workflow_aliases.expand(path.read_text(encoding="utf-8").splitlines())
+except ValueError as err:
+    raise SystemExit(f"{path}: {err}") from err
 job_pattern = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 starts = [index for index, line in enumerate(lines) if job_pattern.match(line)]
 jobs = {}
@@ -315,7 +322,7 @@ if timeout < 60:
 if "        run: scripts/ci/go-modules.sh verify" not in build:
     raise SystemExit("cache writer build does not verify every module before saving")
 PY
-	} | python3 - "$workflow" "$action"
+	} | python3 - "$workflow" "$action" "$repo_root/scripts/ci"
 }
 
 check_reusable_go_cache_writer_contract() {
@@ -368,7 +375,7 @@ for name in sorted(expected - {"build"}):
     if "    needs: build" not in jobs[name]:
         raise SystemExit(f"reusable cache reader {name} does not depend on build")
 PY
-	} | python3 - "$workflow"
+	} | python3 - "$workflow" "$repo_root/scripts/ci"
 }
 
 check_reusable_go_cache_writer_timeout() {
@@ -389,7 +396,7 @@ timeout = next(
 if timeout < 60:
     raise SystemExit("reusable cache writer build timeout must cover cache upload")
 PY
-	} | python3 - "$workflow"
+	} | python3 - "$workflow" "$repo_root/scripts/ci"
 }
 
 ryuk_module_default() {
@@ -770,8 +777,13 @@ sed '/run: scripts\/ci\/go-modules.sh verify/d' \
 expect_failure_matching 'cache writer build does not verify every module before saving' \
 	check_go_cache_writer_contract "$cache_warm_negative"
 
+# The ci-go.yml mutations below edit the steps as written out.
+reusable_expanded="$suite_root/ci-go-expanded.yml"
+python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$repo_root/.github/workflows/ci-go.yml" \
+	>"$reusable_expanded"
+
 reusable_cache_reader_negative="$suite_root/ci-go-cache-reader-without-writer.yml"
-python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_reader_negative" <<'PY'
+python3 - "$reusable_expanded" "$reusable_cache_reader_negative" <<'PY'
 import pathlib
 import sys
 
@@ -785,7 +797,7 @@ expect_failure_matching 'reusable cache reader lint does not depend on build' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_reader_negative"
 
 reusable_cache_key_negative="$suite_root/ci-go-cache-key-drift.yml"
-python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_key_negative" <<'PY'
+python3 - "$reusable_expanded" "$reusable_cache_key_negative" <<'PY'
 import pathlib
 import sys
 
@@ -802,7 +814,7 @@ expect_failure_matching 'reusable setup-go cache users do not share one cache ke
 	check_reusable_go_cache_writer_contract "$reusable_cache_key_negative"
 
 reusable_cache_duplicate_negative="$suite_root/ci-go-cache-duplicate-setup.yml"
-python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_duplicate_negative" <<'PY'
+python3 - "$reusable_expanded" "$reusable_cache_duplicate_negative" <<'PY'
 import pathlib
 import sys
 
@@ -829,7 +841,7 @@ expect_failure_matching 'reusable setup-go cache user build is duplicated' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_duplicate_negative"
 
 reusable_cache_timeout_negative="$suite_root/ci-go-cache-writer-short-timeout.yml"
-python3 - "$repo_root/.github/workflows/ci-go.yml" "$reusable_cache_timeout_negative" <<'PY'
+python3 - "$reusable_expanded" "$reusable_cache_timeout_negative" <<'PY'
 import pathlib
 import sys
 
@@ -851,6 +863,27 @@ pathlib.Path(sys.argv[2]).write_text(
 PY
 expect_failure_matching 'reusable cache writer build timeout must cover cache upload' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_timeout_negative"
+
+# Step aliases: a good anchored step passes, a wrong one and an unknown one fail.
+write_alias_workflow() {
+	local path="$1" cache="$2" alias="$3" name
+	{
+		printf 'jobs:\n  build:\n    steps:\n      - &go\n        uses: actions/setup-go@v0\n'
+		printf '        with:\n          cache: %s\n          cache-dependency-path: go.sum\n' "$cache"
+		for name in lint gosec vuln test apidiff; do
+			printf '  %s:\n    needs: build\n    steps:\n      - *%s\n' "$name" "$alias"
+		done
+	} >"$path"
+}
+
+write_alias_workflow "$suite_root/alias-good.yml" true go
+check_reusable_go_cache_users "$suite_root/alias-good.yml"
+write_alias_workflow "$suite_root/alias-wrong.yml" false go
+expect_failure_matching 'reusable setup-go cache users changed' \
+	check_reusable_go_cache_users "$suite_root/alias-wrong.yml"
+write_alias_workflow "$suite_root/alias-unknown.yml" true missing
+expect_failure_matching 'has no earlier step anchor' \
+	check_reusable_go_cache_users "$suite_root/alias-unknown.yml"
 
 test_ryuk_reconnection_contract
 

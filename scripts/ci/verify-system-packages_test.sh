@@ -230,9 +230,13 @@ check_action_wiring() {
 # check_wiring proves the workflows install cgo headers and system packages
 # through these scripts, never inline and never from the caller's workspace.
 check_wiring() {
-	local workflows="$1"
 	local actions="${2:-$repo_root/.github/actions}"
-	local name
+	local name source workflows="$suite_root/expanded"
+	# Count steps as GitHub runs them: with every YAML alias written out.
+	rm -rf "$workflows" && mkdir -p "$workflows"
+	for source in "$1"/*.yml; do
+		python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$source" >"$workflows/${source##*/}" || return 1
+	done
 	for name in ci portability release; do
 		if ! grep -Fq 'uses: ./.github/actions/install-cgo-libs' "$workflows/$name.yml"; then
 			printf '%s.yml does not install cgo headers through ./.github/actions/install-cgo-libs\n' "$name" >&2
@@ -252,6 +256,8 @@ check_wiring() {
 		return 1
 	fi
 	check_action_wiring "$actions" || return 1
+	# Every job checks the called workflow identity before it fetches a helper.
+	python3 -B "$repo_root/scripts/ci/workflow_identity_policy.py" "$1/ci-go.yml" || return 1
 	# praetor-api.yml is Praetor's rendering of .standards.yaml api.system_packages,
 	# byte-locked by its audit; check_api_packages keeps that list equal to ours.
 	if grep -rHn --exclude=praetor-api.yml 'libudev-dev' "$workflows"; then
@@ -270,7 +276,7 @@ check_wiring() {
 	checkouts="$(grep -Fc 'name: Check out golusoris system-package script' "$reusable")"
 	# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 	runners="$(grep -Fc 'bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"' "$reusable")"
-	if ((users != 12 || checkouts != 6 || runners != 6)); then
+	if ((users != 14 || checkouts != 6 || runners != 6)); then
 		printf 'ci-go.yml system-package steps drifted: %d guards, %d checkouts, %d runs\n' \
 			"$users" "$checkouts" "$runners" >&2
 		return 1
@@ -349,9 +355,49 @@ expect_wiring_rejection caller-script ci-go.yml \
 # shellcheck disable=SC2016 # Plant against the literal runtime variable.
 expect_wiring_rejection install-ungated ci-go.yml \
 	's|if \[\[ "$INSTALL_SYSTEM_PACKAGES" == true \]\]; then|if true; then|'
+# Aliases: the real files are the passing case; a wrong anchored step and unknown aliases fail.
+expect_wiring_rejection alias-to-wrong-script ci-go.yml \
+	's|run: \*provide-system-packages-script|run: \&other-script "true"|'
+expect_wiring_rejection unknown-value-alias ci-go.yml \
+	's|run: \*provide-system-packages-script|run: *missing|'
+expect_wiring_rejection unknown-step-alias ci-go.yml \
+	'0,\|- \*checkout-package-script|s||- *missing|'
 expect_wiring_rejection action-without-restore install-cgo-libs/action.yml \
 	'/uses: actions\/cache\/restore@/d'
 expect_wiring_rejection action-without-archive-dir install-cgo-libs/action.yml \
 	'/APT_ARCHIVE_DIR:/d'
+
+# Planted identity cases: each fails for its stated reason.
+expect_identity_rejection() {
+	local name="$1" reason="$2" expression="$3"
+	local planted="$suite_root/identity-$name.yml" output status=0
+	sed "$expression" "$repo_root/.github/workflows/ci-go.yml" >"$planted"
+	if cmp -s "$repo_root/.github/workflows/ci-go.yml" "$planted"; then
+		printf 'negative control %s did not mutate ci-go.yml\n' "$name" >&2
+		exit 1
+	fi
+	output="$(python3 -B "$repo_root/scripts/ci/workflow_identity_policy.py" "$planted" 2>&1)" || status=$?
+	if ((status != 1)) || [[ "$output" != *"$reason"* ]]; then
+		printf 'identity check: negative control %s: status %d: %s\n' "$name" "$status" "$output" >&2
+		exit 1
+	fi
+	printf 'planted %s rejected: %s\n' "$name" "$output"
+}
+expect_identity_rejection step-removed 'gosec: no identity check step' \
+	'/^  gosec:$/,/^  vuln:$/{/- \*verify-called-workflow$/d}'
+expect_identity_rejection step-after-helper 'vuln: identity check must stand before the first helper checkout' \
+	'/^  vuln:$/,/^  test:$/{/- \*verify-called-workflow$/d;s/- \*checkout-package-script$/&\n      - *verify-called-workflow/}'
+# shellcheck disable=SC2016 # Plant literal GitHub expressions.
+expect_identity_rejection always-on-condition 'apidiff: identity check condition' \
+	'/^  apidiff:$/,$s/- \*verify-called-workflow$/- name: *verify-called-workflow-name\n        if: ${{ inputs.system-packages != '\'''\'' }}\n        shell: bash\n        env: *workflow-identity-env\n        run: *verify-called-workflow-script/'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection conditional-narrowed 'build: identity check condition' \
+	'/^  build:$/,/^  spectral:$/s/^        if: .*inputs.system-packages.*/        if: ${{ false }}/'
+# shellcheck disable=SC2016 # Plant against the literal runtime variable.
+expect_identity_rejection regex-loosened 'identity check step differs' \
+	'/"$WORKFLOW_SHA" =~/s/{40}/+/'
+# shellcheck disable=SC2016 # Plant against the literal runtime variable.
+expect_identity_rejection spectral-loosened 'spectral: no identity check step' \
+	'/"$sha" =~/s/{40}/+/'
 
 printf 'system package install and verify policy tests passed\n'

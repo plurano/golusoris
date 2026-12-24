@@ -17,6 +17,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import workflow_aliases
+
 NOT_PR = re.compile(
     r"^(\$\{\{\s*)?github\.event_name\s*"
     r"(!=\s*'pull_request'\s*(&&|\}\}|$)|==\s*'(?!pull_request')[a-z_]+'\s*(\}\})?$)"
@@ -289,6 +291,10 @@ def violations(path: Path) -> list[str]:
     """Return one message per applicable job without stop-on-draft first."""
     lines = path.read_text(encoding="utf-8").splitlines()
     trigger = pr_trigger(lines)
+    try:
+        lines = workflow_aliases.expand(lines)
+    except ValueError as err:
+        return [f"{path.name}: {err}"]
     if not trigger.present:
         return []
     found = jobs(lines)

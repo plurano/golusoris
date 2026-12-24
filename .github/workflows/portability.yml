@@ -103,7 +103,7 @@ jobs:
       - name: Cache verified Pact FFI on Unix
         if: runner.os != 'Windows' && env.CI_GATED != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        with: &pact-ffi-cache-with
           path: .workingdir/cache/pact-ffi
           key: pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}
       - name: Install verified Pact FFI on Unix
@@ -176,9 +176,7 @@ jobs:
       - name: Cache verified Pact FFI on Windows
         if: runner.os == 'Windows' && env.CI_GATED != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .workingdir/cache/pact-ffi
-          key: pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}
+        with: *pact-ffi-cache-with
       - name: Install verified Pact FFI on Windows
         if: runner.os == 'Windows' && env.CI_GATED != 'skip'
         shell: pwsh
