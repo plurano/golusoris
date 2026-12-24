@@ -8,9 +8,10 @@ directly requires, in any order and wording, the comment must name a Test functi
 directory. The name is the last element of the module path without its major version, alone, as part of a
 longer path or before an exported identifier (gobot.NewRobot); the word "Go" alone is the language. The
 gate cannot judge whether the test covers the statement; a reviewer does. Out of reach: name and version
-in different sentences, a comment behind code that goes on in the next line, a shortened version, any
-other name of the module, indirect modules, and generated files. A sentence ends at a full stop, question
-mark or exclamation mark before a capital letter, except after e.g., i.e., cf. and vs.
+in different sentences, a comment behind code that goes on in the next line, a shortened version, a
+version glued to a word or path (dir/v1.2.3, gobot-v2.6.0) or with a capital V, any other name of the module, indirect modules,
+and generated files. A sentence ends at a full stop, question mark or exclamation mark before a capital
+letter, except after e.g., i.e., cf. and vs. A test behind a build tag other than "ignore" is a proof.
 """
 
 from __future__ import annotations
@@ -36,19 +37,25 @@ IDENTIFIER = re.compile(r"\.[A-Z].*")
 MAJOR_SUFFIX = re.compile(r"(?:/|\.)v\d+$")
 GENERATED = re.compile(r"// Code generated .* DO NOT EDIT\.")
 TEST_NAME = re.compile(r"\bTest\w+")
-TEST_FUNC = re.compile(r"func\s+(Test(?![a-z])\w*)\s*\(\s*\w*\s*\*\s*testing\s*\.\s*T\s*,?\s*\)")
+TEST_FUNC = re.compile(r"func\s+(Test\w*)\s*\(\s*\w*\s*\*\s*testing\s*\.\s*T\s*,?\s*\)\s*\{")
+NEVER_BUILT = re.compile(r"//go:build\s+ignore\s*")
 
 
-def is_generated(source: str) -> bool:
-    """Report whether a line comment before the first code holds the marker of a generated file."""
+def header_comments(source: str) -> list[str]:
+    """Return the comments before the first code of a Go file."""
+    found: list[str] = []
     end = 0
     for token in TOKEN.finditer(source):
         if source[end : token.start()].strip():
             break
-        if GENERATED.fullmatch(token[0]):
-            return True
+        found.append(token[0])
         end = token.end()
-    return False
+    return found
+
+
+def is_generated(source: str) -> bool:
+    """Report whether a line comment before the first code holds the marker of a generated file."""
+    return any(GENERATED.fullmatch(comment) for comment in header_comments(source))
 
 
 def comment_groups(source: str) -> Iterator[tuple[int, str]]:
@@ -110,17 +117,21 @@ def direct_modules(directory: Path, root: Path) -> frozenset[str]:
 
 @functools.cache
 def package_tests(directory: Path) -> frozenset[str]:
-    """Return the Test functions declared in the _test.go files of directory."""
+    """Return the Test functions in directory that go test can run."""
     found: set[str] = set()
     for path in directory.glob("*_test.go"):
+        source = path.read_text(encoding="utf-8-sig")
+        if path.name.startswith(("_", ".")) or any(map(NEVER_BUILT.fullmatch, header_comments(source))):
+            continue
         # Comments and strings may hold the text of a test that does not exist.
-        found.update(TEST_FUNC.findall(TOKEN.sub(" ", path.read_text(encoding="utf-8"))))
+        names = TEST_FUNC.findall(TOKEN.sub(" ", source))
+        found.update(name for name in names if not name.removeprefix("Test")[:1].islower())
     return frozenset(found)
 
 
 def file_findings(path: Path, root: Path) -> tuple[int, list[str]]:
     """Count the dependency version mentions of one file and describe those without a proof."""
-    source = path.read_text(encoding="utf-8")
+    source = path.read_text(encoding="utf-8-sig")  # Go accepts a leading byte order mark.
     findings: list[str] = []
     count = 0
     if is_generated(source):

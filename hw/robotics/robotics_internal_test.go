@@ -288,7 +288,7 @@ func TestMavlinkFinalizeFaultsAfterFailedConnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMavlinkFinalizeFaultsAfterFailedConnect$")
-	cmd.Env = append(os.Environ(), absentPortEnv+"="+filepath.Join(t.TempDir(), "absent"))
+	cmd.Env = append(os.Environ(), absentPortEnv+"="+filepath.Join(t.TempDir(), "absent"), "GOTRACEBACK=single")
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || !strings.Contains(string(out), "nil pointer dereference") ||
