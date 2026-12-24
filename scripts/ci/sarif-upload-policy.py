@@ -10,6 +10,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import workflow_aliases
+
 UPLOAD = "github/codeql-action/upload-sarif@"
 ALLOWED = {"false", "${{ github.event.repository.private }}"}
 MAX_LINES = 20_000
@@ -36,10 +38,16 @@ def step_blocks(lines: list[str]) -> list[tuple[int, list[str]]]:
     return blocks
 
 
-def violations(path: Path) -> list[str]:
+def read_lines(path: Path) -> list[str]:
+    """Return the workflow lines with every YAML alias written out."""
     lines = path.read_text(encoding="utf-8").splitlines()
     if len(lines) > MAX_LINES:
-        return [f"{path}: {len(lines)} lines exceed bound {MAX_LINES}"]
+        raise ValueError(f"{len(lines)} lines exceed bound {MAX_LINES}")
+    return workflow_aliases.expand(lines)
+
+
+def violations(path: Path, lines: list[str]) -> list[str]:
+    """Return each upload step that may fail open; lines count in the written-out text."""
     found = []
     for start, body in step_blocks(lines):
         if not any(UPLOAD in line for line in body):
@@ -52,17 +60,25 @@ def violations(path: Path) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    """Check every workflow of one directory; exit 1 on a finding or when none uploads."""
     root = Path(argv[1]) if len(argv) > 1 else Path(".github/workflows")
     files = sorted([*root.glob("*.yml"), *root.glob("*.yaml")])
     if not files:
         print(f"sarif upload policy: no workflow files under {root}", file=sys.stderr)
         return 1
-    found = [item for path in files for item in violations(path)]
+    found, uploads = [], 0
+    for path in files:
+        try:
+            lines = read_lines(path)
+        except ValueError as err:
+            found.append(f"{path}: {err}")
+            continue
+        found.extend(violations(path, lines))
+        uploads += sum(line.count(UPLOAD) for line in lines)
     for item in found:
         print(item, file=sys.stderr)
     if found:
         return 1
-    uploads = sum(path.read_text(encoding="utf-8").count(UPLOAD) for path in files)
     if uploads == 0:
         print(f"sarif upload policy: no upload-sarif step under {root}", file=sys.stderr)
         return 1

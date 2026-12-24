@@ -445,6 +445,17 @@ expect_extra_job_rejection step-shallow \
 	'extra:\n    steps:\n    - uses: actions/checkout@v7\n      with:\n        repository: example/helper'
 expect_extra_job_rejection step-deep \
 	'extra:\n    steps:\n          - uses: >-\n              actions/checkout@v7\n            with:\n              repository: example/helper'
+# A checkout GitHub may read as one of a named repository counts as one.
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_extra_job_rejection step-with-expression \
+	'extra:\n    steps:\n      - uses: actions/checkout@v7\n        with: ${{ fromJSON(inputs.x) }}'
+expect_extra_job_rejection step-uses-spaced \
+	'extra:\n    steps:\n      - uses: " actions/checkout@v7"\n        with:\n          repository: example/helper'
+# A default shell such as `bash -n {0}` would keep the pinned text and skip the check.
+expect_identity_rejection job-default-shell 'spectral.defaults.run.shell: a default shell is not allowed' \
+	'/^  spectral:$/a\    defaults:\n      run:\n        shell: bash -n {0}'
+expect_identity_rejection workflow-default-shell 'defaults.run.shell: a default shell is not allowed' \
+	'/^jobs:$/i\defaults:\n  run:\n    shell: sh'
 expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}"
 expect_identity_rejection spectral-continues 'spectral: no pinned identity check step' \
 	's/^        id: workflow-source$/&\n        continue-on-error: true/'

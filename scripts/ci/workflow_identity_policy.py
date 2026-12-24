@@ -79,13 +79,27 @@ STEP_PATH = 4
 Step = dict[tuple[str, ...], str]
 
 
-def jobs(text: str) -> dict[str, list[Step]]:
-    """Return the steps of each job, each step as its key paths with their text."""
+def scalars(text: str) -> list[dict]:
+    """Return every key and value the YAML parser reads from the workflow."""
     document = workflow_actor_policy._parse_document(text)
     if document["error"]:
         raise ValueError(document["error"])
+    return document["scalars"]
+
+
+def default_shells(items: list[dict]) -> list[str]:
+    """Return a finding per default shell; one would change how a step without `shell:` runs."""
+    return [
+        f"{'.'.join(item['path'])}: a default shell is not allowed"
+        for item in items
+        if not item["key"] and item["path"][-3:] == ["defaults", "run", "shell"]
+    ]
+
+
+def jobs(items: list[dict]) -> dict[str, list[Step]]:
+    """Return the steps of each job, each step as its key paths with their text."""
     found: dict[str, dict[str, Step]] = {}
-    for item in document["scalars"]:
+    for item in items:
         path = item["path"]
         if len(path) <= STEP_PATH or path[0] != "jobs" or path[2] != "steps":
             continue
@@ -100,7 +114,7 @@ def jobs(text: str) -> dict[str, list[Step]]:
 
 def is_checkout(step: Step) -> bool:
     """Report whether a step runs actions/checkout."""
-    return step.get(("uses",), "").lower().startswith("actions/checkout@")
+    return step.get(("uses",), "").strip().lower().startswith("actions/checkout@")
 
 
 def checkout_input(step: Step, name: str) -> str | None:
@@ -110,9 +124,10 @@ def checkout_input(step: Step, name: str) -> str | None:
 
 
 def is_helper(step: Step) -> bool:
-    """Report whether a step checks out a named repository."""
+    """Report whether a step checks out a named repository, or may: `with:` as one expression."""
     names = {path[1].lower() for path in step if len(path) > 1 and path[0] == "with"}
-    return is_checkout(step) and "repository" in names
+    hidden = step.get(("with",), NESTED) != NESTED
+    return is_checkout(step) and (hidden or "repository" in names)
 
 
 def condition(step: Step) -> str | None:
@@ -180,14 +195,16 @@ def check_job(name: str, steps: list[Step], first_helper: int) -> str | None:
 
 def findings(text: str) -> list[str]:
     """Return every identity finding of one workflow."""
+    items = scalars(text)
     helpers = {
         name: (steps, next(i for i, step in enumerate(steps) if is_helper(step)))
-        for name, steps in jobs(text).items()
+        for name, steps in jobs(items).items()
         if any(map(is_helper, steps))
     }
     checked = [check_job(name, steps, first) for name, (steps, first) in helpers.items()]
     missing = sorted({*CONDITIONS, "spectral"} - helpers.keys())
     return [
+        *default_shells(items),
         *filter(None, checked),
         *(f"{name}: expected a helper checkout" for name in missing),
     ]

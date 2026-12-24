@@ -808,7 +808,7 @@ LLVM_MINGW_RETRY = """foreach ($attempt in 1..3) {
 
 class WindowsARM64ToolchainTests(TestCase):
     def setUp(self) -> None:
-        self.workflow = (ROOT / ".github/workflows/portability.yml").read_text(encoding="utf-8")
+        self.workflow = workflow_aliases.expand_text(ROOT / ".github/workflows/portability.yml")
 
     def _toolchain_steps(self, workflow: str) -> tuple[str, str, str]:
         names = (

@@ -2,7 +2,10 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Regression tests proving release workflow tool pins agree with assertions."""
+"""Regression tests proving release workflow tool pins agree with assertions.
+
+Workflows are read with their YAML aliases written out; findings give the line in that text.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +16,8 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
+
+import workflow_aliases
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -257,7 +262,7 @@ def parse_workflow_file(
     """Parses action pins and assertions in single workflow pass."""
     if not path.is_file():
         return [], [], [], [f"{rel_path}:1: tool: file does not exist"]
-    lines = read_bounded_lines(path)
+    lines = workflow_aliases.expand([line.rstrip("\n") for line in read_bounded_lines(path)])
     pins: list[Pin] = []
     assertions: list[Assertion] = []
     problems: list[str] = []
@@ -762,6 +767,25 @@ class ReleaseToolPinsTest(unittest.TestCase):
             self.assert_planted_defect(
                 problems, "buildx: assertion contains literal version"
             )
+
+    def test_planted_assertion_in_anchored_run_blocks(self) -> None:
+        """An anchor in front of the block, or of the inline command, hides no literal version."""
+        guard = next(ln.strip() for ln in VALID_FIXTURE_GROUP_A.splitlines() if "buildx version" in ln)
+        literal = guard.replace(r"${BUILDX_VERSION//./\\.}", r"0\.38\.1")
+        self.assertNotEqual(literal, guard)
+        for run in (f"run: &script |\n          {literal}", f"run: &script {literal}"):
+            with self.subTest(run), tempfile.TemporaryDirectory() as tmp_str:
+                root = Path(tmp_str)
+                create_valid_fixture(root)
+                path = root / ".github/workflows/ci.yml"
+                text = path.read_text(encoding="utf-8").rstrip("\n")
+                path.write_text(
+                    f"{text}\n      - name: Planted\n        {run}\n"
+                    "      - name: Again\n        run: *script\n",
+                    encoding="utf-8",
+                )
+                found = [p for p in check_release_tool_pins(root) if "buildx: assertion contains" in p]
+                self.assertEqual(len(found), 2, found)
 
     def test_planted_node_assertion_mismatch(self) -> None:
         """Tests detection of node assertion with literal version."""

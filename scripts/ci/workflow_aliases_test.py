@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -13,7 +14,64 @@ import workflow_actor_policy
 from workflow_aliases import aliased_steps, expand, scalars
 
 STEPS = ["jobs:", "  a:", "    steps:"]
-WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+READS_ALIASES = ("workflow_aliases", "workflow_actor_policy")
+
+# Scripts that name the workflows directory and do not use the expander or the YAML parser.
+# A reason says why an alias cannot hide anything from them; a list names the workflows they
+# read line by line, and the test below holds each of those free of aliases.
+RAW_READERS: dict[str, str | list[str]] = {
+    "scripts/ci/actionlint.sh": "actionlint parses the YAML itself",
+    "scripts/ci/ci_scope.py": "path patterns only",
+    "scripts/ci/composite-actions-policy_test.sh": "forbidden text; an alias only repeats read text",
+    "scripts/ci/docker_mirror_order_test.py": "fixtures for a policy that parses",
+    "scripts/ci/pull_test_images_test.py": "directory name in a fixture",
+    "scripts/ci/release-workflows-policy_test.sh": [
+        "rebuild-on-base.yml",
+        "release-build.yml",
+        "release-go.yml",
+        "release-please.yml",
+        "release.yml",
+        "sbom.yml",
+    ],
+    "scripts/ci/renovate-policy-test.py": "Renovate reads the raw text with the same patterns",
+    "scripts/ci/require-green-ci.sh": "forge API path only",
+    "scripts/ci/require-green-ci_test.sh": "forge API path only",
+    "scripts/ci/sarif-upload-policy_test.sh": "fixtures for a policy that expands",
+    "scripts/ci/security-gates_test.sh": "comment only",
+    "scripts/ci/semgrep-registry-policy_test.sh": ["security-scan.yml"],
+    "scripts/ci/shell_flake_policy_test.py": "fixtures for a policy that parses",
+    "scripts/ci/shellcheck-hook_test.sh": "fixtures only",
+    "scripts/ci/shellcheck-policy_test.sh": "fixtures only",
+    "scripts/ci/shellcheck.sh": "suppression comments; each stands in the raw text",
+    "scripts/ci/sqlite-stall-probe-policy_test.sh": ["sqlite-stall-probe.yml"],
+    "scripts/ci/stop-on-draft-policy_test.sh": "drives a policy that expands",
+    "scripts/ci/template-workflows-policy_test.sh": "fixtures only",
+    "scripts/ci/template-workflows.sh": "reads the templates, and refuses any `uses:` it cannot match",
+    "scripts/ci/tiny-litert-sidecar-publish-policy_test.sh": ["tiny-litert-sidecar-image.yml"],
+    "scripts/ci/tiny-trainer-locks-policy_test.sh": ["tiny-trainer-images.yml"],
+    "scripts/ci/tiny-trainer-publish-policy_test.sh": ["tiny-trainer-images.yml"],
+    "scripts/ci/tiny-trainer-verify-image.sh": "signer identity string only",
+    "scripts/ci/windows-panic-rescan.py": "forge API path only",
+    "scripts/ci/windows-panic-rescan_test.py": "forge API path only",
+    "scripts/ci/workflow-concurrency-policy-test.py": "refuses anchors and aliases in what it reads",
+    "scripts/ci/workflow_actor_policy.py": "the parser module itself",
+    "scripts/hiss/semgrep-fixtures.sh": "comment only",
+    "scripts/hooks/shellcheck.sh": "suppression comments; each stands in the raw text",
+}
+
+
+def raw_readers(root: Path) -> set[str]:
+    """Return the scripts under root that name a workflows directory but never expand or parse."""
+    found = set()
+    for path in sorted((root / "scripts").rglob("*")):
+        if path.suffix not in {".py", ".sh", ".go"} or not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "workflows" in text and not any(name in text for name in READS_ALIASES):
+            found.add(path.relative_to(root).as_posix())
+    return found
 
 
 def parsed(lines: list[str]) -> list[tuple]:
@@ -181,6 +239,28 @@ class WorkflowAliasesTest(unittest.TestCase):
         """Boundary: YAML reads an alias look-alike behind such a mark as text."""
         lines = ["a: x", "b:", "  |", "  k: *x"]
         self.assertEqual(expand(lines), lines)
+
+    def test_every_raw_reader_is_listed(self) -> None:
+        """Positive: a script that reads workflows without the expander states why it may."""
+        self.assertEqual(raw_readers(ROOT), set(RAW_READERS))
+
+    def test_new_raw_reader_is_found(self) -> None:
+        """Negative: a new script that greps a workflow is reported, one that expands it is not."""
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory, "scripts", "new")
+            folder.mkdir(parents=True)
+            read = "grep -q cosign .github/workflows/ci.yml"
+            (folder / "raw.sh").write_text(read, encoding="utf-8")
+            (folder / "good.sh").write_text(f"python3 workflow_aliases.py | {read}", encoding="utf-8")
+            self.assertEqual(raw_readers(Path(directory)), {"scripts/new/raw.sh"})
+
+    def test_workflows_read_line_by_line_have_no_aliases(self) -> None:
+        """Positive: adding an alias to one of these workflows needs its reader changed first."""
+        for reader, names in RAW_READERS.items():
+            for name in names if isinstance(names, list) else ():
+                with self.subTest(reader=reader, workflow=name):
+                    lines = (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(expand(lines), lines)
 
 
 if __name__ == "__main__":
