@@ -35,7 +35,7 @@ const (
 	fakeChromeDiagnostic = "fake chrome: profile still loading"
 	fakeChromeHangLimit  = time.Minute
 	fakeLaunchTimeout    = 2 * time.Second
-	fakeReapMargin       = 2 * time.Second
+	fakeOutlivedSuffix   = ".outlived"
 )
 
 func TestMain(m *testing.M) {
@@ -69,6 +69,9 @@ func mutePipeDevTools() {
 		os.Exit(4)
 	}
 	time.Sleep(fakeChromeHangLimit)
+	if err := os.WriteFile(os.Getenv(fakeChromePIDEnv)+fakeOutlivedSuffix, nil, 0o600); err != nil {
+		os.Exit(4)
+	}
 	os.Exit(3)
 }
 
@@ -266,10 +269,19 @@ func assertLaunchTimeoutOwnsSilentPipe(t *testing.T, launchTimeout time.Duration
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("NewRendererContext() error = %v; want context.DeadlineExceeded", err)
 	}
-	if elapsed < launchTimeout || elapsed > launchTimeout+fakeReapMargin {
-		t.Errorf("NewRendererContext() elapsed = %s; want [%s, %s]", elapsed, launchTimeout, launchTimeout+fakeReapMargin)
+	if want := "after " + launchTimeout.String(); !strings.Contains(err.Error(), want) {
+		t.Errorf("NewRendererContext() error = %v; want %q", err, want)
+	}
+	if elapsed < launchTimeout {
+		t.Errorf("NewRendererContext() elapsed = %s; want at least %s", elapsed, launchTimeout)
 	}
 	assertFakeChromeReaped(t, pidFile)
+	// A recorded event, not an upper clock limit: slow runners stretch process start and reap.
+	if _, statErr := os.Stat(pidFile + fakeOutlivedSuffix); statErr == nil {
+		t.Error("fake Chrome ended by itself, so the launch timeout did not end it")
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("stat outlived marker: %v", statErr)
+	}
 	assertChromeGoroutinesStopped(t)
 	t.Logf("silent pipe canceled and reaped after %s", elapsed)
 }
