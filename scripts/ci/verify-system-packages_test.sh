@@ -362,6 +362,10 @@ expect_wiring_rejection unknown-value-alias ci-go.yml \
 	's|run: \*provide-system-packages-script|run: *missing|'
 expect_wiring_rejection unknown-step-alias ci-go.yml \
 	'0,\|- \*checkout-package-script|s||- *missing|'
+# Only the identity policy finds this one: it fails when check_wiring stops running that policy.
+# shellcheck disable=SC2016 # Plant against the literal runtime variable.
+expect_wiring_rejection identity-policy-wired ci-go.yml \
+	'/"$WORKFLOW_SHA" =~/s/{40}/+/'
 expect_wiring_rejection action-without-restore install-cgo-libs/action.yml \
 	'/uses: actions\/cache\/restore@/d'
 expect_wiring_rejection action-without-archive-dir install-cgo-libs/action.yml \
@@ -399,5 +403,40 @@ expect_identity_rejection regex-loosened 'identity check step differs' \
 # shellcheck disable=SC2016 # Plant against the literal runtime variable.
 expect_identity_rejection spectral-loosened 'spectral: no identity check step' \
 	'/"$sha" =~/s/{40}/+/'
+
+# A helper checkout added to the build job must not run when the identity check is skipped.
+expect_loose_helper_rejection() {
+	local name="$1" job="$2" condition="$3"
+	expect_identity_rejection "$name" "$job: helper checkout can run without the identity check" \
+		"/^  $job:\$/,/^  [a-z]*:\$/s#^      - \(\*setup-go\|uses: actions/setup-go@.*\)\$#      - name: Late helper\n$condition        uses: actions/checkout@v7\n        with:\n          repository: example/helper\n&#"
+}
+expect_loose_helper_rejection helper-without-if build ''
+expect_loose_helper_rejection helper-always build '        if: always()\n'
+expect_loose_helper_rejection helper-failure build "        if: \${{ failure() }}\\n"
+expect_loose_helper_rejection helper-widened build \
+	"        if: \${{ inputs.system-packages != '' || matrix.primary }}\\n"
+expect_loose_helper_rejection helper-other-condition build '        if: matrix.primary\n'
+expect_loose_helper_rejection helper-always-unconditional-job vuln '        if: always()\n'
+expect_loose_helper_rejection helper-always-spectral spectral "        if: \${{ !cancelled() }}\\n"
+
+# Forms the job and step reader does not know are errors, never silently skipped.
+expect_extra_job_rejection() {
+	expect_identity_rejection "$1" "$2" "\$a\\  $3"
+}
+expect_extra_job_rejection job-key-comment 'extra: helper checkout in a job with no identity rule' \
+	'extra: # new job\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          repository: example/helper'
+expect_extra_job_rejection job-key-quoted 'extra: helper checkout in a job with no identity rule' \
+	'"extra":\n    steps:\n      - uses: actions/checkout@v7\n        with: {repository: example/helper}'
+expect_extra_job_rejection job-key-flow 'job form not read: extra: {}' 'extra: {}'
+expect_extra_job_rejection steps-flow 'job key form not read: steps: []' 'extra:\n    steps: []'
+expect_extra_job_rejection step-flow 'step form not read: - {uses' \
+	'extra:\n    steps:\n      - {uses: actions/checkout@v7}'
+expect_extra_job_rejection step-shallow 'job key form not read: - uses' \
+	'extra:\n    steps:\n    - uses: actions/checkout@v7'
+expect_extra_job_rejection uses-quoted 'uses form not read' \
+	'extra:\n    steps:\n      - uses: "actions/checkout@v7"'
+expect_identity_rejection jobs-quoted 'jobs form not read' 's/^jobs:$/"jobs":/'
+expect_identity_rejection spectral-continues 'spectral: no identity check step' \
+	's/^        id: workflow-source$/&\n        continue-on-error: true/'
 
 printf 'system package install and verify policy tests passed\n'

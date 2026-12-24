@@ -175,6 +175,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@python3 -B scripts/ci/shell_flake_policy_test.py
 	@bash scripts/ci/retry_test.sh
 	@python3 -B scripts/ci/workflow-concurrency-policy-test.py
+	@python3 -B scripts/ci/workflow_aliases_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_uses_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_scan_test.py

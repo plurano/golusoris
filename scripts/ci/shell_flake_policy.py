@@ -34,7 +34,9 @@ EXCLUDED_EXACT = {
     "tools/.pre-commit-config.yaml",
 }
 
-YAML_BLOCK_SCALAR_RE = re.compile(r"^\s*(?:-\s+)?(?:[a-zA-Z0-9_-]+:\s*)?[|>][-+0-9]*\s*$")
+YAML_BLOCK_SCALAR_RE = re.compile(
+    r"^\s*(?:-\s+)?(?:[a-zA-Z0-9_-]+:\s*)?(?:&[^\s\[\]{},]+\s+)?[|>][-+0-9]*\s*$"
+)
 MAX_SCAN_FILES = 20000
 MAX_LISTED_PATHS = 1_000_000  # Scalar bound on one raw git listing before scope filtering.
 MAX_FILE_LINES = 10000

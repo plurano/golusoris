@@ -6,8 +6,8 @@
 
 The result reads as if every aliased step and value were written where it is used. Forms read:
 a step (`- &name` alone, `- *name`) and a mapping value (`key: &name ...`, `key: *name`).
-A step alias with no earlier anchor is an error. A value alias with no earlier anchor stays as
-written, so the check that needs the value fails. `steps: *name` stays for its own reader.
+Any other anchor or alias form, an alias with no earlier anchor and an anchor name used twice are
+errors. Block scalar text is copied as written. `steps: *name` stays for its own reader.
 """
 
 from __future__ import annotations
@@ -18,11 +18,16 @@ from pathlib import Path
 from typing import NamedTuple
 
 NAME = r"([^\s\[\]{},]+)"
+KEY = r"[^\s:#&*\[{][^:#]*:"
 STEP_ANCHOR = re.compile(rf"^      - &{NAME}\s*(?:#.*)?$")
 STEP_ALIAS = re.compile(rf"^      - \*{NAME}\s*(?:#.*)?$")
 VALUE_ANCHOR = re.compile(rf"^(\s*(?:- )?)([\w-]+): +&{NAME}(?: +(.*))?$")
 VALUE_ALIAS = re.compile(rf"^(\s*(?:- )?)([\w-]+): +\*{NAME}\s*(?:#.*)?$")
-BLOCK_HEADER = re.compile(r"^(?:[|>][1-9+-]*)?\s*(?:#.*)?$")
+# Where a node starts, optionally inside a flow collection: any anchor or alias not read above.
+OTHER_FORM = re.compile(rf"^\s*(?:- +)*(?:{KEY}\s+)?(?:[\[{{](?:.*[\[{{,:])?\s*)?[&*][^\s&*]")
+BLOCK_SCALAR = re.compile(
+    rf"^(?P<prefix>\s*(?:- +)*)(?P<key>{KEY}\s+)?(?:&{NAME}\s+)?[|>][-+0-9]*\s*(?:#.*)?$"
+)
 STEP_INDENT = 6
 
 
@@ -52,7 +57,15 @@ class Expander:
         self.steps: dict[str, list[str]] = {}
         self.values: dict[str, Value] = {}
         self.open: list[Open] = []
+        self.names: set[str] = set()
         self.dash = False
+        self.scalar: int | None = None  # column that block scalar text stands behind
+
+    def define(self, name: str) -> None:
+        """Record one anchor name; each may be used once."""
+        if name in self.names:
+            raise ValueError(f"anchor &{name} is defined twice")
+        self.names.add(name)
 
     def close(self, indent: int) -> None:
         """Store every open anchor that a line at this column ends."""
@@ -70,6 +83,7 @@ class Expander:
         """Read a step anchor or alias line; False for any other line."""
         anchor = STEP_ANCHOR.match(line)
         if anchor:
+            self.define(anchor.group(1))
             self.open.append(Open(anchor.group(1), STEP_INDENT, None, len(self.out)))
             self.dash = True
             return True
@@ -81,43 +95,69 @@ class Expander:
         self.out.extend(self.steps[alias.group(1)])
         return True
 
+    def alias(self, prefix: str, key: str, name: str) -> None:
+        """Append the value an alias stands for, moved to the column of its key."""
+        if name not in self.values:
+            raise ValueError(f"value alias *{name} has no earlier value anchor")
+        stored = self.values[name]
+        shift = len(prefix) - stored.indent
+        self.out.append(f"{prefix}{key}: {stored.head}".rstrip())
+        self.out.extend(
+            " " * (len(text) - len(text.lstrip(" ")) + shift) + text.lstrip(" ") if text else ""
+            for text in stored.body
+        )
+
     def value(self, line: str) -> None:
         """Append one ordinary line, writing out a value anchor or alias."""
         anchor = VALUE_ANCHOR.match(line)
         alias = VALUE_ALIAS.match(line)
-        if anchor and anchor.group(2) != "steps":
-            prefix, key, name, rest = anchor.groups()
-            head = rest or ""
-            self.out.append(f"{prefix}{key}: {head}".rstrip())
-            if BLOCK_HEADER.match(head):
-                self.open.append(Open(name, len(prefix), head, len(self.out)))
-            else:
-                self.values[name] = Value(head, len(prefix), [])
-        elif alias and alias.group(2) != "steps" and alias.group(3) in self.values:
-            prefix, key, name = alias.groups()
-            stored = self.values[name]
-            shift = len(prefix) - stored.indent
-            self.out.append(f"{prefix}{key}: {stored.head}".rstrip())
-            self.out.extend(
-                " " * (len(text) - len(text.lstrip(" ")) + shift) + text.lstrip(" ")
-                if text
-                else ""
-                for text in stored.body
-            )
+        if anchor:
+            self.anchor(line, *anchor.groups(default=""))
+        elif alias and alias.group(2) != "steps":
+            self.alias(*alias.groups())
+        elif not alias and OTHER_FORM.match(line):
+            raise ValueError(f"anchor or alias form not read: {line.strip()}")
         else:
             self.out.append(line)
 
+    def anchor(self, line: str, prefix: str, key: str, name: str, head: str) -> None:
+        """Append an anchored value without its anchor and start reading its nested lines."""
+        self.define(name)
+        if key == "steps":
+            self.out.append(line)
+            return
+        self.out.append(f"{prefix}{key}: {head}".rstrip())
+        self.open.append(Open(name, len(prefix), head, len(self.out)))
+
+    def first_key(self, line: str, indent: int) -> str:
+        """Return the first line of an anchored step with its dash written in front."""
+        self.dash = False
+        if indent != STEP_INDENT + 2:
+            raise ValueError(f"step anchor with no step in front of: {line.strip()}")
+        return line[:STEP_INDENT] + "- " + line[STEP_INDENT + 2 :]
+
     def read(self, line: str) -> None:
         """Read one input line."""
-        content = line.strip() and not line.lstrip().startswith("#")
-        if content:
-            self.close(len(line) - len(line.lstrip(" ")))
-        if self.step(line):
+        indent = len(line) - len(line.lstrip(" "))
+        in_scalar = self.scalar is not None and indent > self.scalar
+        if in_scalar or not line.strip() or line.lstrip().startswith("#"):
+            self.out.append(line)
             return
-        if content and self.dash:
-            line = line[:STEP_INDENT] + "- " + line[STEP_INDENT + 2 :]
-            self.dash = False
-        self.value(line)
+        self.close(indent)
+        if self.dash:
+            line = self.first_key(line, indent)
+        self.scalar = scalar_column(line)
+        if not self.step(line):
+            self.value(line)
+
+
+def scalar_column(line: str) -> int | None:
+    """Return the column that block scalar text stands behind, None when line starts none."""
+    match = BLOCK_SCALAR.match(line)
+    if not match:
+        return None
+    prefix = match.group("prefix")
+    return len(prefix) if match.group("key") else max(prefix.rfind("-"), 0)
 
 
 def expand(lines: list[str]) -> list[str]:
@@ -135,7 +175,7 @@ def expand_text(path: Path) -> str:
 
 
 def main(argv: list[str]) -> int:
-    """Print one expanded workflow; exit 1 on an unknown step alias, 3 on usage or read error."""
+    """Print one expanded workflow; exit 1 on a form it cannot read, 3 on usage or read error."""
     if len(argv) != 1:
         sys.stderr.write("usage: workflow_aliases.py WORKFLOW\n")
         return 3

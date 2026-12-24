@@ -287,6 +287,14 @@ def resolve_aliases(found: list[Job]) -> None:
                 job.steps = list(source.steps)
 
 
+def unreadable_types(path: Path, form: str) -> str:
+    """Return the message for a pull_request types form this check cannot read."""
+    return (
+        f"{path.name}: pull_request types form not readable: {form};"
+        " use a one-line flow list or a block sequence"
+    )
+
+
 def violations(path: Path) -> list[str]:
     """Return one message per applicable job without stop-on-draft first."""
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -294,6 +302,8 @@ def violations(path: Path) -> list[str]:
     try:
         lines = workflow_aliases.expand(lines)
     except ValueError as err:
+        if trigger.unreadable:
+            return [unreadable_types(path, trigger.unreadable)]
         return [f"{path.name}: {err}"]
     if not trigger.present:
         return []
@@ -306,10 +316,7 @@ def violations(path: Path) -> list[str]:
     ]
     if any(gated(job) and not exempt(job) for job in found):
         if trigger.unreadable:
-            messages.append(
-                f"{path.name}: pull_request types form not readable: {trigger.unreadable};"
-                " use a one-line flow list or a block sequence"
-            )
+            messages.append(unreadable_types(path, trigger.unreadable))
         else:
             missing = [t for t in REQUIRED_TYPES if t not in trigger.types]
             if missing:

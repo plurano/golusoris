@@ -257,10 +257,14 @@ class ShellFlakePolicyTest(unittest.TestCase):
 
     def test_boundary_yaml_list_item_block_scalar(self) -> None:
         """Verify list-item YAML block scalar headers are not joined with script lines."""
-        content = "jobs:\n  a:\n    steps:\n      - run: |\n          grep -q PAT file.txt\n"
-        path = self.write_fixture(".github/workflows/list_item.yml", content)
-        findings = shell_flake_policy.scan_file(str(path), check_download=False)
-        self.assertEqual(findings, [])
+        for header in ("|", "&script |", "&script |-"):
+            with self.subTest(header=header):
+                content = (
+                    f"jobs:\n  a:\n    steps:\n      - run: {header}\n          grep -q PAT file.txt\n"
+                )
+                path = self.write_fixture(".github/workflows/list_item.yml", content)
+                findings = shell_flake_policy.scan_file(str(path), check_download=False)
+                self.assertEqual(findings, [])
 
     def test_boundary_grep_stderr_dev_null(self) -> None:
         """Verify 2>/dev/null stderr redirection is not flagged as early exit."""
