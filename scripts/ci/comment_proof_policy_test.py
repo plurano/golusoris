@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-import unittest
 from pathlib import Path
-from unittest import mock
+from unittest import TestCase, main, mock
 
 import comment_proof_policy as policy
 import repo_git
@@ -46,7 +45,7 @@ PLANTED = (
 )
 
 
-class CommentProofPolicyTest(unittest.TestCase):
+class CommentProofPolicyTest(TestCase):
     """Run the policy on scratch repositories."""
 
     def setUp(self) -> None:
@@ -83,6 +82,7 @@ class CommentProofPolicyTest(unittest.TestCase):
             with self.subTest(comment=comment):
                 self.assertIn(f"app.go:{line}: comment states gobot v2.6.0", self.check(comment, 1))
                 self.check(comment + "// (TestFinalizeFaults)", 0)
+                self.check(comment + "// Other text. TestFinalizeFaults shows it.", 0)
         self.assertIn("app.go:6: ", self.check("var a = 1\nvar b = 1\n\n// gobot v2.6.0 faults", 1))
 
     def test_name_forms(self) -> None:
@@ -184,7 +184,10 @@ class CommentProofPolicyTest(unittest.TestCase):
     def test_symlink_is_skipped(self) -> None:
         """Leave a linked file to the check of its target."""
         self.write("notes.txt", "package app\n\n// gobot v2.6.0 does this\n")
-        (self.root / "link.go").symlink_to("notes.txt")
+        try:
+            (self.root / "link.go").symlink_to("notes.txt")
+        except OSError as error:
+            self.skipTest(f"symlinks unsupported: {error}")
         self.assertEqual(self.run_policy()[0], 0)
 
     def test_proof_must_be_near(self) -> None:
@@ -239,4 +242,4 @@ class CommentProofPolicyTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    main()
