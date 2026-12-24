@@ -230,9 +230,14 @@ check_action_wiring() {
 # check_wiring proves the workflows install cgo headers and system packages
 # through these scripts, never inline and never from the caller's workspace.
 check_wiring() {
-	local workflows="$1"
 	local actions="${2:-$repo_root/.github/actions}"
-	local name
+	local name source workflows="$suite_root/expanded"
+	# Count steps as GitHub runs them: with every YAML alias written out.
+	rm -rf "$workflows" && mkdir -p "$workflows"
+	for source in "$1"/*.yml "$1"/*.yaml; do
+		[[ -e "$source" ]] || continue
+		python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$source" >"$workflows/${source##*/}" || return 1
+	done
 	for name in ci portability release; do
 		if ! grep -Fq 'uses: ./.github/actions/install-cgo-libs' "$workflows/$name.yml"; then
 			printf '%s.yml does not install cgo headers through ./.github/actions/install-cgo-libs\n' "$name" >&2
@@ -341,6 +346,16 @@ expect_wiring_rejection() {
 }
 expect_wiring_rejection inline-cgo portability.yml \
 	's|uses: \./\.github/actions/install-cgo-libs|run: sudo apt-get install -y libudev-dev|'
+# GitHub runs .yaml workflows too.
+yaml_workflows="$suite_root/inline-cgo-yaml"
+mkdir -p "$yaml_workflows"
+cp -R "$repo_root/.github/workflows/." "$yaml_workflows/"
+check_wiring "$yaml_workflows"
+printf 'jobs:\n  a:\n    steps:\n      - run: sudo apt-get install -y libudev-dev\n' >"$yaml_workflows/extra.yaml"
+if check_wiring "$yaml_workflows" >/dev/null 2>&1; then
+	printf 'workflow wiring check accepted a .yaml workflow that inlines the cgo header list\n' >&2
+	exit 1
+fi
 expect_wiring_rejection sweep-without-cgo ci.yml \
 	'0,\|uses: \./\.github/actions/install-cgo-libs|s||run: "true"|'
 # shellcheck disable=SC2016 # Plant the literal caller-workspace path.
