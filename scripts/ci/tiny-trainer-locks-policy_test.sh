@@ -334,6 +334,8 @@ fi
 scoped_calls() {
 	printf '%s\n' "$1/$audit_lock" "$1/$2"
 }
+
+# Assert the exit status of a scoped audit and that it scanned exactly those two locks.
 assert_scoped_audit() {
 	local case_name="$1" lock="$2" expected="$3"
 	shift 3
