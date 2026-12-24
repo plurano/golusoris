@@ -56,3 +56,13 @@ completion receipts. Sweeps expired scratch each `expiry_sweep_interval`.
 context error and leaves scratch open; active callback retains shared state.
 Join timeout error + warn log name worker step (`list completions`, `complete upload <id>`,
 `sweep expired uploads`, `wait for work`): stuck call visible in CI output (#736).
+
+## Migration and maintenance
+
+- Migration: replace `OnComplete(fn)` with `OnComplete("stable.id.v1", fn)` and
+ handle registration error. Versioned receipts reject pre-version state; drain
+ old completion receipts before upgrade.
+- Maintenance walks at most 256 directory entries per call and carries an
+  advancing cursor across ticks; shutdown closes retained directory handles.
+  Resumed cursor hitting directory end restarts once in same call: entries
+  created after previous pass seen next tick, no empty pass.

@@ -19,15 +19,6 @@ digest; `sha256`/`crc32c`/`md5`). Unsupported algorithm ->
 `ErrUnsupportedConstraint`. Never silently dropped. `PresignedRequest.Header` = headers client sends
 verbatim; `Expires` = server-enforced deadline.
 
-## Backends
-
-| Backend | Notes |
-| --- | --- |
-| `NewLocalBucket(dir)` | Files on disk; `os.Root` confinement blocks traversal + symlink escape. Keys: canonical, <= 1024 bytes. Every new object gets a bounded sidecar bound to body size + SHA-256. `URL` returns `file://` |
-| `NewS3Bucket(ctx, S3Options)` | S3/MinIO via aws-sdk-go-v2. `URL` returns presigned GET. Implements `Copier` + `PutPresigner`. MinIO: set `Endpoint` + `PathStyle`. |
-| `gcs.New(ctx, gcs.Options, clock)` | Own module `storage/gcs`; `gcs.Module` replaces `storage.Module`. See `storage/gcs/AGENTS.md`. |
-| `azblob.New(azblob.Options, clock)` | Own module `storage/azblob`; `azblob.Module` replaces `storage.Module`. See `storage/azblob/AGENTS.md`. |
-
 ## Don't
 
 - Don't call `URL` on `LocalBucket` expecting HTTP URL — serve with `httpx/rangeserve` instead.
@@ -45,6 +36,7 @@ verbatim; `Expires` = server-enforced deadline.
 - Local `Put`: per-base lock + transaction journal through same `os.Root` as mutation. Names `.golusoris-*` (`put-*.tmp`, `meta-*.json`, `lock`, `staging`, journal) reserved, omitted from listings.
 - Local reads fail closed on body hash mismatch.
 - Parent-sync failure of local `Put` or `Delete` = indeterminate commit: change visible, caller receives durability error.
+- `gcs.Module` / `azblob.Module` replace `storage.Module`; wire one. MinIO needs `Endpoint` + `PathStyle`.
 - New backend -> run `testutil/objstore.RunConformance` against it.
 
-Bucket interface and S3 backend: [REFERENCE.md](REFERENCE.md). Read before changing this package.
+Backend list, bucket interface and S3 backend: [REFERENCE.md](REFERENCE.md). Read before changing this package.

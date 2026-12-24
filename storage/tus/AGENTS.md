@@ -51,9 +51,7 @@ node-local scratch during upload. Stream into Bucket once on
  checkpoint.
 - Completion metadata clones at receipt ingress and per callback. Callback map
   mutation cannot alter durable state or later callback payloads.
-- Migration: replace `OnComplete(fn)` with `OnComplete("stable.id.v1", fn)` and
- handle registration error. Versioned receipts reject pre-version state; drain
- old completion receipts before upgrade.
+- Drain old completion receipts before upgrading across a receipt version.
 - Completion receipt survives scratch cleanup and process restart. Expiry sweep
   never removes upload carrying completion receipt.
 - Receipt acknowledgement removes receipt then fsyncs parent directory. Sync
@@ -61,10 +59,6 @@ node-local scratch during upload. Stream into Bucket once on
  caller receives durability error.
 - Directory durability: Unix `fsync`; Windows attempts `FlushFileBuffers`, then
  accepts only unsupported read-only-directory errors after file sync.
-- Maintenance walks at most 256 directory entries per call and carries an
-  advancing cursor across ticks; shutdown closes retained directory handles.
-  Resumed cursor hitting directory end restarts once in same call: entries
-  created after previous pass seen next tick, no empty pass.
 - Expiry activity = newest data/info mtime. Sweeper uses same per-upload lock as
   tusd, skips active request, rechecks expiry while locked. `upload_expiry` and
   `expiry_sweep_interval` must be positive.
@@ -73,4 +67,4 @@ node-local scratch during upload. Stream into Bucket once on
 - CORS for tus's custom headers is delegated to `httpx/cors`, not configured here.
 - Never share `scratch_dir` between applications. `max_size` must be positive; `scratch` accepts only `local`.
 
-API and wiring: [REFERENCE.md](REFERENCE.md). Read before changing this package.
+API, wiring, migration and maintenance: [REFERENCE.md](REFERENCE.md). Read before changing this package.

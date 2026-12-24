@@ -19,15 +19,6 @@ No fx module — construct `Renderer` directly and `Close()` it.
 
 ## Generation (`pdf`)
 
-| Symbol | Purpose |
-| --- | --- |
-| `pdf.NewRendererContext(ctx, Options)` | start persistent Chrome bound to `ctx`; return `*Renderer` |
-| `Renderer.RenderURL(ctx, url, RenderOptions)` | navigate + print → PDF bytes |
-| `Renderer.RenderHTML(ctx, html, RenderOptions)` | render HTML data URL |
-| `Renderer.Close()` | kill the browser process |
-| `pdf.Options` | `Timeout`, `LaunchTimeout`, `NoSandbox`, `DisableGPU`, `ChromePath` |
-| `pdf.RenderOptions` | layout, scale, background, margins, paper |
-
 Chrome/Chromium must be installed and discoverable via PATH, `CHROME_PATH`,
 `CHROMIUM_PATH`, or `Options.ChromePath`. One browser process per `Renderer`,
 reused across calls. Each render owns transient tab; concurrent calls stay
@@ -44,22 +35,6 @@ limit (30 s, pipe mode) off: `LaunchTimeout` sole bound. Launch error
 carries last 4 KiB of Chrome output, or says Chrome printed nothing.
 Spent `LaunchTimeout` -> fail without starting Chrome.
 
-```go
-r, err := pdf.NewRendererContext(ctx, pdf.Options{Timeout: 30 * time.Second})
-if err != nil { return err }
-defer r.Close()
-opts := pdf.RenderOptions{PrintBackground: true}
-data, err := r.RenderHTML(ctx, "<h1>Invoice</h1>", opts)
-```
-
-## Parsing (`pdf/parse`)
-
-```go
-info, err := parse.Info(ctx, r, "report.pdf")
-err = parse.Validate(ctx, r)
-err = parse.Merge(ctx, []string{"a.pdf", "b.pdf"}, "out.pdf")
-```
-
 ## Don't
 
 - Don't add chromedp/pdfcpu to root module — keep them in this nested
@@ -71,3 +46,5 @@ err = parse.Merge(ctx, []string{"a.pdf", "b.pdf"}, "out.pdf")
  it sandboxed, on allowlist, off request path.
 - Don't set `NoSandbox` outside locked-down container — it removes Chrome
  security boundary.
+
+API table and examples: [REFERENCE.md](REFERENCE.md). Read before changing this package.

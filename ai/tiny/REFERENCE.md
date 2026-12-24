@@ -52,6 +52,13 @@ it via `Predictor`.
 
 ## Design notes
 
+- **Version allocation:** Registries MUST assign `Model.Version`
+ monotonically per `(TenantID, Name)` so apps can pin working
+ version while training replacements. `MemoryRegistry` does this
+ in-process; `PGRegistry` reads `max(version)+1` and lets unique
+ index `(tenant_id, name, version)` reject racing writers, which retry
+ with fresh max (bounded loop). `tenant_id` is stored as `''` (never
+ NULL) for single-tenant case so index + `Latest` stay simple.
 - **Dataset URI:** local `file:` only. Trainer `Options.DatasetRoot`: required
  canonical absolute directory. Dataset path: regular file beneath
  `<DatasetRoot>/<TenantID|_default>`; copied to `/work/input/dataset`.

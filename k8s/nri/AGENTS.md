@@ -13,16 +13,6 @@ call bounded by context timeout automatically.
 **Own `go.mod` sub-module** (`github.com/golusoris/golusoris/k8s/nri`) — see
 "Why its own module" below.
 
-## Key surface
-
-| Symbol | Purpose |
-| --- | --- |
-| `Hooks` | `CreateContainer` / `StartContainer` / `StopContainer` / `RemovePodSandbox` callbacks — all four mandatory |
-| `Options` | `name`, `index`, `hook_timeout` (koanf, prefix `nri`) |
-| `ProvideHooks(hooks)` | `fx.Option` supplying `Hooks` to `Module` |
-| `New(opts, hooks)` | non-fx constructor — builds a `Registration` without connecting |
-| `Registration.Stub` | the underlying `nristub.Stub` — `Start`/`Run`/`Stop`/`Wait` |
-
 ## Wiring
 
 ```go
@@ -58,15 +48,6 @@ It is deliberately not `k8s/operator/nri` or file in `k8s/operator/`:
 `operator` wraps controller-runtime `manager.Manager` against Kubernetes API server; this package talks to containerd directly over Unix socket and needs no Kubernetes API access at all. They compose (app
 can run both), but neither depends on other.
 
-## Testing
-
-`nri_test.go` covers construction (`newRegistration` — hook validation,
-timeout validation, name/index → stub-option wiring) against hand-rolled
-`fakeStub` implementing `nristub.Stub`, and `*plugin` adapter's hook
-dispatch (round-trip, error propagation, timeout) directly — no real
-containerd socket is ever opened. `New` itself is also safe to unit-test
-without cluster: `nristub.New` only validates and assigns identity: real connection happens on `Stub.Start`/`Stub.Run`.
-
 ## Don't
 
 - Don't call `Registration.Stub.Start`/`.Run` yourself when using `Module` —
@@ -77,3 +58,5 @@ without cluster: `nristub.New` only validates and assigns identity: real connect
  of four.
 - Don't remove `bounded` timeout wrapper to "simplify" hook — NRI
  hook that hangs blocks containerd request that triggered it.
+
+Key surface and testing: [REFERENCE.md](REFERENCE.md). Read before changing this package.

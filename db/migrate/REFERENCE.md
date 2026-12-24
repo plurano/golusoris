@@ -25,6 +25,16 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - `sqlscan.go` splits statements: comments dropped, quoted text kept; dollar quote, backslash in literal,
   unterminated quote/comment -> no repair.
 
+## Source URLs and lock timeout
+
+- golang-migrate file parser joins URL host + path. Windows drive path ->
+  `file://C:/dir`, not RFC 8089 `file:///C:/dir`; UNC -> `file:////server/share`.
+  `fileSourceURLFor(path, windows)` pure; tests run Windows rows on every OS.
+- Default `lock_timeout` (1min), added by `pgxToMigrateURL`:
+  Bounds every lock wait: statement locks, advisory lock (below 15 s it cuts golang-migrate `LockTimeout` first,
+  55P03 instead of `ErrLockTimeout`), CREATE/DROP INDEX CONCURRENTLY waits on open transactions (fail after 1min).
+  Key in any case or `options` naming lock_timeout counts as set.
+
 ## Pinned upstream
 
 - `golang-migrate/migrate/v4` v4.20.1 (`go.mod`)

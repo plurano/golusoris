@@ -13,12 +13,7 @@ Shipped trainers: Gemma text generation; LiteRT image classification.
 ## Design notes
 
 - **Version allocation:** Registries MUST assign `Model.Version`
- monotonically per `(TenantID, Name)` so apps can pin working
- version while training replacements. `MemoryRegistry` does this
- in-process; `PGRegistry` reads `max(version)+1` and lets unique
- index `(tenant_id, name, version)` reject racing writers, which retry
- with fresh max (bounded loop). `tenant_id` is stored as `''` (never
- NULL) for single-tenant case so index + `Latest` stay simple.
+ monotonically per `(TenantID, Name)`.
 - **Modality + TaskKind are required** so Trainer knows which
  Python toolchain / base model to load and so Registry can filter
  models at retrieval time without opening artifact bytes.

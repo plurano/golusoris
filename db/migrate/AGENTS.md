@@ -17,14 +17,8 @@ other golang-migrate database URL whose driver program registers.
 - Filesystem source URL escapes reserved path bytes; `?` and `#` remain filename bytes.
 - `migrate.go` blank-imports golang-migrate `source/file`: missing import -> `Options.Path`
   fails "unknown driver 'file'" (before #643 fix: never registered).
-- golang-migrate file parser joins URL host + path. Windows drive path ->
-  `file://C:/dir`, not RFC 8089 `file:///C:/dir`; UNC -> `file:////server/share`.
-  `fileSourceURLFor(path, windows)` pure; tests run Windows rows on every OS.
 - `pgxToMigrateURL` rewrites `postgres://` → `pgx5://` so users keep their normal pgx DSN.
   Adds `lock_timeout=1min` when DSN sets none (`0` included wins): blocked statement fails 55P03, no endless wait.
-  Bounds every lock wait: statement locks, advisory lock (below 15 s it cuts golang-migrate `LockTimeout` first,
-  55P03 instead of `ErrLockTimeout`), CREATE/DROP INDEX CONCURRENTLY waits on open transactions (fail after 1min).
-  Key in any case or `options` naming lock_timeout counts as set.
 - Default `lock_timeout` covers `postgres://`, `postgresql://`, `pgx5://`.
 - `New` applies `db.ssl.*` + `db.password_file` via `dbpgx.Options.ConnString` only to inherited `db.dsn`.
   Explicit `db.migrate.dsn` = own role: used as given, scheme rewritten only. #810.

@@ -6,6 +6,15 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Reference — storage/
 
+## Backends
+
+| Backend | Notes |
+| --- | --- |
+| `NewLocalBucket(dir)` | Files on disk; `os.Root` confinement blocks traversal + symlink escape. Keys: canonical, <= 1024 bytes. Every new object gets a bounded sidecar bound to body size + SHA-256. `URL` returns `file://` |
+| `NewS3Bucket(ctx, S3Options)` | S3/MinIO via aws-sdk-go-v2. `URL` returns presigned GET. Implements `Copier` + `PutPresigner`. MinIO: set `Endpoint` + `PathStyle`. |
+| `gcs.New(ctx, gcs.Options, clock)` | Own module `storage/gcs`; `gcs.Module` replaces `storage.Module`. See `storage/gcs/AGENTS.md`. |
+| `azblob.New(azblob.Options, clock)` | Own module `storage/azblob`; `azblob.Module` replaces `storage.Module`. See `storage/azblob/AGENTS.md`. |
+
 ## Bucket interface
 
 ```go
