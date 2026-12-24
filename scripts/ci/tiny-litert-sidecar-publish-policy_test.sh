@@ -80,8 +80,9 @@ check_manifest_identity() {
 # tiny-trainer-locks-policy_test.sh covers the audit steps and the job-level conditions.
 check_contracts_pillow() {
 	local path="$1" contracts
-	local step=$'      - name: Check the Pillow exception against tracked Python code\n        shell: bash\n        run: bash scripts/ci/pillow-vex-exception.sh\n\n'
-	contracts="$(awk '/^  [^ #]/ { on = ($0 == "  contracts:") } on' "$path" && printf x)"
+	local step=$'      - name: Check the Pillow exception against tracked Python code\n        shell: bash\n        run: bash scripts/ci/pillow-vex-exception.sh\n      - '
+	# Blank lines and comments do not end a step, so they go before matching up to the next step.
+	contracts="$(awk '/^  [^ #]/ { on = ($0 == "  contracts:") } on && !/^[[:space:]]*(#|$)/' "$path")"
 	if [[ "$contracts" != *"$step"* ]]; then
 		printf '%s contracts must check the Pillow exception unconditionally\n' "$path" >&2
 		return 1
@@ -261,6 +262,8 @@ expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$
 for key in 'if: false' 'continue-on-error: true'; do
 	conditional_pillow="$suite_root/conditional-pillow.yml"
 	sed "/pillow-vex-exception.sh/a\\        $key" "$workflow" >"$conditional_pillow"
+	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
+	sed "/pillow-vex-exception.sh/a\\\\n      # A comment.\\n        $key" "$workflow" >"$conditional_pillow"
 	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
 done
 

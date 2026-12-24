@@ -352,6 +352,27 @@ if [[ "$(cat "$stub_call_log")" != "$repo_root/$sidecar_lock" ]] ||
 	fail_audit_case "main scoped" "got $(cat "$stub_call_log"): $scoped_out"
 fi
 
+# The stub root has no Dockerfiles: a scoped audit ignores them, an audit of every lock refuses.
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+: >"$stub_call_log"
+if ! process_locks --audit "$stub_audit_src" 3 "${sidecar_lock%/requirements.lock}" >"$audit_out" 2>"$audit_err" ||
+	[[ "$(cat "$stub_call_log")" != "$stub_audit_src/$sidecar_lock" ]]; then
+	fail_audit_case "scoped without Dockerfiles" "got $(cat "$stub_call_log" "$audit_err")"
+fi
+printf '%s\n' "$sidecar_lock"$'\tCVE-sidecar' >"$stub_flagged_file"
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+audit_status=0
+process_locks --audit "$stub_audit_src" 3 "${sidecar_lock%/requirements.lock}" >"$audit_out" 2>"$audit_err" || audit_status=$?
+if ((audit_status != 1)); then
+	fail_audit_case "scoped finding through process_locks" "expected exit 1, got $audit_status ($(cat "$audit_err"))"
+fi
+: >"$stub_flagged_file"
+audit_status=0
+process_locks --audit "$stub_audit_src" 3 '' >"$audit_out" 2>"$audit_err" || audit_status=$?
+if ((audit_status != 3)) || ! grep -Fq 'Dockerfile not found' "$audit_err"; then
+	fail_audit_case "full audit without Dockerfiles" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
+fi
+
 # Expect usage and exit 2 before Docker starts.
 assert_usage_refused() {
 	local status=0
@@ -431,9 +452,9 @@ assert_vex_refused "no lock pins pillow==13.0.0"
 rm "$stub_vex"
 assert_vex_refused "OpenVEX file not found"
 
-# Print the text of one job of a workflow.
+# Print one job of a workflow without blank lines and comments, which do not end a step.
 workflow_job() {
-	awk -v job="  $2:" '/^  [^ #]/ { on = ($0 == job) } on' "$1"
+	awk -v job="  $2:" '/^  [^ #]/ { on = ($0 == job) } on && !/^[[:space:]]*(#|$)/' "$1"
 }
 
 audit_run=$'        shell: bash\n        run: bash scripts/ci/tiny-trainer-locks.sh --audit'
@@ -445,11 +466,10 @@ publish_build=$'      - name: Build and push multi-arch candidate by digest\n'
 
 # Matching the whole step leaves no room for another condition, another scope or an ignored failure.
 check_workflow_audits() {
-	local contracts publish
-	# The sentinel keeps the blank line that ends the job.
-	contracts="$(workflow_job "$1" contracts && printf x)"
-	publish="$(workflow_job "$1" publish && printf x)"
-	if [[ "$contracts" != *"$contracts_audit"* ]]; then
+	local contracts publish contracts_audit="${contracts_audit%$'\n'}" publish_audit="${publish_audit%$'\n'}"
+	contracts="$(workflow_job "$1" contracts)"$'\n'
+	publish="$(workflow_job "$1" publish)"$'\n'
+	if [[ "$contracts" != *"$contracts_audit" && "$contracts" != *"$contracts_audit      - "* ]]; then
 		printf 'contracts must run the exact audit step\n'
 	elif [[ "$publish" != *"$publish_audit$publish_build"* ]]; then
 		printf 'publish must run the exact audit step directly before the push\n'
@@ -504,6 +524,8 @@ for name in tiny-litert-sidecar-image tiny-trainer-images; do
 	assert_workflow_refused "$workflow" "$publish_audit" '' "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit$publish_build" "$publish_build$publish_audit" "$refusal"
 	assert_workflow_refused "$workflow" "$step" "$step"$'        continue-on-error: true\n' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit" \
+		"$publish_audit"$'      # A comment.\n        continue-on-error: true\n' "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit" "${publish_audit/"$publish_if"/}" "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit" "$publish_audit_head"$' ai/tiny/other\n\n' "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit" \
@@ -512,6 +534,8 @@ for name in tiny-litert-sidecar-image tiny-trainer-images; do
 	refusal='contracts must run the exact audit step'
 	assert_workflow_refused "$workflow" "$contracts_audit" '' "$refusal"
 	assert_workflow_refused "$workflow" "$step" "$step"$'        continue-on-error: true\n' "$refusal"
+	assert_workflow_refused "$workflow" "$contracts_audit" \
+		"$contracts_audit"$'      # A comment.\n        continue-on-error: true\n' "$refusal"
 	assert_workflow_refused "$workflow" "$contracts_audit" "${contracts_audit/"$contracts_if"/}" "$refusal"
 	assert_workflow_refused "$workflow" "$contracts_audit" "$contracts_audit_head"$' ai/tiny/other\n\n' "$refusal"
 	assert_workflow_refused "$workflow" $'\n  contracts:\n' $'\n  contracts:\n    if: false\n' \

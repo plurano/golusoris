@@ -267,11 +267,17 @@ main() {
 }
 
 # Validate the target list and Dockerfiles before running the selected mode.
+# A scoped audit reads one lock only, so another image's Dockerfile cannot block it.
 process_locks() {
 	local mode="$1" root="$2" failure="$3" scope="$4"
 	local index target python_version cutoff work version name
 	local -a targets=("${LOCK_TARGETS[@]}")
 	local -a versions=()
+	if [[ -n "$scope" ]]; then
+		audit_locks "$root" "$scope" || return $?
+		printf 'tiny trainer locks: audit (%s only)\n' "$scope" || return 3
+		return 0
+	fi
 	for target in "${targets[@]}"; do
 		version="$(extract_dockerfile_python_version "$root/$target/Dockerfile")" || return "$failure"
 		versions+=("$version")
@@ -286,11 +292,7 @@ process_locks() {
 		return "$failure"
 	fi
 	if [[ "$mode" == --audit ]]; then
-		audit_locks "$root" "$scope" || return $?
-		if [[ -n "$scope" ]]; then
-			printf 'tiny trainer locks: audit (%s only)\n' "$scope" || return 3
-			return 0
-		fi
+		audit_locks "$root" || return $?
 		printf 'tiny trainer locks: audit (%d contexts)\n' "$MAX_LOCK_CONTEXTS" || return 3
 		return 0
 	fi
