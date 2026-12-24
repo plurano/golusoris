@@ -54,10 +54,15 @@ jobs:
           PYTHONPATH="" uv run --python 3.14 --with-requirements ai/tiny/serve/tflite/sidecar/requirements.lock \
             --with pytest python -B -m pytest -q -p no:cacheprovider ai/tiny/serve/tflite/sidecar/test_sidecar.py
 
-      # A dated waiver may have expired since merge.
-      - name: Audit hash-locked dependencies
+      - name: Check the Pillow exception against tracked Python code
         shell: bash
-        run: bash scripts/ci/tiny-trainer-locks.sh --audit
+        run: bash scripts/ci/pillow-vex-exception.sh
+
+      # The publish job audits before it pushes; failing here would block resuming a pushed tag.
+      - name: Audit hash-locked dependencies
+        if: github.event_name != 'push' && !inputs.publish
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit ai/tiny/serve/tflite/sidecar
 
   build-smoke:
     name: Build and smoke (litert sidecar)
@@ -269,10 +274,11 @@ jobs:
             exit 1
           fi
 
-      # Approval can take days, so a dated waiver may expire after the contracts job.
+      # A pushed tag is immutable, so only a new image needs a clean audit.
       - name: Audit hash-locked dependencies before publishing
+        if: steps.existing.outputs.exists != 'true'
         shell: bash
-        run: bash scripts/ci/tiny-trainer-locks.sh --audit
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit ai/tiny/serve/tflite/sidecar
 
       - name: Build and push multi-arch candidate by digest
         id: push

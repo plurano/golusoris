@@ -130,12 +130,17 @@ run_audit_container() {
 }
 
 # Validate before Docker, then apply waivers only to individual reported findings.
+# A scope drops the locks of other images, but never the lock of pip-audit, which runs in the release job.
 audit_locks() {
-	local root="$1" audit_home="$tiny_trainer_lock_tmp/audit"
-	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock)
+	local root="$1" scope="${2-}" audit_home="$tiny_trainer_lock_tmp/audit"
+	local -a locks=(scripts/ci/tiny-trainer-pip-audit.lock) targets=("${LOCK_TARGETS[@]}")
 	local -a lock_args=()
 	local target lock ignores scripts status=0
-	for target in "${LOCK_TARGETS[@]}"; do
+	if [[ -n "$scope" ]]; then
+		targets=("$scope")
+		lock_args=(--scoped)
+	fi
+	for target in "${targets[@]}"; do
 		locks+=("$target/requirements.lock")
 	done
 	for lock in "${locks[@]}"; do
@@ -208,6 +213,23 @@ lock_mode_valid() {
 	esac
 }
 
+# Only --audit takes a scope, and only one known target.
+lock_scope_valid() {
+	local target
+	if (($# < 2)); then
+		return 0
+	fi
+	if (($# > 2)) || [[ "$1" != --audit ]]; then
+		return 1
+	fi
+	for target in "${LOCK_TARGETS[@]}"; do
+		if [[ "$2" == "$target" ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
 # Print tab-separated cutoff variable, lockfile, and input source rows.
 print_lock_contexts() {
 	local index
@@ -225,9 +247,9 @@ print_lock_contexts() {
 
 # Validate the CLI mode and check, write, audit, or list lock contexts.
 main() {
-	local mode="${1:---check}"
-	if ! lock_mode_valid "$mode"; then
-		printf 'usage: %s [--check|--write|--audit|--contexts]\n' "${0##*/}" >&2
+	local mode="${1:---check}" scope="${2-}"
+	if ! lock_mode_valid "$mode" || ! lock_scope_valid "$@"; then
+		printf 'usage: %s [--check|--write|--audit [target]|--contexts]\n' "${0##*/}" >&2
 		return 2
 	fi
 	if [[ "$mode" == --contexts ]]; then
@@ -241,15 +263,21 @@ main() {
 	scripts="$(dirname "${BASH_SOURCE[0]}")" || return "$failure"
 	root="$(cd "$scripts/../.." && pwd)" || return "$failure"
 	tiny_trainer_lock_tmp="$(mktemp -d "${TMPDIR:-/tmp}/tiny-trainer-locks.XXXXXX")" || return "$failure"
-	process_locks "$mode" "$root" "$failure"
+	process_locks "$mode" "$root" "$failure" "$scope"
 }
 
 # Validate the target list and Dockerfiles before running the selected mode.
+# A scoped audit reads no Dockerfile, so another image's cannot block it.
 process_locks() {
-	local mode="$1" root="$2" failure="$3"
+	local mode="$1" root="$2" failure="$3" scope="$4"
 	local index target python_version cutoff work version name
 	local -a targets=("${LOCK_TARGETS[@]}")
 	local -a versions=()
+	if [[ -n "$scope" ]]; then
+		audit_locks "$root" "$scope" || return $?
+		printf 'tiny trainer locks: audit (%s and pip-audit)\n' "$scope" || return 3
+		return 0
+	fi
 	for target in "${targets[@]}"; do
 		version="$(extract_dockerfile_python_version "$root/$target/Dockerfile")" || return "$failure"
 		versions+=("$version")
