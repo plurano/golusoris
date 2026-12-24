@@ -110,7 +110,13 @@ JSON
 	printf 'from PIL import ImageMath\n' >"$tree/example.py"
 	git -C "$tree" add helper.py notes.txt
 	check_pillow_exception "$pillow_vex" "$tree"
+	# The release job runs the script itself, which checks the repository it lies in.
+	mkdir -p "$tree/scripts/ci" "$tree/.trivy"
+	cp "$repo_root/scripts/ci/pillow-vex-exception.sh" "$tree/scripts/ci/"
+	cp "$pillow_vex" "$tree/.trivy/openvex.json"
+	bash "$tree/scripts/ci/pillow-vex-exception.sh" >/dev/null
 	git -C "$tree" add example.py
+	expect_refusal 'GHSA-fixture exception is stale: example.py' bash "$tree/scripts/ci/pillow-vex-exception.sh"
 	expect_refusal 'GHSA-fixture exception is stale: example.py' check_pillow_exception "$pillow_vex" "$tree"
 
 	jq '.statements[0].products[0]["@id"] = "pkg:pypi/pillow-helper@1"' "$pillow_vex" >"$fixture_dir/no-pillow.json"
