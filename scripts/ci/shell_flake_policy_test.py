@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import shell_flake_policy
+from lefthook_support import pre_push_block
 
 PLANTED_EXCLUSION = json.dumps(
     {
@@ -673,14 +674,7 @@ class ShellFlakePolicyPushedTest(unittest.TestCase):
     def test_w1_lefthook_prepush_wiring(self) -> None:
         """W1: lefthook pre-push runs shell_flake_policy.py --pre-push on stdin."""
         lefthook = Path(__file__).resolve().parents[2] / "lefthook.yml"
-        text = lefthook.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        start = next(i for i, line in enumerate(lines) if line.startswith("pre-push:"))
-        block: list[str] = []
-        for line in lines[start + 1 :]:
-            if line and not line[0].isspace():
-                break
-            block.append(line)
+        block = pre_push_block(lefthook)
         section = "\n".join(block)
         self.assertIn("    shell-flake-policy:", section)
         expected = (
