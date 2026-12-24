@@ -3,9 +3,14 @@
 
 """Refuse Go comments that state how a dependency version behaves without naming a test that shows it.
 
-A comment that names a version of a module its go.mod directly requires must name a Test function of
-its own package directory. The gate cannot judge whether that test covers the statement; a reviewer
-does. Statements without a version and indirect modules are out of reach.
+When one sentence of a comment holds a full version (v1.2.3) and the name of a module that its go.mod
+directly requires, in any order and wording, the comment must name a Test function of its own package
+directory. The name is the last element of the module path without its major version, alone, as part of a
+longer path or before an exported identifier (gobot.NewRobot); the word "Go" alone is the language. The
+gate cannot judge whether the test covers the statement; a reviewer does. Out of reach: name and version
+in different sentences, a comment behind code that goes on in the next line, a shortened version, any
+other name of the module, indirect modules, and generated files. A sentence ends at a full stop, question
+mark or exclamation mark before a capital letter, except after e.g., i.e., cf. and vs.
 """
 
 from __future__ import annotations
@@ -24,43 +29,60 @@ TOKEN = re.compile(
     r"""(?P<comment>//[^\n]*|/\*.*?\*/)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`[^`]*`""",
     re.DOTALL,
 )
-MARKER = re.compile(r"^[ \t]*(?://|/\*|\*(?!/))|\*/", re.MULTILINE)
-MENTION = re.compile(
-    r"(?<![\w./-])(?P<name>[A-Za-z][\w./-]*)(?:['\u2019]s)?(?:@|[\s,:(\[]+)(?P<version>v\d+\.\d+(?:\.\d+)?)"
-)
+SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bcf)(?<!\bvs)[.!?][^\w\s]*\s[\s/*]*(?=[A-Z])")
+VERSION = re.compile(r"(?<![\w/])v\d+\.\d+\.\d+")
+WORD = re.compile(r"[\w./-]+")
+IDENTIFIER = re.compile(r"\.[A-Z].*")
 MAJOR_SUFFIX = re.compile(r"(?:/|\.)v\d+$")
-GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$", re.MULTILINE)
+GENERATED = re.compile(r"\A(?:(?!package ).*\n)*?// Code generated .* DO NOT EDIT\.$", re.MULTILINE)
 TEST_NAME = re.compile(r"\bTest\w+")
-TEST_FUNC = re.compile(r"^func (Test\w*)\(\w+ \*testing\.T\)", re.MULTILINE)
+TEST_FUNC = re.compile(r"func (Test(?![a-z])\w*)\(\w+ \*testing\.T\)")
 
 
 def comment_groups(source: str) -> Iterator[tuple[int, str]]:
-    """Yield the offset and text of each comment group; adjacent comment lines form one group."""
+    """Yield the offset and text of each comment group.
+
+    Adjacent comment lines form one group; a comment behind code is a group of its own.
+    """
     start = end = -1
     for token in TOKEN.finditer(source):
         if token["comment"] is None:
             continue
-        gap = source[end : token.start()] if end >= 0 else ""
-        if end >= 0 and not gap.strip() and gap.count("\n") <= 1:
-            end = token.end()
-            continue
         if end >= 0:
+            gap = source[end : token.start()]
+            behind_code = source[source.rfind("\n", 0, start) + 1 : start].strip()
+            if not behind_code and not gap.strip() and gap.count("\n") <= 1:
+                end = token.end()
+                continue
             yield start, source[start:end]
         start, end = token.span()
     if end >= 0:
         yield start, source[start:end]
 
 
-def names_module(name: str, module: str) -> bool:
-    """Report whether name is one element of the module path, a tail of it, or a package below it."""
-    parts = name.lower().split("/")
+def names_module(word: str, module: str) -> bool:
+    """Report whether word is the last element of the module path, a tail of it, or a package below it."""
+    parts = [MAJOR_SUFFIX.sub("", part) for part in IDENTIFIER.sub("", word).lower().split("/")]
     path = MAJOR_SUFFIX.sub("", module.lower()).split("/")
-    if len(parts) == 1:
-        return name.lower() in path[1:]
-    for index, part in enumerate(parts):
-        if part == path[-1] and path[-index - 1 :] == parts[: index + 1]:
-            return True
-    return False
+    return any(path[-length:] == parts[:length] for length in range(1, len(parts) + 1))
+
+
+def sentences(text: str) -> Iterator[tuple[int, str]]:
+    """Yield the offset and text of each sentence."""
+    start = 0
+    for end in SENTENCE_END.finditer(text):
+        yield start, text[start : end.end()]
+        start = end.end()
+    yield start, text[start:]
+
+
+def named_module(text: str, modules: frozenset[str]) -> str | None:
+    """Return the first word of text that names one of the modules."""
+    for match in WORD.finditer(text):
+        word = match[0].strip("./")
+        if word.lower() != "go" and any(names_module(word, module) for module in modules):
+            return word
+    return None
 
 
 @functools.cache
@@ -79,7 +101,8 @@ def package_tests(directory: Path) -> frozenset[str]:
     """Return the Test functions declared in the _test.go files of directory."""
     found: set[str] = set()
     for path in directory.glob("*_test.go"):
-        found.update(TEST_FUNC.findall(path.read_text(encoding="utf-8")))
+        # Comments and strings may hold the text of a test that does not exist.
+        found.update(TEST_FUNC.findall(TOKEN.sub(" ", path.read_text(encoding="utf-8"))))
     return frozenset(found)
 
 
@@ -91,19 +114,19 @@ def file_findings(path: Path, root: Path) -> tuple[int, list[str]]:
     if GENERATED.search(source):
         return count, findings
     for offset, group in comment_groups(source):
-        # Same-length blanks keep offsets valid while a name and its version may sit on two lines.
-        text = MARKER.sub(lambda marker: " " * len(marker[0]), group)
-        for mention in MENTION.finditer(text):
-            name = mention["name"].rstrip(".-/")
-            if not any(names_module(name, module) for module in direct_modules(path.parent, root)):
+        for start, sentence in sentences(group):
+            version = VERSION.search(sentence)
+            name = named_module(sentence, direct_modules(path.parent, root)) if version else None
+            if not version or not name:
                 continue
             count += 1
-            if package_tests(path.parent).isdisjoint(TEST_NAME.findall(text)):
-                line = source.count("\n", 0, offset + mention.start()) + 1
-                findings.append(
-                    f"{path.relative_to(root).as_posix()}:{line}: comment states {name} {mention['version']} "
-                    "without a proof: name the Test function of this package that shows the behaviour"
-                )
+            if not package_tests(path.parent).isdisjoint(TEST_NAME.findall(group)):
+                continue
+            line = source.count("\n", 0, offset + start + version.start()) + 1
+            findings.append(
+                f"{path.relative_to(root).as_posix()}:{line}: comment states {name} {version[0]} without "
+                "a proof: name the Test function of this package that shows the behaviour"
+            )
     return count, findings
 
 

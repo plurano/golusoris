@@ -140,8 +140,7 @@ func Detect(ctx context.Context, r io.Reader, maxHeaderBytes int) (Detection, er
 // returns ErrEmptyInput for a zero-length buf.
 //
 // The emptiness check is filetype.Match's own: per h2non/filetype v1.1.3's
-// match.go, an empty buffer is Match's only error case, and every non-empty
-// buffer of any content returns (kind, nil) — so a second, redundant
+// match.go, an empty buffer is Match's only error case — so a second, redundant
 // len(buf) == 0 guard here would leave Match's error branch permanently
 // unreachable (and untested, violating HISS-15). Relying on it directly
 // keeps this branch real and exercised by TestDetectBytes_EmptyInput (and the
@@ -165,16 +164,10 @@ func DetectBytes(buf []byte) (Detection, error) {
 
 // categoryOf reports which filetype matcher family kind was registered under.
 //
-// Every kind DetectBytes hands this today comes from filetype.Match, which
-// (per h2non/filetype v1.1.3's matchers.init) only ever returns types.Unknown
-// or a kind registered in one of the seven family maps checked below — so the
-// default case is unreachable through this package's exported API and is
-// exercised directly instead, by TestCategoryOf_UnregisteredType. It stays
-// real defensive code rather than dead code: filetype.AddMatcher is a public
-// extension point that lets any importer of the shared filetype package
-// register a matcher for a kind belonging to none of those seven maps, and
-// this must degrade to CategoryUnknown for such a kind, not panic or
-// misclassify it.
+// The default case serves kinds that belong to none of the seven family maps:
+// filetype.AddMatcher lets any importer of the shared filetype package
+// register one, and filetype.Match then returns it if it
+// has an extension (TestDetectBytes_KindOfAddedMatcher).
 func categoryOf(kind types.Type) Category {
 	switch {
 	case inMap(matchers.Image, kind):

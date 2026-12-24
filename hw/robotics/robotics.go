@@ -70,7 +70,7 @@ func (m *Master) robots() gobot.Robots {
 // Stop alone does not unblock it. On startup failure it stops the robots that started; like gobot, it leaves
 // the failing robot alone, so its connections that did connect stay open (see startRobots).
 // An interrupt during startup ends Start once startup returns; a second one terminates the process
-// unless the host has its own os.Interrupt subscription.
+// unless the host has its own os.Interrupt subscription or was started with the signal ignored.
 func (m *Master) Start() error {
 	// Gobot's Manager subscribes after startup and never releases its subscription.
 	interrupt := make(chan os.Signal, 1)
