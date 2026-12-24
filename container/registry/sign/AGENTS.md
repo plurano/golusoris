@@ -6,19 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Agent guide — container/registry/sign/
 
-In-process Sigstore signing + verification of OCI manifests by digest over
-[sigstore-go](https://github.com/sigstore/sigstore-go) `pkg/sign` + `pkg/verify`.
-No cosign binary, no exec (HISS-08). Output = layout `cosign sign` writes with
-new bundle format (cosign v3 default) -> `cosign verify` accepts output;
-`Verify` reads same layout back (own or cosign v3 signatures).
-
-## API
-
-```go
-sig, err := sign.Image(ctx, client, "ghcr.io/org/app@sha256:...", // *registry.Client; digest required
-    sign.Signer{Key: kmsSigner},                                  // crypto.Signer: memory, PKCS#11, KMS
-    sign.Options{RekorURL: "https://rekor.sigstore.dev"})         // optional log
-```
+In-process Sigstore signing + verification of OCI manifests by digest over [sigstore-go](https://github.com/sigstore/sigstore-go) `pkg/sign` + `pkg/verify`. No cosign binary, no exec (HISS-08). Output = layout `cosign sign` writes with new bundle format (cosign v3 default) -> `cosign verify` accepts output; `Verify` reads same layout back (own or cosign v3 signatures).
 
 ## Hard rules
 
@@ -28,4 +16,14 @@ sig, err := sign.Image(ctx, client, "ghcr.io/org/app@sha256:...", // *registry.C
 - Own go.mod: sigstore-go graph = +282 modules over `container/registry` (116 -> 398). Non-signing registry consumers stay lean. Root + core gain nothing.
 - `rekor >= v1.5.4` required: v1.5.3 links `golang.org/x/crypto/openpgp` (GO-2026-5932, no fix) via `rekor/pkg/pki/pgp` init. v1.5.4 uses ProtonMail/go-crypto. `grpc >= v1.83.1` (GO-2026-6348).
 
-Full API, wire format and notes: [REFERENCE.md](REFERENCE.md). Read it before changing this package.
+## Rules behind the reference
+
+- `Verify` fails closed: zero `Policy` needs Rekor entry, keyless also SCT; `Insecure*` fields = explicit opt-out. `Key` xor `Identities`. `Policy.Key` = only trusted key, never keys in `TrustedMaterial`.
+- `TrustedMaterial` required except `Key` + `InsecureIgnoreTlog` without `SignedTimestamps`. Rekor v2 keyless: set `SignedTimestamps`; signing needs `TSAURL`.
+- Identity regexps anchored `^(?:re)$` (cosign = substring). Predicate type must equal `PredicateType`; SBOM or provenance by same signer != image signature.
+- List referrers unfiltered (ggcr reports `config.mediaType`). Bundle: exactly 1 layer, <= 1 MiB, >= v0.3.
+- ID tokens + runtime bearer: never logged, never inside errors; <= 64 KiB; file or env re-read per call.
+- `Options.Timeout` (2m) bounds whole exchange. `crypto.Signer.Sign` has no ctx: KMS signer bounds own call. sigstore-go Rekor clients ignore `Options.Transport`.
+- `Image` + `ImageLayout` (same for verify) share one `store` code path. Wire format = cosign v3.1.3 parity; change only with cosign.
+
+API, verify, layouts, ID tokens, wire format and tests: [REFERENCE.md](REFERENCE.md). Read before changing this package.

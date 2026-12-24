@@ -31,63 +31,6 @@ drainer atomically enqueues River jobs + marks rows dispatched.
 - Handoff creates one River job per outbox row. River job execution remains
  at-least-once; workers must be idempotent.
 
-## CloudEvents envelope
-
-```go
-err := outbox.AddEvent(ctx, tx, "job.completed", job, outbox.Envelope{
-    Source: "/vmafx/controller", Subject: "job/42", Tenant: "acme",
-    DataSchema: "https://schemas.example.com/job.json",
-})
-ce, err := ev.CloudEvent("/vmafx/controller") // default source for rows without one
-```
-
-- `Add` = `AddEvent` with empty `Envelope`.
-- `event_id`: UUID, assigned once at insert (`gen_random_uuid()`) or from
- `Envelope.EventID` (canonicalised; duplicate -> unique violation). Same id on
- every retry/replay -> CloudEvents `id` + NATS `Nats-Msg-Id`.
-- Trace: empty `TraceParent` -> W3C trace context of ctx span
- (`propagation.TraceContext`). Travels as `traceparent`/`tracestate`
- extensions. `Tenant` -> `tenant` extension (`outbox.TenantExtension`).
-- Mapping: kind -> `type`, created_at -> `time`, payload -> data
- (`application/json`).
-- Invalid envelope -> `ErrInvalidEnvelope` before insert; attribute named by
- `*cloudevents.AttributeError` in chain.
-- Publishing: CDC sinks `NewNATSCloudEventSink` / `NewKafkaCloudEventSink`
- (`outbox/cdc`). Polling drainer hands `Event` to River dispatcher; worker
- may publish `ev.CloudEvent(...)` via `nats.Client.PublishCloudEvent`.
-
-## Migration
-
-`outbox/migrations/` ships schema as golang-migrate pairs. Wire
-via `dbmigrate.Options{}.WithFS(outbox.MigrationsFS)` or copy SQL
-into app's own migrations directory.
-
-- `20261007000003_outbox_cloudevents` adds `event_id`, `source`, `subject`,
- `data_schema`, `tenant`, `traceparent`, `tracestate` + unique index on
- `event_id`. Apply before deploying code that calls `Add`/`Pending`.
- Volatile default rewrites existing rows under exclusive lock.
-
-## Dispatcher contract
-
-```go
-func dispatcher(
-    ctx context.Context,
-    ev outbox.Event,
-) (river.JobArgs, *river.InsertOpts, error) {
-    switch ev.Kind {
-    case "order.created":
-        var a OrderCreatedArgs
-        if err := outbox.Unmarshal(ev, &a); err != nil { return nil, nil, err }
-        return a, nil, nil
-    default:
-        return nil, nil, fmt.Errorf("unknown kind %q", ev.Kind)
-    }
-}
-```
-
-Returning `(nil, nil, nil)` drops event (marks dispatched without
-enqueuing). Useful for events whose downstream no longer cares.
-
 ## Don't
 
 - Don't call `outbox.Add` outside transaction. whole point is
@@ -97,3 +40,12 @@ enqueuing). Useful for events whose downstream no longer cares.
  reopen crash window and duplicate jobs.
 - Don't store huge blobs in payload. JSONB has its limits + you'll
  blow up river job too. Reference external store.
+- Don't return `(nil, nil, nil)` from dispatcher unless event is meant to drop: marked dispatched, nothing enqueued. Contract in [REFERENCE.md](REFERENCE.md).
+
+## Rules behind the reference
+
+- Apply `outbox/migrations/` before deploying code that calls `Add` / `Pending`.
+- Migration `20261007000003_outbox_cloudevents` rewrites existing rows under exclusive lock: plan window on large tables.
+- `event_id` assigned once at insert; same id on every retry/replay. Invalid envelope -> `ErrInvalidEnvelope` before insert; duplicate `EventID` -> unique violation.
+
+CloudEvents envelope, migration and dispatcher contract: [REFERENCE.md](REFERENCE.md). Read before changing this package.

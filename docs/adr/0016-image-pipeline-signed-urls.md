@@ -82,5 +82,6 @@ activated) returns HTTP 415 rather than failing to compile.
 - `crypto/hmac.Equal` — constant-time comparison (defeats timing oracle).
 - ADR-0008 — upload-side SSRF + decompression hardening (sibling concern on ingest).
 - [principles.md §2.5 / §2.6](../principles.md) — security + wire-protocol standards.
-- `media/img/pipeline/AGENTS.md` — API, token format, config keys, build tags.
+- `media/img/pipeline/AGENTS.md` — rules, API, build tags; token format and config keys in
+  `media/img/pipeline/REFERENCE.md`.
 - `media/img/AGENTS.md` — the processor contract callers inject.
