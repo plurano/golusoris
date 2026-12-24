@@ -11,12 +11,19 @@ import (
 	"io/fs"
 	"os"
 	"time"
+
+	"github.com/jonboulle/clockwork"
+
+	"github.com/golusoris/golusoris/core/retry"
 )
 
 const (
 	localLockRetryInterval = 10 * time.Millisecond
 	maxLocalLockAttempts   = 6000
 )
+
+// errLocalLockHeld is the only attempt outcome worth another try.
+var errLocalLockHeld = errors.New("storage: local operation lock held")
 
 type localOperationLock struct {
 	file   *os.File
@@ -94,31 +101,39 @@ func openExistingLocalLock(root *os.Root, before os.FileInfo) (*os.File, error) 
 	return file, nil
 }
 
+// acquire polls for the lock until it is free, ctx ends or the attempt limit is reached.
 func (l *localOperationLock) acquire(ctx context.Context, phase string) error {
-	for attempt := range maxLocalLockAttempts {
-		if err := checkLocalContext(ctx, phase+" lock wait"); err != nil {
-			return err
-		}
+	var lockErr error
+	try := func(context.Context) error {
 		acquired, err := tryLocalFileLock(l.file)
 		if err != nil {
-			return fmt.Errorf("storage: acquire local %s lock: %w", phase, err)
+			lockErr = err
+			return err
 		}
-		if acquired {
-			l.locked = true
-			return nil
+		if !acquired {
+			return errLocalLockHeld
 		}
-		if attempt+1 == maxLocalLockAttempts {
-			break
-		}
-		timer := time.NewTimer(localLockRetryInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return fmt.Errorf("storage: local %s lock wait: %w", phase, ctx.Err())
-		case <-timer.C:
-		}
+		l.locked = true
+		return nil
 	}
-	return fmt.Errorf("storage: acquire local %s lock: retry limit reached", phase)
+	err := retry.Do(ctx, try, retry.Policy{
+		Initial:     localLockRetryInterval,
+		Max:         localLockRetryInterval,
+		Multiplier:  1,
+		MaxAttempts: maxLocalLockAttempts,
+		Retryable:   func(err error) bool { return errors.Is(err, errLocalLockHeld) },
+	}, clockwork.NewRealClock())
+	switch {
+	case err == nil:
+		return nil
+	// A lock error outranks a context that ended meanwhile.
+	case lockErr != nil:
+		return fmt.Errorf("storage: acquire local %s lock: %w", phase, lockErr)
+	case errors.Is(err, retry.ErrExhausted):
+		return fmt.Errorf("storage: acquire local %s lock: retry limit reached", phase)
+	default:
+		return fmt.Errorf("storage: local %s lock wait: %w", phase, ctx.Err())
+	}
 }
 
 func (l *localOperationLock) Close() error {

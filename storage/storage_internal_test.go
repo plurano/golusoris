@@ -1272,3 +1272,89 @@ func TestWalkLocalObjects_CapsVisitedEntries(t *testing.T) {
 		t.Fatalf("visited %d entries; want at most 80", counted.entries)
 	}
 }
+
+// openTestLocalLock opens one unlocked handle that the test closes.
+func openTestLocalLock(t *testing.T, root *os.Root) *localOperationLock {
+	t.Helper()
+	file, err := openLocalLockFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := &localOperationLock{file: file}
+	t.Cleanup(func() {
+		if closeErr := lock.Close(); closeErr != nil && !errors.Is(closeErr, fs.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
+	return lock
+}
+
+// newHeldLocalLock returns a handle that holds the lock and a second one that must wait for it.
+func newHeldLocalLock(t *testing.T) (holder, waiter *localOperationLock) {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	holder, waiter = openTestLocalLock(t, root), openTestLocalLock(t, root)
+	if err = holder.acquire(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	return holder, waiter
+}
+
+// TestLocalOperationLock_AcquireFreeLock marks the handle locked after a free lock is taken.
+func TestLocalOperationLock_AcquireFreeLock(t *testing.T) {
+	t.Parallel()
+	holder, _ := newHeldLocalLock(t)
+	if !holder.locked {
+		t.Fatal("acquired lock is not marked locked")
+	}
+}
+
+// TestLocalOperationLock_AcquireHeldLockContextDone pins the wait error for a cancelled and an expired context.
+func TestLocalOperationLock_AcquireHeldLockContextDone(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expiring, stop := context.WithTimeout(context.Background(), 5*localLockRetryInterval)
+	defer stop()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want error
+	}{
+		{ctx: canceled, want: context.Canceled},
+		{ctx: expiring, want: context.DeadlineExceeded},
+	} {
+		_, waiter := newHeldLocalLock(t)
+		err := waiter.acquire(tc.ctx, "test")
+		want := "storage: local test lock wait: " + tc.want.Error()
+		if !errors.Is(err, tc.want) || err.Error() != want {
+			t.Fatalf("acquire error = %v; want %q", err, want)
+		}
+		if waiter.locked {
+			t.Fatal("waiter is marked locked")
+		}
+	}
+}
+
+// TestLocalOperationLock_AcquireReportsLockError reports the lock's own error without retry package text.
+func TestLocalOperationLock_AcquireReportsLockError(t *testing.T) {
+	t.Parallel()
+	_, waiter := newHeldLocalLock(t)
+	if err := waiter.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := waiter.acquire(context.Background(), "test")
+	if err == nil || !strings.HasPrefix(err.Error(), "storage: acquire local test lock: ") {
+		t.Fatalf("acquire error = %v; want lock error", err)
+	}
+	if strings.Contains(err.Error(), "retry:") {
+		t.Fatalf("acquire error = %v; want no retry package text", err)
+	}
+}

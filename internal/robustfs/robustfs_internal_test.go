@@ -5,12 +5,15 @@
 package robustfs
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 )
 
@@ -26,6 +29,18 @@ type fakeOp struct {
 	sleeps   []time.Duration
 }
 
+// recordingClock records each requested wait and fires its timer at once.
+type recordingClock struct {
+	clockwork.Clock
+	waits *[]time.Duration
+}
+
+func (c recordingClock) NewTimer(d time.Duration) clockwork.Timer {
+	*c.waits = append(*c.waits, d)
+	return c.Clock.NewTimer(0)
+}
+
+// retryer wires the fake operation to a clock that records waits.
 func (f *fakeOp) retryer() retryer {
 	return retryer{
 		op: func() error {
@@ -36,7 +51,7 @@ func (f *fakeOp) retryer() retryer {
 			return nil
 		},
 		transient: func(err error) bool { return errors.Is(err, errTransient) },
-		sleep:     func(d time.Duration) { f.sleeps = append(f.sleeps, d) },
+		clk:       recordingClock{Clock: clockwork.NewRealClock(), waits: &f.sleeps},
 	}
 }
 
@@ -54,6 +69,8 @@ func TestRetryer_nonTransientFailsAtOnce(t *testing.T) {
 	err := f.retryer().run()
 	require.ErrorIs(t, err, errPermanent)
 	require.EqualError(t, err, "permanent")
+	require.Same(t, errPermanent, err)
+	require.NotContains(t, err.Error(), "retry:")
 	require.Equal(t, 1, f.calls)
 	require.Empty(t, f.sleeps)
 }
@@ -119,4 +136,25 @@ func TestRemove_notExistReturnsErrNotExist(t *testing.T) {
 	dir := t.TempDir()
 	err := Remove(filepath.Join(dir, "nonexistent"))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// TestRetryer_slowCallsEndAtTimeout stops retrying once slow calls use up the
+// run timeout and keeps the last filesystem error in the result.
+func TestRetryer_slowCallsEndAtTimeout(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := &fakeOp{}
+		r := f.retryer()
+		calls := 0
+		r.op = func() error {
+			calls++
+			time.Sleep(2 * runTimeout / 3)
+			return errTransient
+		}
+		r.clk = clockwork.NewRealClock()
+		err := r.run()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorIs(t, err, errTransient)
+		require.Equal(t, 2, calls)
+	})
 }

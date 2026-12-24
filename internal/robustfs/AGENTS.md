@@ -17,5 +17,8 @@ Rename and remove boundary shared by filesystem-backed packages.
 - Unix: no retry; first error returned.
 - Non-transient errors returned unwrapped; callers wrap with own prefix and
   keep `errors.Is(err, os.ErrNotExist)` checks.
+- Loop = `core/retry.Do`; `run` unwraps its result, callers see bare error.
+- `runTimeout` 1 min: no attempt starts later; error wraps deadline + last
+  filesystem error.
 - Keep platform behavior in build-tagged files. Run Windows tests under Wine;
   cross-compilation alone proves no runtime boundary.
