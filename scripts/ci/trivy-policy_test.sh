@@ -140,8 +140,10 @@ JSON
 	refusal_status=3 expect_refusal 'git grep failed' check_pillow_exception "$pillow_vex" "$fixture_dir"
 	printf '{' >"$fixture_dir/broken.json"
 	refusal_status=3 expect_refusal 'jq: ' check_pillow_exception "$fixture_dir/broken.json" "$tree"
-	jq 'del(.statements[0].vulnerability.name)' "$pillow_vex" >"$fixture_dir/unnamed.json"
-	refusal_status=3 expect_refusal 'has no advisory ID' check_pillow_exception "$fixture_dir/unnamed.json" "$tree"
+	for name in null '""' '" "' 7 '["GHSA-fixture"]'; do
+		jq --argjson name "$name" '.statements[0].vulnerability.name = $name' "$pillow_vex" >"$fixture_dir/unnamed.json"
+		refusal_status=3 expect_refusal 'has no advisory ID' check_pillow_exception "$fixture_dir/unnamed.json" "$tree"
+	done
 )
 
 write_fake() {

@@ -12,7 +12,9 @@ check_pillow_exception() {
 	ids="$(jq -er '
 		[.statements[] | select(.status == "not_affected" and
 			any(.products[]; .["@id"] | test("^pkg:pypi/pillow(@|$)"; "i")))
-			| .vulnerability.name // error("OpenVEX Pillow statement has no advisory ID")] | join(", ")
+			| .vulnerability.name
+			| if type == "string" and test("\\S") then . else error("OpenVEX Pillow statement has no advisory ID") end]
+		| join(", ")
 	' "$vex")" || return 3
 	if [[ -z "$ids" ]]; then
 		return 0
