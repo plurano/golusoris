@@ -18,7 +18,7 @@ Framework for training and serving small task-specific models. Shipped trainers:
 - `tiny.Runner` / `tiny.RunSpec` — container execution seam. Images require exact `@sha256:` digests unless caller sets `AllowUnpinnedImage` for local trust. Zero timeout becomes finite `tiny.DefaultRunTimeout` (2h). `NetworkDisabled` overrides runner network configuration; `MaxOutputFileBytes` becomes container `RLIMIT_FSIZE`.
 - Dataset URI: local `file:` under required `Options.DatasetRoot`. No Go-native training.
 - `Train` needs non-empty safe single-segment `Job.ID` + `Job.Name`; `SaveJob` first when ID is needed.
-- `Dataset.SchemaHint` + `Hyperparams`: canonical JSON values only; Go-only values fail at `SaveJob`. Schema hints, hyperparameters and tags share one 1 MiB cap.
+- `Dataset.SchemaHint` + `Hyperparams`: canonical JSON values only (`nil`, `bool`, `float64`, `string`, `[]any`, `map[string]any`). Integers + other Go-only values fail at `SaveJob`. Schema hints, hyperparameters and tags share one 1 MiB cap.
 
 ## Rules behind the reference
 

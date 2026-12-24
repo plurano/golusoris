@@ -33,8 +33,8 @@ type Predictor interface {
 }
 ```
 
-Each adapter validates incoming `tiny.Model` against modality
-and task kind it supports, then serves predictions against its
+Each adapter validates incoming `tiny.Model` against task kind it
+supports (Ollama also modality, ONNX also format, LiteRT both), then serves predictions against its
 runtime. `Close` frees runtime resources; for stateless HTTP adapters
 it is no-op.
 

@@ -27,7 +27,7 @@ Hardens user uploads before they reach `storage.Bucket`. Four independent concer
 - Fetch deadlines use `context.WithTimeout`; deliberately not the injectable clock.
 - `CheckDeclaredType` flags actual disagreement only: empty declared type or unmatched `Detection` -> nil. Unparseable declaration -> `ErrDeclaredTypeInvalid`, never raw-string fallback.
 - `Detect` buffer follows reader length, never preallocates `maxHeaderBytes`.
-- Keys: dot, empty, trailing slash, backslash, control/null, Windows-invalid/ADS characters, per-component trailing space/dot, device names (`CON`/`NUL`/...) fail on every host OS: Linux-validated key stays safe on Windows. Local-disk backends also enforce `os.Root`.
+- Keys: dot, empty, trailing slash, backslash, control/null, Windows-invalid/ADS characters, per-component trailing space/dot, device names (`CON`/`NUL`/...) fail on every host OS: Linux-validated key stays safe on Windows. Local-disk backends should also enforce with `os.Root`.
 - SSRF guard = `net.Dialer.Control` hook under instrumented transport; never replaces client. IANA deny set, no hand-rolled `net.IP.IsPrivate`.
 - Secure defaults stay: `allowed_schemes` `["https"]`, `allow_private` false, `max_redirects` 3, `max_bytes` 32 MiB, `timeout` 15s, `max_pixels` 40000000, `keys.max_len` 1024.
 - `auto_orient` bakes JPEG orientation before strip. `Category` mirrors `h2non/filetype` verbatim (PDF = archive).

@@ -12,7 +12,7 @@ HTTP clients: clone caller client. Preserve positive timeout. Replace zero timeo
 
 ## Rules behind the reference
 
-- Every adapter validates `tiny.Model` modality + task kind in `Load`. `Close` frees runtime resources; no-op for stateless HTTP adapters.
+- Every adapter validates task kind of `tiny.Model` in `Load`; Ollama also modality, ONNX also format, LiteRT both. `Close` frees runtime resources; no-op for stateless HTTP adapters.
 - `fleet/` = recipe over any predictor, not adapter. No training dependencies here.
 
 Layout, contract and split from trainers: [REFERENCE.md](REFERENCE.md). Read before changing this package.

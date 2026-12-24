@@ -26,7 +26,7 @@ stay in root module and import core.
 
 ## Rules behind the reference
 
-- Separate module: build, test, lint inside `core/` (root `./...` skips it), or `make build-all ci-all` from root.
+- Separate module: build, `go test -race`, lint inside `core/` (root `./...` skips it), or `make build-all ci-all` from root.
 - `tui/` stays in root module. `retry/` runs on injected clock.
 
 Package table and developing: [REFERENCE.md](REFERENCE.md). Read before changing this package.

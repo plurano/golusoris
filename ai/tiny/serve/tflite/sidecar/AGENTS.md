@@ -23,7 +23,7 @@ LiteRT HTTP inference sidecar runtime, container, test suite. Deployment: [READM
 - Unit tests: `pytest ai/tiny/serve/tflite/sidecar`.
 - Container build: `docker build -t golusoris-litert-sidecar:test ai/tiny/serve/tflite/sidecar/`.
 - Integration smoke: `bash scripts/ci/tiny-litert-sidecar-smoke.sh`.
-- Startup needs `requirements.lock` installed; missing dependency fails startup.
+- Startup needs `requirements.lock` installed, model generation needs `uv`; missing dependency fails startup.
 - Publish gate: `vars.TINY_LITERT_SIDECAR_PUBLISH_ENABLED == true` + environment `tiny-litert-sidecar-publish`.
 - Verify digest with `scripts/ci/tiny-trainer-verify-image.sh` before deployment; full command in [REFERENCE.md](REFERENCE.md#publication-and-verification).
 

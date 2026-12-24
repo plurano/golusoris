@@ -40,7 +40,7 @@ drainer atomically enqueues River jobs + marks rows dispatched.
  reopen crash window and duplicate jobs.
 - Don't store huge blobs in payload. JSONB has its limits + you'll
  blow up river job too. Reference external store.
-- Dispatcher returning `(nil, nil, nil)` drops event: marked dispatched, nothing enqueued. Contract in [REFERENCE.md](REFERENCE.md).
+- Don't return `(nil, nil, nil)` from dispatcher unless event is meant to drop: marked dispatched, nothing enqueued. Contract in [REFERENCE.md](REFERENCE.md).
 
 ## Rules behind the reference
 
