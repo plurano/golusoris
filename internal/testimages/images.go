@@ -44,7 +44,7 @@ const (
 	// ClamAV is the malware-scanner image; it ships its signatures, so clamd starts offline.
 	ClamAV = "clamav/clamav:1.5.4@sha256:7054e3f34308c384ea43cd786ea17abf899bd44af40af9f1b099853d7a5c214e"
 	// PubSubEmulator is the Google Cloud Pub/Sub emulator integration-test image.
-	PubSubEmulator = "gcr.io/google.com/cloudsdktool/google-cloud-cli:588.0.0-emulators@sha256:be2f0e582a94c9e06e7a384fe2b3b39d590eeb8da65a110eda991598c100fe80"
+	PubSubEmulator = "gcr.io/google.com/cloudsdktool/google-cloud-cli:596.0.2-emulators@sha256:a3c59aaecf004bc3f1d17fa32e2603480b443357886350aed6a7089ee9a6f836"
 	// Mailpit is the SMTP server and API emulator image for notify tests.
 	Mailpit = "axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d"
 	// StripeMock is the Stripe API emulator image for payments/stripe integration tests.
