@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"gobot.io/x/gobot/v2"
+	"gobot.io/x/gobot/v2/platforms/mavlink"
 )
 
 // interruptSelf sends one interrupt while the last robot is still connecting.
@@ -270,6 +272,25 @@ func TestMasterStartLeavesFailingRobot(t *testing.T) {
 	broken.checkCalls(t, 1, 0)
 	later.checkCalls(t, 1, 0)
 	untouched.checkCalls(t, 0, 0)
+}
+
+// TestMavlinkFinalizeFaultsAfterFailedConnect shows why startRobots leaves the failing robot alone.
+func TestMavlinkFinalizeFaultsAfterFailedConnect(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("recovering the fault corrupts the heap on Windows (golang/go#81238)")
+	}
+	adaptor := mavlink.NewAdaptor(filepath.Join(t.TempDir(), "absent"))
+	if err := adaptor.Connect(); err == nil {
+		t.Fatal("Connect() = nil, want an error for an absent port")
+	}
+	defer func() {
+		var fault runtime.Error
+		if err, ok := recover().(error); !ok || !errors.As(err, &fault) {
+			t.Errorf("Finalize() panic = %v, want a runtime fault; startRobots may finalize the failing robot", err)
+		}
+	}()
+	t.Errorf("Finalize() = %v, want a fault", adaptor.Finalize())
 }
 
 // TestStartAndSignalClosesOnPanic checks that a panicking robot start still releases watchStartup.

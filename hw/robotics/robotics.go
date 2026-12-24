@@ -69,7 +69,8 @@ func (m *Master) robots() gobot.Robots {
 // Start runs the robots until os.Interrupt, then stops every robot registered by then.
 // Stop alone does not unblock it. On startup failure it stops the robots that started; like gobot, it leaves
 // the failing robot alone, so its connections that did connect stay open (see startRobots).
-// An interrupt during startup ends Start once startup returns; a second one terminates the process.
+// An interrupt during startup ends Start once startup returns; a second one terminates the process
+// unless the host has its own os.Interrupt subscription.
 func (m *Master) Start() error {
 	// Gobot's Manager subscribes after startup and never releases its subscription.
 	interrupt := make(chan os.Signal, 1)
@@ -113,8 +114,9 @@ func startAndSignal(started chan<- struct{}, robots gobot.Robots) error {
 }
 
 // startRobots starts robots in order; on failure it stops the robots that started. The failing robot is not
-// finalized: gobot v2.6.0 adaptors such as mavlink dereference unset state in Finalize after a failed Connect,
-// and recovering that fault corrupts the heap on Windows (golang/go#81238).
+// finalized: gobot v2.6.0 adaptors such as mavlink dereference unset state in Finalize after a failed Connect
+// (TestMavlinkFinalizeFaultsAfterFailedConnect), and recovering that fault corrupts the heap on Windows
+// (golang/go#81238).
 func startRobots(robots gobot.Robots) error {
 	for i, robot := range robots {
 		if err := robot.Start(false); err != nil {

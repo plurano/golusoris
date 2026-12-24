@@ -144,8 +144,9 @@ func Detect(ctx context.Context, r io.Reader, maxHeaderBytes int) (Detection, er
 // buffer of any content returns (kind, nil) — so a second, redundant
 // len(buf) == 0 guard here would leave Match's error branch permanently
 // unreachable (and untested, violating HISS-15). Relying on it directly
-// keeps this branch real and exercised by the empty-buffer tests instead of
-// being dead code duplicating a check the dependency already makes.
+// keeps this branch real and exercised by TestDetectBytes_EmptyInput (and the
+// nil error by TestDetectBytes_UnknownBytes) instead of being dead code
+// duplicating a check the dependency already makes.
 func DetectBytes(buf []byte) (Detection, error) {
 	kind, err := filetype.Match(buf)
 	if err != nil {
