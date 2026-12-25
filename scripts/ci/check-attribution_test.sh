@@ -89,6 +89,16 @@ refused_lines=(
 	'Co-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>, claude[bot]'
 	'Co-authored-by : claude[bot] <a@example.invalid>'
 	$'Co-authored-by:\n claude[bot] <a@example.invalid>'
+	$'Co-authored-by: Assistant\n <209825114+claude[bot]@users.noreply.github.com>'
+	$'Co-authored-by: Assistant\n\t<209825114+claude\n [bot]@users.noreply.github.com>'
+	$'Co-authored-by: Dev <dev@example.invalid>\nCo-authored-by: Assistant\n <a@example.invalid>, claude[bot]\nFixes: x'
+	$'Co-authored-by: Assistant\r <209825114+claude[bot]@users.noreply.github.com>'
+	$'A change.\rCo-authored-by: Assistant\n <209825114+claude[bot]@users.noreply.github.com>'
+	$'Co-authored-by:\n Generated-by: claude[bot] <a@example.invalid>'
+	$'Generated-by: ogen\n \n Co-authored-by:\n claude[bot] <a@example.invalid>'
+	$'Assisted-by:\n Claude Code'
+	$'Generated-by:\n Codex'
+	'Co-authored-by: renovate[bot] <29139614+renovate[bot]@users-noreply.github.com>'
 	$'A change.\rCo-authored-by: claude[bot] <a@example.invalid>'
 	$'Co-authored-by: x\r<noreply@anthropic.com>'
 	'Co-authored-by: claude[bot] Co-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>'
@@ -117,6 +127,11 @@ accepted_lines=(
 	'This describes the .claude skills, the Codex client and Copilot.'
 	'# Co-authored-by: Gemini <assistant@example.invalid>'
 	'- Co-authored-by: claude[bot] is refused.'
+	$'Co-authored-by:\n Claude Dupont <claude.dupont@example.org>'
+	$'Co-authored-by: Claude Dupont\n <claude.dupont@example.org>'
+	$'Co-authored-by: Dev <dev@example.org>\nCodex and claude[bot] stay out.'
+	$'Co-authored-by: Dev <dev@example.org>\n\n Codex and claude[bot] stay out.'
+	$'Co-authored-by: Dev <dev@example.org>\n Co-authored-by: Jo <jo@example.org>'
 )
 for line in "${accepted_lines[@]}"; do
 	message_status 0 "$line"
@@ -134,7 +149,8 @@ done
 for blank in '\0302\0240' '\0342\0200\0203' '\0343\0200\0200'; do
 	for line in "Co-authored-by${blank}: claude[bot] <a@example.invalid>" "Co-authored-by${blank}: Gemini <a@example.invalid>" \
 		"Generated${blank}with${blank}Claude${blank}Code" \
-		"Co-authored-by:${blank}\n claude[bot] <a@example.invalid>" "Assisted-by: Devin${blank}AI"; do
+		"Co-authored-by:${blank}\n claude[bot] <a@example.invalid>" \
+		"Co-authored-by${blank}: x\n <claude[bot]@example.invalid>" "Assisted-by: Devin${blank}AI"; do
 		printf 'feat: x\n\n%b\n' "$blank$line" > "$repo/bytes"
 		expect_status 1 --message bytes
 	done
@@ -165,10 +181,12 @@ expect_status 1 "$later" "$bot"
 printf '## Summary\n\n- A change.\n' | expect_status 0 --text
 printf '## Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' | expect_status 1 --text
 expect_status 0 --text < /dev/null
+# The end of a text never runs on into its start.
+printf ' Codex and claude[bot] stay out.\nCo-authored-by: Dev <dev@example.org>' | expect_status 0 --text
 
 # A step that fails is never a pass: the bot search, the bot filter, the tool search,
-# the line-end strip.
-for step in "grep *'graph:]]*co-'*" 'grep *-vxe*' 'grep *generated*' 'tr -d*' 'tr *n*'; do
+# the line-end strip, the unfolding, the read.
+for step in "grep *'graph:]]*co-'*" 'grep *-vxe*' 'grep *generated*' 'tr -d*' 'tr *n*' 'awk *folded*' 'cat *'; do
 	failing_tool "${step%% *}" "${step#* }"
 	printf 'A change.\n' | PATH="$repo/bin:$PATH" expect_status 2 --text
 	PATH="$repo/bin:$PATH" expect_status 1 "$base" "$clean"

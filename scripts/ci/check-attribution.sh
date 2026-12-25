@@ -25,9 +25,8 @@ readonly domains='anthropic\.com|openai\.com|cursor\.com|aider\.chat'
 readonly refused="${lead}((.*[^[:alnum:]])?(${names})([^[:alnum:]]|\$)|.*@([a-z0-9-]+\\.)*(${domains})([^[:alnum:].-]|\$))"
 
 # A co-author line that names any [bot] account must be exactly one of these
-# identities: the name and the address of the same bot. A key without a name is refused
-# too: git reads the name from the indented next line.
-readonly bot_coauthor='^[^[:graph:]]*co-authored-by[^[:graph:]]*:([^[:graph:]]*$|.*\[bot\])'
+# identities: the name and the address of the same bot.
+readonly bot_coauthor='^[^[:graph:]]*co-authored-by[^[:graph:]]*:.*\[bot\]'
 accepted_bots='renovate\[bot\] <29139614\+renovate'
 accepted_bots+='|dependabot\[bot\] <49699333\+dependabot'
 accepted_bots+='|github-actions\[bot\] <41898282\+github-actions'
@@ -51,13 +50,38 @@ search() {
 	fi
 }
 
+# unfold prints its input, and each trailer that goes on in indented lines once more as
+# the one line git reads it as.
+unfold() {
+	awk '
+		function flush() {
+			if (folded) print held
+			held = ""
+			folded = 0
+		}
+		{
+			print
+			key = tolower($0) ~ /^[^[:graph:]]*(co-authored|generated|assisted)-by[^[:graph:]]*:/
+		}
+		held != "" && /^[[:space:]]+[^[:space:]]/ {
+			held = held $0
+			folded = 1
+			next
+		}
+		{ flush() }
+		key { held = $0 }
+		END { flush() }
+	'
+}
+
 # report PREFIX reads text on standard input and prints one finding per refused line.
 # A carriage return is read both ways, as nothing and as a line end: git keeps it inside
-# a trailer, a reader sees two lines.
+# a trailer, a reader sees two lines. The blank line keeps the two readings apart.
 report() {
 	local prefix="$1" raw text tools bots
 	raw="$(cat)" || exit 2
-	text="$(tr -d '\r' <<< "$raw" && tr '\r' '\n' <<< "$raw")" || exit 2
+	text="$(tr -d '\r' <<< "$raw" && echo && tr '\r' '\n' <<< "$raw")" || exit 2
+	text="$(unfold <<< "$text")" || exit 2
 	tools="$(search -e "$refused" <<< "$text")" || exit 2
 	bots="$(search -e "$bot_coauthor" <<< "$text" | search -vxe "$accepted_bot_line")" || exit 2
 	[[ -n "$tools$bots" ]] || return 0
