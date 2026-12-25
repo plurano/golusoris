@@ -23,7 +23,7 @@ readonly refused="${lead}((.*[^[:alnum:]])?(${names})([^[:alnum:]]|\$)|.*@([a-z0
 
 # A co-author line that names any [bot] account must be exactly one of these identities.
 readonly bot_coauthor='^[[:space:]]*co-authored-by:.*\[bot\]'
-readonly accepted_bots='29139614\+renovate|49699333\+dependabot|41898282\+github-actions|342223998\+plurano-merge-train'
+readonly accepted_bots='29139614\+renovate|49699333\+dependabot|41898282\+github-actions|342223998\+plurano-merge-train|344344284\+plurano-release'
 readonly accepted_bot_line="[[:space:]]*co-authored-by:[^<>,]*<(${accepted_bots})\\[bot\\]@users\\.noreply\\.github\\.com>[[:space:]]*"
 
 usage() {
@@ -31,10 +31,11 @@ usage() {
 	exit 2
 }
 
-# search ARGS... greps standard input; finding no line is not an error.
+# search ARGS... greps standard input; finding no line is not an error. Bytes, not
+# characters: in a UTF-8 locale an invalid byte would end a match and hide the line.
 search() {
 	local status=0
-	grep -aiE "$@" || status=$?
+	LC_ALL=C grep -aiE "$@" || status=$?
 	if ((status > 1)); then
 		printf 'check-attribution.sh: the pattern search failed with exit %d\n' "$status" >&2
 		return 2

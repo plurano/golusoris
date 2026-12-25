@@ -118,8 +118,8 @@ Jobs that feed the **CI success** aggregate:
 - `attribution` — merge queue only: runs the same check over the commits the
   queue built, which are the commits that land on `main`. This covers the final
   squash body and the pull requests of Renovate and release-please, which the
-  `dco` job skips. As co-authors the check accepts people and exactly four bots:
-  Renovate, Dependabot, GitHub Actions and the merge train
+  `dco` job skips. As co-authors the check accepts people and exactly five bots:
+  Renovate, Dependabot, GitHub Actions, the merge train and the release bot
 - `apidiff` — checks every discovered Go module against the previous root
   release tag; discovery and checker errors fail the aggregate, while detected
   incompatibilities remain informational before v1.0
