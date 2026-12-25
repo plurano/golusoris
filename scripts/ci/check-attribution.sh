@@ -37,11 +37,10 @@ usage() {
 	exit 2
 }
 
-# search ARGS... greps standard input; finding no line is not an error. Bytes, not
-# characters: in a UTF-8 locale an invalid byte would end a match and hide the line.
+# search ARGS... greps standard input; finding no line is not an error.
 search() {
 	local status=0
-	LC_ALL=C grep -aiE "$@" || status=$?
+	grep -aiE "$@" || status=$?
 	if ((status > 1)); then
 		printf 'check-attribution.sh: the pattern search failed with exit %d\n' "$status" >&2
 		return 2
@@ -49,11 +48,13 @@ search() {
 }
 
 # report PREFIX reads text on standard input and prints one finding per refused line.
+# The C locale finds lines that hold an invalid UTF-8 byte, the caller's locale those
+# with Unicode blanks.
 report() {
 	local prefix="$1" text tools bots
-	text="$(tr -d '\r')"
-	tools="$(search -e "$refused" <<< "$text")" || exit 2
-	bots="$(search -e "$bot_coauthor" <<< "$text" | search -vxe "$accepted_bot_line")" || exit 2
+	text="$(tr -d '\r')" || exit 2
+	tools="$(search -e "$refused" <<< "$text" && LC_ALL=C search -e "$refused" <<< "$text")" || exit 2
+	bots="$(LC_ALL=C search -e "$bot_coauthor" <<< "$text" | LC_ALL=C search -vxe "$accepted_bot_line")" || exit 2
 	[[ -n "$tools$bots" ]] || return 0
 	printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
 		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }'

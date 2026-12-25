@@ -120,15 +120,21 @@ done
 printf 'feat: x\r\n\r\nCo-authored-by: Gemini <assistant@example.invalid>\r\n' > "$repo/crlf"
 expect_status 1 --message crlf
 
-# An invalid UTF-8 byte does not hide a bot.
-printf 'feat: x\n\nCo-authored-by: x\377[bot] <a@example.invalid>\n' > "$repo/invalid-utf8"
-LC_ALL=C.UTF-8 expect_status 1 --message invalid-utf8
+# Neither an invalid UTF-8 byte nor a Unicode blank hides a line.
+for line in 'x\0377[bot] <a@example.invalid>' 'x\0377 Claude Code <a@example.invalid>'; do
+	printf 'feat: x\n\nCo-authored-by: %b\n' "$line" > "$repo/bytes"
+	LC_ALL=C.UTF-8 expect_status 1 --message bytes
+done
+printf 'feat: x\n\n\343\200\200Co-authored-by: Gemini <assistant@example.invalid>\n' > "$repo/bytes"
+LC_ALL=C.UTF-8 expect_status 1 --message bytes
 
-# A failing search is an error, never a pass: this grep fails only when it filters bots.
-mkdir "$repo/bin"
-printf '#!/bin/sh\ncase "$*" in *-vxe*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v grep)" > "$repo/bin/grep"
-chmod +x "$repo/bin/grep"
-printf 'A change.\n' | PATH="$repo/bin:$PATH" expect_status 2 --text
+# failing_tool NAME PATTERN puts a NAME first in PATH that fails when its arguments match.
+failing_tool() {
+	mkdir -p "$repo/bin"
+	rm -f "$repo/bin/"*
+	printf '#!/bin/sh\ncase "$*" in %s) exit 3 ;; esac\nexec %s "$@"\n' "$2" "$(command -v "$1")" > "$repo/bin/$1"
+	chmod +x "$repo/bin/$1"
+}
 
 # Range mode reads every commit of the range, a bot-authored one included.
 base="$(commit_as base base@example.invalid 'base')"
@@ -147,6 +153,13 @@ expect_status 1 "$later" "$bot"
 printf '## Summary\n\n- A change.\n' | expect_status 0 --text
 printf '## Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' | expect_status 1 --text
 expect_status 0 --text < /dev/null
+
+# A step that fails is never a pass: the bot filter, the tool search, the line-end strip.
+for step in 'grep *-vxe*' 'grep *generated*' 'tr *'; do
+	failing_tool "${step%% *}" "${step#* }"
+	printf 'A change.\n' | PATH="$repo/bin:$PATH" expect_status 2 --text
+	PATH="$repo/bin:$PATH" expect_status 1 "$base" "$clean"
+done
 
 # Every other argument shape is a usage error, never a pass.
 expect_status 2
