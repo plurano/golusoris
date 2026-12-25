@@ -21,10 +21,16 @@ readonly names='claude[[:space:]-]*(code|opus|sonnet|haiku|fable|[0-9][0-9.]*)|c
 readonly domains='anthropic\.com|openai\.com|cursor\.com|aider\.chat'
 readonly refused="${lead}((.*[^[:alnum:]])?(${names})([^[:alnum:]]|\$)|.*@([a-z0-9-]+\\.)*(${domains})([^[:alnum:].-]|\$))"
 
-# A co-author line that names any [bot] account must be exactly one of these identities.
+# A co-author line that names any [bot] account must be exactly one of these
+# identities: the name and the address of the same bot.
 readonly bot_coauthor='^[[:space:]]*co-authored-by:.*\[bot\]'
-readonly accepted_bots='29139614\+renovate|49699333\+dependabot|41898282\+github-actions|342223998\+plurano-merge-train|344344284\+plurano-release'
-readonly accepted_bot_line="[[:space:]]*co-authored-by:[^<>,]*<(${accepted_bots})\\[bot\\]@users\\.noreply\\.github\\.com>[[:space:]]*"
+accepted_bots='renovate\[bot\] <29139614\+renovate'
+accepted_bots+='|dependabot\[bot\] <49699333\+dependabot'
+accepted_bots+='|github-actions\[bot\] <41898282\+github-actions'
+accepted_bots+='|plurano-merge-train\[bot\] <342223998\+plurano-merge-train'
+accepted_bots+='|plurano-release\[bot\] <344344284\+plurano-release'
+readonly accepted_bots
+readonly accepted_bot_line="[[:space:]]*co-authored-by:[[:space:]]*(${accepted_bots})\\[bot\\]@users\\.noreply\\.github\\.com>[[:space:]]*"
 
 usage() {
 	printf 'usage: check-attribution.sh BASE HEAD | --message FILE | --text\n' >&2
