@@ -52,12 +52,16 @@ search() {
 }
 
 # plain drops carriage returns at a line end, and spells a Unicode blank as a space and an
-# accented, Greek or Cyrillic letter as "x". So "Claude Écode" does not read as "Claude Code".
+# accented Latin, Greek or Cyrillic letter as "x". So "Claude Écode" does not read as "Claude
+# Code". Only letters are listed: a sign or an invisible mark such as U+00D7 ends a name.
 plain() {
 	sed -e $'s/\r*$//' \
 		-e $'s/\302[\240\255]/ /g' -e $'s/\341\232\200/ /g' -e $'s/\342\200[\200-\217\250-\257]/ /g' \
 		-e $'s/\342\201[\237\240]/ /g' -e $'s/\343\200\200/ /g' -e $'s/\357\273\277/ /g' \
-		-e $'s/[\303-\337][\200-\277]/x/g'
+		-e $'s/\303[\200-\226\230-\266\270-\277]/x/g' -e $'s/[\304-\310][\200-\277]/x/g' \
+		-e $'s/\311[\200-\217]/x/g' -e $'s/\316[\206\210-\212\214\216-\241\243-\277]/x/g' \
+		-e $'s/\317[\200-\265\267-\277]/x/g' -e $'s/[\320\321\323][\200-\277]/x/g' \
+		-e $'s/\322[\200\201\212-\277]/x/g' -e $'s/\324[\200-\257]/x/g'
 }
 
 # unfold prints its input with each trailer that goes on in indented lines joined into one

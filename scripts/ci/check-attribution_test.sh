@@ -125,6 +125,13 @@ refused_lines=(
 	'Written by Gemini.'
 	$'Co-authored-by: x\rCodex'
 	$'Co-authored-by: Assistant\n\r\rCodex'
+	'Co-authored-by: Dev×Codex <a@example.invalid>'
+	'Co-authored-by: Codex× <a@example.invalid>'
+	'Co-authored-by: ÷Codex <a@example.invalid>'
+	$'Co-authored-by: Codex\315\217 <a@example.invalid>'
+	$'Co-authored-by: \330\234Codex <a@example.invalid>'
+	'Generated-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>'
+	$'Co-authored-by: coderabbitai[bot] <a@example.invalid>\r\r'
 )
 # Each line is judged at the end, where git reads trailers, and before more text, where it does not.
 for line in "${refused_lines[@]}"; do
@@ -159,6 +166,9 @@ accepted_lines=(
 	$'Co-authored-by: renovate[bot]\r\n  <29139614+renovate[bot]@users.noreply.github.com>\r'
 	$'Co-authored-by: Claude\n Écode <claude.ecode@example.org>'
 	'Co-authored-by: Andrécursor <andre@example.org>'
+	'Co-authored-by: Ωcursor <omega@example.org>'
+	'Co-authored-by: Жcursor <zhe@example.org>'
+	$'Co-authored-by: renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>\r\r'
 )
 for line in "${accepted_lines[@]}"; do
 	message_status 0 "$line"
@@ -186,6 +196,20 @@ for blank in '\0302\0240' '\0302\0255' '\0341\0232\0200' '\0342\0200\0203' '\034
 	done
 done
 
+# Of the 1,920 two-byte characters, exactly the 811 listed Latin, Greek and Cyrillic letters
+# belong to a name; every other one leaves the tool beside it in sight.
+for ((code = 128; code < 2048; code++)); do
+	printf -v char '\\%03o\\%03o' "$((192 + code / 64))" "$((128 + code % 64))"
+	printf 'Co-authored-by: Dev%bCodex <%d@example.invalid>\n' "$char" "$code"
+done > "$repo/chars"
+status=0
+bash "$CHECK" --message "$repo/chars" > "$repo/found" || status=$?
+refused="$(grep -c '^::error::' "$repo/found")"
+[[ "$status/$refused" == 1/1109 ]] || {
+	printf 'two-byte characters: expected exit 1 and 1109 findings, got %s\n' "$status/$refused" >&2
+	exit 1
+}
+
 # stub_tool NAME PATTERN ACTION puts a NAME first in PATH that runs ACTION when its arguments match.
 stub_tool() {
 	mkdir -p "$repo/bin"
@@ -207,6 +231,11 @@ bot="$(commit_as 'renovate[bot]' '29139614+renovate[bot]@users.noreply.github.co
 	"$(printf 'chore: w\n\nCo-authored-by: Copilot <175728472+Copilot@users.noreply.github.com>')")"
 expect_status 1 "$later" "$bot"
 
+# A merge commit is not judged: pulls are squashed, so its message does not reach main.
+merge="$(git_in -c user.name=Dev -c user.email=dev@example.invalid commit-tree -p "$later" -p "$clean" \
+	-m "$(printf 'Merge x\n\nCo-authored-by: Codex <codex@example.invalid>')" "$later^{tree}")"
+expect_status 0 "$later" "$merge"
+
 # Text mode reads a pull request body from standard input.
 printf '## Summary\n\n- A change.\n' | expect_status 0 --text
 printf '## Summary\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n' | expect_status 1 --text
@@ -215,8 +244,7 @@ expect_status 0 --text < /dev/null
 printf ' Codex and claude[bot] stay out.\nCo-authored-by: Dev <dev@example.org>' | expect_status 0 --text
 
 # A step that fails is never a pass: the bot search, the bot filter, the tool search,
-# the carriage
-# returns, the blanks, the unfolding, git's own reading, the reads.
+# the carriage returns, the blanks, the unfolding, git's own reading, the reads.
 for step in "grep *'(co-authored|'*" 'grep *-vxe*' 'grep *written*' 'tr -d*' 'tr *n*' "tr *' '" 'sed *' \
 	'awk *flush*' 'git *interpret-trailers*' 'cat *'; do
 	stub_tool "${step%% *}" "${step#* }" "exit 1"
