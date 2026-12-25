@@ -48,6 +48,7 @@ class GoModTest(unittest.TestCase):
             "    example.com/block/v2 => example.com/remote/v2 v2.3.0\n"
             ")\n"
         )
+        self.assertEqual(parsed.direct, frozenset({"example.com/quoted", "example.com/block/v2"}))
         self.assertEqual(
             parsed.requires,
             frozenset({"example.com/single", "example.com/quoted", "example.com/block/v2"}),

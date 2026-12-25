@@ -112,9 +112,16 @@ signature, provenance, and SBOM against the exact workflow, source tag, and
 source SHA.
 
 Dependency locks include hashes for every Python distribution. CI regenerates
-them and audits both complete locks with a pinned `pip-audit`; findings fail
-closed. Renovate owns the Dockerfile frontend, base image, audit tool, and
-direct Python pins.
+the four locks for the Gemma and LiteRT trainers, the TFLite serving sidecar,
+and `pip-audit` itself. On pull requests and in the merge queue, the trainer
+workflow checks all four locks with a pinned version of `pip-audit`; the sidecar
+workflow checks its own lock and the one of `pip-audit`. Findings fail CI unless
+a dated, unexpired `not_affected` statement in `.trivy/openvex.json` covers them.
+A publication audits only the lock of the image it is about to push and the lock
+of `pip-audit`. Resuming a tag that is already in the registry skips that audit,
+so an expired waiver cannot leave the image unsigned. The signature proves who
+built the image, not that its dependencies are free of findings today. Renovate
+owns the Dockerfile frontend, base image, audit tool, and direct Python pins.
 
 ## Upstream authority
 

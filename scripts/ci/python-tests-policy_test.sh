@@ -72,6 +72,7 @@ write_suite "$clean_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'se
 write_suite "$clean_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
+write_suite "$clean_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$clean_root" add .
 bash "$clean_root/scripts/ci/python-tests.sh" --root "$clean_root" >/dev/null
 
@@ -90,6 +91,7 @@ write_suite "$failure_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" '
 write_suite "$failure_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
+write_suite "$failure_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$failure_root" add .
 expect_failure 'FAILED' bash "$failure_root/scripts/ci/python-tests.sh" --root "$failure_root"
 
@@ -115,6 +117,7 @@ write_suite "$empty_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'se
 write_suite "$empty_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
+write_suite "$empty_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$empty_root" add .
 expect_failure 'NO TESTS RAN' bash "$empty_root/scripts/ci/python-tests.sh" --root "$empty_root"
 
@@ -134,6 +137,7 @@ write_suite "$symlink_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" '
 write_suite "$symlink_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
+write_suite "$symlink_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$symlink_root" add .
 expect_failure 'Python tests refuse symlink input' \
 	bash "$symlink_root/scripts/ci/python-tests.sh" --root "$symlink_root"
@@ -152,6 +156,7 @@ required_suites=(
 	'scripts/ci/skill_frontmatter_test.py'
 	'scripts/ci/docstring_coverage_policy_test.py'
 	'scripts/ci/docker_mirror_order_test.py'
+	'scripts/ci/bash32_compat_test.py'
 	'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
 )
 
@@ -236,7 +241,7 @@ assert_required_suite_once() {
 		printf 'required suite did not run exactly once\n' >&2
 		return 1
 	fi
-	[[ "$output" == *'14 suites passed'* ]]
+	[[ "$output" == *'15 suites passed'* ]]
 }
 
 extra_root="$(new_repo extra-suites)"
@@ -281,10 +286,10 @@ marker = "\t\t'scripts/ci/pull_test_images_test.py'\n"
 if source.count(marker) != 1:
     raise SystemExit("required suite mutation requires exactly one entry")
 Path(sys.argv[2]).write_text(source.replace(marker, ''))
-marker = 'if [[ -n "${seen[$test_file]:-}" ]]; then continue; fi'
+marker = "*$'\\n'\"$test_file\"$'\\n'*) continue ;;"
 if source.count(marker) != 1:
     raise SystemExit("deduplication mutation requires exactly one check")
-Path(sys.argv[3]).write_text(source.replace(marker, 'if false; then continue; fi'))
+Path(sys.argv[3]).write_text(source.replace(marker, "*$'\\n'\"$test_file\"$'\\n'*) ;;"))
 PYM
 expect_failure 'required pull_test_images suite was skipped' \
 	assert_required_discovery "$suite_root/no-pull-suite.sh" "$extra_root"

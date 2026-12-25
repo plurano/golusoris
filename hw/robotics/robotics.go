@@ -14,39 +14,132 @@
 //	master.AddRobot(robotics.NewRobot("my-robot", func() {
 //	    // robot work function
 //	}))
-//	master.Start()
+//	return master.Start()
 package robotics
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"os/signal"
+	"slices"
+	"sync"
 
 	"gobot.io/x/gobot/v2"
 )
 
-// Master wraps gobot.Manager for managing multiple robots.
+// Master manages a collection of robots. Its zero value has no robots; copies share registrations.
 type Master struct {
-	m *gobot.Manager
+	registered *gobot.Robots
 }
 
-// NewMaster creates a new gobot Manager.
+// registrations guards every Master's list; a package lock keeps Master comparable and its zero value usable.
+var registrations sync.Mutex
+
+// NewMaster creates an empty master.
 func NewMaster() *Master {
-	return &Master{m: gobot.NewManager()}
+	return &Master{registered: &gobot.Robots{}}
 }
 
-// AddRobot registers a robot with the master.
-func (m *Master) AddRobot(r *gobot.Robot) { m.m.AddRobot(r) }
+// AddRobot registers each non-nil robot pointer once. It is safe to call while Start runs.
+func (m *Master) AddRobot(r *gobot.Robot) {
+	if r == nil {
+		return
+	}
+	registrations.Lock()
+	defer registrations.Unlock()
+	if m.registered == nil {
+		m.registered = &gobot.Robots{}
+	}
+	if !slices.Contains(*m.registered, r) {
+		*m.registered = append(*m.registered, r)
+	}
+}
 
-// Start starts all registered robots, then blocks until the process receives os.Interrupt; Stop does not unblock it.
+// robots copies the registrations so Start and Stop never share a backing array with AddRobot.
+func (m *Master) robots() gobot.Robots {
+	registrations.Lock()
+	defer registrations.Unlock()
+	if m.registered == nil {
+		return nil
+	}
+	return slices.Clone(*m.registered)
+}
+
+// Start runs the robots until os.Interrupt, then stops every robot registered by then.
+// Stop alone does not unblock it. On startup failure it stops the robots that started; like gobot, it leaves
+// the failing robot alone, so its connections that did connect stay open (see startRobots).
+// An interrupt during startup ends Start once startup returns; a second one terminates the process
+// unless the host has its own os.Interrupt subscription or was started with the signal ignored.
 func (m *Master) Start() error {
-	if err := m.m.Start(); err != nil {
-		return fmt.Errorf("robotics: start: %w", err)
+	// Gobot's Manager subscribes after startup and never releases its subscription.
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+
+	started := make(chan struct{})
+	early := make(chan bool, 1)
+	go watchStartup(interrupt, started, early)
+	startErr := startAndSignal(started, m.robots())
+	interrupted := <-early
+	if startErr != nil {
+		return fmt.Errorf("robotics: start: %w", startErr)
+	}
+	if !interrupted {
+		<-interrupt
+	}
+	// Gobot's Manager also stopped robots registered while startup ran.
+	if stopErr := stopRobots(m.robots()); stopErr != nil {
+		return fmt.Errorf("robotics: start: %w", stopErr)
 	}
 	return nil
 }
 
-// Stop stops the master and all robots.
+// watchStartup takes an interrupt that arrives while robots connect and gives SIGINT back its default
+// action, so a repeated interrupt still ends a process whose Connect blocks.
+func watchStartup(interrupt chan os.Signal, started <-chan struct{}, early chan<- bool) {
+	select {
+	case <-interrupt:
+		signal.Stop(interrupt)
+		early <- true
+	case <-started:
+		early <- false
+	}
+}
+
+// startAndSignal closes started on every path, a panic included, so watchStartup always returns.
+func startAndSignal(started chan<- struct{}, robots gobot.Robots) error {
+	defer close(started)
+	return startRobots(robots)
+}
+
+// startRobots starts robots in order; on failure it stops the robots that started. The failing robot is not
+// finalized: gobot v2.6.0 adaptors such as mavlink dereference unset state in Finalize after a failed Connect
+// (TestMavlinkFinalizeFaultsAfterFailedConnect), and recovering that fault corrupts the heap on Windows
+// (golang/go#81238).
+func startRobots(robots gobot.Robots) error {
+	for i, robot := range robots {
+		if err := robot.Start(false); err != nil {
+			return errors.Join(err, stopRobots(robots[:i]))
+		}
+	}
+	return nil
+}
+
+// Stop stops all registered robots.
 func (m *Master) Stop() error {
-	if err := m.m.Stop(); err != nil {
+	return stopRobots(m.robots())
+}
+
+// stopRobots stops each robot and keeps every robot's error.
+func stopRobots(robots gobot.Robots) error {
+	errs := make([]error, 0, len(robots))
+	for _, robot := range robots {
+		if err := robot.Stop(); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", robot.Name, err))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("robotics: stop: %w", err)
 	}
 	return nil

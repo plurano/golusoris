@@ -33,7 +33,7 @@ const (
 	fakeChromeExit       = "exit"
 	fakeChromePipe       = "pipe"
 	fakeChromeDiagnostic = "fake chrome: profile still loading"
-	fakeChromeHangLimit  = 30 * time.Second
+	fakeChromeHangLimit  = time.Minute
 	fakeLaunchTimeout    = 2 * time.Second
 	fakeReapMargin       = 2 * time.Second
 )
@@ -239,10 +239,25 @@ func TestNewRendererReportsChromeExitOutputOnce(t *testing.T) {
 
 func TestNewRendererLaunchTimeoutOwnsSilentPipe(t *testing.T) {
 	t.Setenv(fakeChromeEnv, fakeChromePipe)
+	assertLaunchTimeoutOwnsSilentPipe(t, fakeLaunchTimeout)
+}
+
+// A launch budget above chromedp's own 30-second start limit must still be the one that ends start-up.
+func TestNewRendererLaunchTimeoutOutlivesChromedpStartLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits past chromedp's 30-second start limit")
+	}
+	t.Setenv(fakeChromeEnv, fakeChromePipe)
+	assertLaunchTimeoutOwnsSilentPipe(t, 31*time.Second)
+}
+
+// assertLaunchTimeoutOwnsSilentPipe starts a browser that never answers and checks that launchTimeout ends it cleanly.
+func assertLaunchTimeoutOwnsSilentPipe(t *testing.T, launchTimeout time.Duration) {
+	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "chrome.pid")
 	t.Setenv(fakeChromePIDEnv, pidFile)
 	started := time.Now()
-	renderer, err := NewRendererContext(t.Context(), Options{ChromePath: testExecutable(t), LaunchTimeout: fakeLaunchTimeout})
+	renderer, err := NewRendererContext(t.Context(), Options{ChromePath: testExecutable(t), LaunchTimeout: launchTimeout})
 	elapsed := time.Since(started)
 	if err == nil {
 		renderer.Close()
@@ -251,8 +266,8 @@ func TestNewRendererLaunchTimeoutOwnsSilentPipe(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("NewRendererContext() error = %v; want context.DeadlineExceeded", err)
 	}
-	if elapsed < fakeLaunchTimeout || elapsed > fakeLaunchTimeout+fakeReapMargin {
-		t.Errorf("NewRendererContext() elapsed = %s; want [%s, %s]", elapsed, fakeLaunchTimeout, fakeLaunchTimeout+fakeReapMargin)
+	if elapsed < launchTimeout || elapsed > launchTimeout+fakeReapMargin {
+		t.Errorf("NewRendererContext() elapsed = %s; want [%s, %s]", elapsed, launchTimeout, launchTimeout+fakeReapMargin)
 	}
 	assertFakeChromeReaped(t, pidFile)
 	assertChromeGoroutinesStopped(t)

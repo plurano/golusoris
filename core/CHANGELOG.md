@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/plurano/golusoris/compare/core/v0.12.5...core/v0.13.0) (2026-12-17)
+
+
+### Features
+
+* **config:** let callers supply file bytes and require files ([#1682](https://github.com/plurano/golusoris/issues/1682)) ([12b095d](https://github.com/plurano/golusoris/commit/12b095d7580a2cd9aa67b52e8f23c2ca53cb534b))
+
 ## [0.12.5](https://github.com/plurano/golusoris/compare/core/v0.12.4...core/v0.12.5) (2026-12-13)
 
 

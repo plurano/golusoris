@@ -126,16 +126,20 @@ class CiScopeTest(unittest.TestCase):
             self.assertEqual(result.returncode, scope.returncode, result.stderr)
             self.assertEqual(result.stdout, scope.stdout)
 
+    def _selected_modules(self, changed: int) -> list[str]:
+        """Run the diff-aware modules scope over `changed` files and return its module list."""
+        proc = self._run_scope("modules", base=self.base_sha)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn(f"ci-scope: diff-aware, {changed} changed files vs", proc.stderr)
+        return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
     def test_positive_one_file_in_nested_module_selects_that_module_only(self) -> None:
         """Touching one file in nested module selects only that module."""
         (self.repo / "k8s" / "nri" / "new.go").write_text("package nri\n", encoding="utf-8")
         self._git("add", ".")
         self._git("commit", "-m", "touch k8s/nri")
 
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 1 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(1)
         self.assertEqual(lines, ["k8s/nri"])
 
     def test_positive_core_file_selects_dependents(self) -> None:
@@ -143,10 +147,7 @@ class CiScopeTest(unittest.TestCase):
         (self.repo / "core" / "core.go").write_text("package core\n// modified\n", encoding="utf-8")
         self._git("commit", "-am", "touch core")
 
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 1 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(1)
 
         # core changed -> selects core
         self.assertIn("core", lines)
@@ -243,10 +244,7 @@ class CiScopeTest(unittest.TestCase):
 
     def test_boundary_empty_diff_returns_empty_and_count_zero(self) -> None:
         """Zero changed files yields count 0 and empty module list."""
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 0 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(0)
         self.assertEqual(lines, [])
 
     def test_boundary_root_file_selects_root(self) -> None:
@@ -254,10 +252,7 @@ class CiScopeTest(unittest.TestCase):
         (self.repo / "main.go").write_text("package main\n// update\n", encoding="utf-8")
         self._git("commit", "-am", "update main.go")
 
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 1 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(1)
         self.assertIn(".", lines)
         self.assertNotIn("k8s/nri", lines)
 

@@ -20,7 +20,7 @@ import (
 const (
 	// Match the width of libudev's event sequence number on every architecture.
 	maxMonitorEvents uint64 = math.MaxUint64
-	// Allow go-udev's one-second epoll wait plus a second for pending sends.
+	// Allow idle time beyond go-udev's one-second epoll wait.
 	drainTimeout = 2 * time.Second
 )
 
@@ -84,13 +84,13 @@ func forwardEvents(
 	}
 }
 
-// go-udev ignores cancellation during sends, so cleanup needs its own deadline.
+// go-udev ignores cancellation during sends, so limit idle time between receives.
 func drainDevices(devices <-chan *udevlib.Device, errs <-chan error) {
-	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
-	defer cancel()
-	for i := uint64(0); i < maxMonitorEvents && ctx.Err() == nil; i++ {
+	idle := time.NewTimer(drainTimeout)
+	defer idle.Stop()
+	for range maxMonitorEvents {
 		select {
-		case <-ctx.Done():
+		case <-idle.C:
 			return
 		case _, ok := <-devices:
 			if !ok {
@@ -98,9 +98,11 @@ func drainDevices(devices <-chan *udevlib.Device, errs <-chan error) {
 			}
 		case _, ok := <-errs:
 			if !ok {
-				errs = nil // a closed channel would win every select; devices still closes after it
+				errs = nil // A closed channel stays ready while devices may still be open.
+				continue
 			}
 		}
+		idle.Reset(drainTimeout)
 	}
 }
 
