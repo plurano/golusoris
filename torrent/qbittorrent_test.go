@@ -237,6 +237,7 @@ func TestQBittorrent_GetNotFound(t *testing.T) {
 	}
 }
 
+// TestMapQBittorrentState pins the shared state behind each qBittorrent state name.
 func TestMapQBittorrentState(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
