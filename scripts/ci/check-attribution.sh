@@ -35,6 +35,7 @@ accepted_bots+='|plurano-release\[bot\] <344344284\+plurano-release'
 readonly accepted_bots
 readonly accepted_bot_line="[[:space:]]*co-authored-by:[[:space:]]*(${accepted_bots})\\[bot\\]@users\\.noreply\\.github\\.com>[[:space:]]*"
 
+# usage prints the three ways to call the script and exits 2.
 usage() {
 	printf 'usage: check-attribution.sh BASE HEAD | --message FILE | --text\n' >&2 || exit 2
 	exit 2
@@ -93,11 +94,13 @@ git_trailers() {
 	printf 'subject\n\n%s\n' "$1" | git interpret-trailers --parse --no-divider
 }
 
+# found is 1 once a finding is printed. The status of report itself only tells of failures.
+found=0
+
 # report PREFIX reads text on standard input, prints one finding per refused line and sets
 # found to 1 if there is one. Any other status than 0 is a failure, never a finding.
 # A carriage return is read as nothing, as a blank and as a line end: git keeps it inside
 # a trailer, a reader sees two words or lines. The blank line keeps the readings apart.
-found=0
 report() {
 	local prefix="$1" raw text trailers tools bots findings
 	raw="$(cat)" || broken 'reading the text'
