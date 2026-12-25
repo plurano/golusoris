@@ -13,17 +13,21 @@
 #   check-attribution.sh --text          text on standard input (a pull request body)
 
 set -euo pipefail
+# Bytes, not characters: [^[:graph:]] is then any blank, a Unicode one or a broken byte
+# included, on every machine and in every locale.
+export LC_ALL=C
 
 # A line is judged only when it opens like a trailer or a footer.
-readonly lead='^[[:space:]]*((co-authored-by|generated-by|assisted-by):|([^[:alnum:][:space:]]+[[:space:]]*)?(generated|created|written)[[:space:]]+(with|by)[[:space:]:])'
+readonly lead='^[^[:graph:]]*((co-authored-by|generated-by|assisted-by)[^[:graph:]]*:|([^[:alnum:][:space:]]+[^[:graph:]]*)?(generated|created|written)[^[:graph:]]+(with|by)([^[:graph:]]|:))'
 # Names need a non-alphanumeric character on both sides, so "Claude Coderre" and "Devin Smith" pass.
-readonly names='claude[[:space:]-]*(code|opus|sonnet|haiku|fable|[0-9][0-9.]*)|codex|chatgpt|gpt-[0-9][a-z0-9.]*|gemini|antigravity|copilot|cursor|windsurf|aider|devin[[:space:]-]ai|devin-ai-integration|opencode'
+readonly names='claude([^[:graph:]]|-)*(code|opus|sonnet|haiku|fable|[0-9][0-9.]*)|codex|chatgpt|gpt-[0-9][a-z0-9.]*|gemini|antigravity|copilot|cursor|windsurf|aider|devin([^[:graph:]]|-)+ai|devin-ai-integration|opencode'
 readonly domains='anthropic\.com|openai\.com|cursor\.com|aider\.chat'
 readonly refused="${lead}((.*[^[:alnum:]])?(${names})([^[:alnum:]]|\$)|.*@([a-z0-9-]+\\.)*(${domains})([^[:alnum:].-]|\$))"
 
 # A co-author line that names any [bot] account must be exactly one of these
-# identities: the name and the address of the same bot.
-readonly bot_coauthor='^[[:space:]]*co-authored-by:.*\[bot\]'
+# identities: the name and the address of the same bot. A key without a name is refused
+# too: git reads the name from the indented next line.
+readonly bot_coauthor='^[^[:graph:]]*co-authored-by[^[:graph:]]*:([^[:graph:]]*$|.*\[bot\])'
 accepted_bots='renovate\[bot\] <29139614\+renovate'
 accepted_bots+='|dependabot\[bot\] <49699333\+dependabot'
 accepted_bots+='|github-actions\[bot\] <41898282\+github-actions'
@@ -48,13 +52,14 @@ search() {
 }
 
 # report PREFIX reads text on standard input and prints one finding per refused line.
-# The C locale finds lines that hold an invalid UTF-8 byte, the caller's locale those
-# with Unicode blanks.
+# A carriage return is read both ways, as nothing and as a line end: git keeps it inside
+# a trailer, a reader sees two lines.
 report() {
-	local prefix="$1" text tools bots
-	text="$(tr -d '\r')" || exit 2
-	tools="$(search -e "$refused" <<< "$text" && LC_ALL=C search -e "$refused" <<< "$text")" || exit 2
-	bots="$(LC_ALL=C search -e "$bot_coauthor" <<< "$text" | LC_ALL=C search -vxe "$accepted_bot_line")" || exit 2
+	local prefix="$1" raw text tools bots
+	raw="$(cat)" || exit 2
+	text="$(tr -d '\r' <<< "$raw" && tr '\r' '\n' <<< "$raw")" || exit 2
+	tools="$(search -e "$refused" <<< "$text")" || exit 2
+	bots="$(search -e "$bot_coauthor" <<< "$text" | search -vxe "$accepted_bot_line")" || exit 2
 	[[ -n "$tools$bots" ]] || return 0
 	printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
 		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }'
