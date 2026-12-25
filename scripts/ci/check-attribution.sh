@@ -108,6 +108,7 @@ report() {
 	return 1
 }
 
+# check_range BASE HEAD reports every commit in BASE..HEAD and returns 1 if any has a finding.
 check_range() {
 	local base="$1" head="$2" commits sha message found=0
 	commits="$(git rev-list --no-merges "$base..$head")" || broken 'listing the commits'
@@ -118,6 +119,7 @@ check_range() {
 	return "$found"
 }
 
+# main picks the mode from the arguments; an unknown form exits 2.
 main() {
 	local message
 	case "$#:${1:-}" in
