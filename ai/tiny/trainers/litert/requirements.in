@@ -3,4 +3,4 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 keras==3.16.0
-tensorflow==2.22.0
+tensorflow==2.22.1
