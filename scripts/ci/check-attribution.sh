@@ -13,20 +13,20 @@
 #   check-attribution.sh --text          text on standard input (a pull request body)
 
 set -euo pipefail
-# Bytes, not characters: [^[:graph:]] is then any blank, a Unicode one or a broken byte
-# included, on every machine and in every locale.
+# Bytes, not characters: [^[:graph:]] is then any blank or broken byte, on every machine
+# and in every locale.
 export LC_ALL=C
 
 # A line is judged only when it opens like a trailer or a footer.
 readonly lead='^[^[:graph:]]*((co-authored-by|generated-by|assisted-by)[^[:graph:]]*:|([^[:alnum:][:space:]]+[^[:graph:]]*)?(generated|created|written)[^[:graph:]]+(with|by)([^[:graph:]]|:))'
 # Names need a non-alphanumeric character on both sides, so "Claude Coderre" and "Devin Smith" pass.
-readonly names='claude([^[:graph:]]|-)*(code|opus|sonnet|haiku|fable|[0-9][0-9.]*)|codex|chatgpt|gpt-[0-9][a-z0-9.]*|gemini|antigravity|copilot|cursor|windsurf|aider|devin([^[:graph:]]|-)+ai|devin-ai-integration|opencode'
+readonly names='claude\[bot\]|claude([^[:graph:]]|-)*(code|opus|sonnet|haiku|fable|[0-9][0-9.]*)|codex|chatgpt|gpt-[0-9][a-z0-9.]*|gemini|antigravity|copilot|cursor|windsurf|aider|devin([^[:graph:]]|-)+ai|opencode'
 readonly domains='anthropic\.com|openai\.com|cursor\.com|aider\.chat'
 readonly refused="${lead}((.*[^[:alnum:]])?(${names})([^[:alnum:]]|\$)|.*@([a-z0-9-]+\\.)*(${domains})([^[:alnum:].-]|\$))"
 
-# A co-author line that names any [bot] account must be exactly one of these
-# identities: the name and the address of the same bot.
-readonly bot_coauthor='^[^[:graph:]]*co-authored-by[^[:graph:]]*:.*\[bot\]'
+# A trailer that names any [bot] account must be exactly one of these
+# co-authors: the name and the address of the same bot.
+readonly bot_trailer='^[^[:graph:]]*(co-authored|generated|assisted)-by[^[:graph:]]*:.*\[bot\]'
 accepted_bots='renovate\[bot\] <29139614\+renovate'
 accepted_bots+='|dependabot\[bot\] <49699333\+dependabot'
 accepted_bots+='|github-actions\[bot\] <41898282\+github-actions'
@@ -40,50 +40,68 @@ usage() {
 	exit 2
 }
 
-# search ARGS... greps standard input; finding no line is not an error.
-search() {
-	local status=0
-	grep -aiE "$@" || status=$?
-	if ((status > 1)); then
-		printf 'check-attribution.sh: the pattern search failed with exit %d\n' "$status" >&2
-		return 2
-	fi
+# broken STEP ends the check with 3: a step that fails is neither a pass nor a finding.
+broken() {
+	printf 'check-attribution.sh: %s failed\n' "$1" >&2
+	exit 3
 }
 
-# unfold prints its input, and each trailer that goes on in indented lines once more as
-# the one line git reads it as.
+# search ARGS... greps standard input; finding no line is not an error.
+search() {
+	grep -aiE "$@" || (($? == 1))
+}
+
+# plain drops carriage returns at a line end, and spells a Unicode blank as a space and an
+# accented, Greek or Cyrillic letter as "x". So "Claude Écode" does not read as "Claude Code".
+plain() {
+	sed -e $'s/\r*$//' \
+		-e $'s/\302[\240\255]/ /g' -e $'s/\341\232\200/ /g' -e $'s/\342\200[\200-\217\250-\257]/ /g' \
+		-e $'s/\342\201[\237\240]/ /g' -e $'s/\343\200\200/ /g' -e $'s/\357\273\277/ /g' \
+		-e $'s/[\303-\337][\200-\277]/x/g'
+}
+
+# unfold prints its input with each trailer that goes on in indented lines joined into one
+# line, anywhere in the text.
 unfold() {
 	awk '
 		function flush() {
-			if (folded) print held
+			if (held != "") print held
 			held = ""
-			folded = 0
 		}
-		{
-			print
-			key = tolower($0) ~ /^[^[:graph:]]*(co-authored|generated|assisted)-by[^[:graph:]]*:/
-		}
-		held != "" && /^[[:space:]]+[^[:space:]]/ {
+		held != "" && /^[ \t\r]/ && /[^ \t\r]/ {
+			sub(/^[ \t\r]+/, " ")
 			held = held $0
-			folded = 1
 			next
 		}
 		{ flush() }
-		key { held = $0 }
+		tolower($0) ~ /^[^[:graph:]]*(co-authored|generated|assisted)-by[^[:graph:]]*:/ {
+			held = $0
+			next
+		}
+		{ print }
 		END { flush() }
 	'
 }
 
-# report PREFIX reads text on standard input and prints one finding per refused line.
-# A carriage return is read both ways, as nothing and as a line end: git keeps it inside
-# a trailer, a reader sees two lines. The blank line keeps the two readings apart.
+# git_trailers prints the trailers git itself reads in a message with body $1, one per line.
+git_trailers() {
+	printf 'subject\n\n%s\n' "$1" | git interpret-trailers --parse --no-divider
+}
+
+# report PREFIX reads text on standard input, prints one finding per refused line and
+# returns 1 if there is one.
+# A carriage return is read as nothing, as a blank and as a line end: git keeps it inside
+# a trailer, a reader sees two words or lines. The blank line keeps the readings apart.
 report() {
-	local prefix="$1" raw text tools bots
-	raw="$(cat)" || exit 2
-	text="$(tr -d '\r' <<< "$raw" && echo && tr '\r' '\n' <<< "$raw")" || exit 2
-	text="$(unfold <<< "$text")" || exit 2
-	tools="$(search -e "$refused" <<< "$text")" || exit 2
-	bots="$(search -e "$bot_coauthor" <<< "$text" | search -vxe "$accepted_bot_line")" || exit 2
+	local prefix="$1" raw text trailers tools bots
+	raw="$(cat)" || broken 'reading the text'
+	raw="$(plain <<< "$raw")" || broken 'reading the blanks'
+	trailers="$(git_trailers "$raw")" || broken 'reading the trailers with git'
+	text="$(printf '%s\n\n' "$raw" && tr '\r' '\n' <<< "$raw")" || broken 'splitting at carriage returns'
+	text="$(unfold <<< "$text")"$'\n'"$trailers" || broken 'unfolding the trailers'
+	text="$(tr -d '\r' <<< "$text" && tr '\r' ' ' <<< "$text")" || broken 'removing carriage returns'
+	tools="$(search -e "$refused" <<< "$text")" || broken 'the tool search'
+	bots="$(search -e "$bot_trailer" <<< "$text" | search -vxe "$accepted_bot_line")" || broken 'the bot search'
 	[[ -n "$tools$bots" ]] || return 0
 	printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
 		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }'
@@ -91,19 +109,22 @@ report() {
 }
 
 check_range() {
-	local base="$1" head="$2" commits sha found=0
-	commits="$(git rev-list --no-merges "$base..$head")"
+	local base="$1" head="$2" commits sha message found=0
+	commits="$(git rev-list --no-merges "$base..$head")" || broken 'listing the commits'
 	for sha in $commits; do
-		git show -s --format=%B "$sha" | report "commit $sha: " || found=1
+		message="$(git show -s --format=%B "$sha")" || broken "reading commit $sha"
+		report "commit $sha: " <<< "$message" || found=1
 	done
 	return "$found"
 }
 
 main() {
+	local message
 	case "$#:${1:-}" in
 		2:--message)
 			[[ -f "$2" ]] || usage
-			awk '!/^#/' "$2" | report ''
+			message="$(awk '!/^#/' "$2")" || broken 'reading the message file'
+			report '' <<< "$message"
 			;;
 		1:--text) report '' ;;
 		2:--*) usage ;;
