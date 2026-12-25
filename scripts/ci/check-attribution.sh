@@ -108,7 +108,8 @@ report() {
 	bots="$(search -e "$bot_trailer" <<< "$text" | search -vxe "$accepted_bot_line")" || broken 'the bot search'
 	[[ -n "$tools$bots" ]] || return 0
 	printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
-		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }'
+		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }' || \
+		broken 'printing the findings'
 	return 1
 }
 

@@ -258,6 +258,12 @@ for step in 'rev-list*' 'show*'; do
 done
 stub_tool awk '*#*' "exit 1"
 PATH="$repo/bin:$PATH" expect_status 3 --message message
+# Printing a finding counts too: refused input, in every mode.
+stub_tool awk '*::error::*' "exit 1"
+printf 'Co-authored-by: Codex <codex@example.invalid>\n' > "$repo/refused"
+PATH="$repo/bin:$PATH" expect_status 3 --text < "$repo/refused"
+PATH="$repo/bin:$PATH" expect_status 3 --message "$repo/refused"
+PATH="$repo/bin:$PATH" expect_status 3 "$clean" "$bad"
 
 # git's own reading finds a folded credit without the unfolding, below a divider line too.
 stub_tool awk '*flush*' 'exec cat'
