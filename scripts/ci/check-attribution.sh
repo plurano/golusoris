@@ -36,13 +36,14 @@ readonly accepted_bots
 readonly accepted_bot_line="[[:space:]]*co-authored-by:[[:space:]]*(${accepted_bots})\\[bot\\]@users\\.noreply\\.github\\.com>[[:space:]]*"
 
 usage() {
-	printf 'usage: check-attribution.sh BASE HEAD | --message FILE | --text\n' >&2
+	printf 'usage: check-attribution.sh BASE HEAD | --message FILE | --text\n' >&2 || exit 2
 	exit 2
 }
 
-# broken STEP ends the check with 3: a step that fails is neither a pass nor a finding.
+# broken STEP ends the check with 3, also when the message cannot be written: a step that
+# fails is neither a pass nor a finding.
 broken() {
-	printf 'check-attribution.sh: %s failed\n' "$1" >&2
+	printf 'check-attribution.sh: %s failed\n' "$1" >&2 || exit 3
 	exit 3
 }
 
@@ -92,12 +93,13 @@ git_trailers() {
 	printf 'subject\n\n%s\n' "$1" | git interpret-trailers --parse --no-divider
 }
 
-# report PREFIX reads text on standard input, prints one finding per refused line and
-# returns 1 if there is one.
+# report PREFIX reads text on standard input, prints one finding per refused line and sets
+# found to 1 if there is one. Any other status than 0 is a failure, never a finding.
 # A carriage return is read as nothing, as a blank and as a line end: git keeps it inside
 # a trailer, a reader sees two words or lines. The blank line keeps the readings apart.
+found=0
 report() {
-	local prefix="$1" raw text trailers tools bots
+	local prefix="$1" raw text trailers tools bots findings
 	raw="$(cat)" || broken 'reading the text'
 	raw="$(plain <<< "$raw")" || broken 'reading the blanks'
 	trailers="$(git_trailers "$raw")" || broken 'reading the trailers with git'
@@ -107,21 +109,22 @@ report() {
 	tools="$(search -e "$refused" <<< "$text")" || broken 'the tool search'
 	bots="$(search -e "$bot_trailer" <<< "$text" | search -vxe "$accepted_bot_line")" || broken 'the bot search'
 	[[ -n "$tools$bots" ]] || return 0
-	printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
-		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }' || \
-		broken 'printing the findings'
-	return 1
+	findings="$(printf '%s\n%s\n' "$tools" "$bots" | awk -v prefix="$prefix" \
+		'NF && !seen[$0]++ { print "::error::" prefix "model, coding-tool or unlisted bot attribution is not allowed: " $0 }')" || \
+		broken 'wording the findings'
+	# Bash prints them: some awks do not notice a failed write.
+	printf '%s\n' "$findings" || broken 'printing the findings'
+	found=1
 }
 
-# check_range BASE HEAD reports every commit in BASE..HEAD and returns 1 if any has a finding.
+# check_range BASE HEAD reports every commit in BASE..HEAD.
 check_range() {
-	local base="$1" head="$2" commits sha message found=0
+	local base="$1" head="$2" commits sha message
 	commits="$(git rev-list --no-merges "$base..$head")" || broken 'listing the commits'
 	for sha in $commits; do
 		message="$(git show -s --format=%B "$sha")" || broken "reading commit $sha"
-		report "commit $sha: " <<< "$message" || found=1
+		report "commit $sha: " <<< "$message" || broken "judging commit $sha"
 	done
-	return "$found"
 }
 
 # main picks the mode from the arguments; an unknown form exits 2.
@@ -131,13 +134,14 @@ main() {
 		2:--message)
 			[[ -f "$2" ]] || usage
 			message="$(awk '!/^#/' "$2")" || broken 'reading the message file'
-			report '' <<< "$message"
+			report '' <<< "$message" || broken 'judging the message'
 			;;
-		1:--text) report '' ;;
+		1:--text) report '' || broken 'judging the text' ;;
 		2:--*) usage ;;
 		2:*) check_range "$1" "$2" ;;
 		*) usage ;;
 	esac
+	return "$found"
 }
 
 main "$@"

@@ -258,12 +258,36 @@ for step in 'rev-list*' 'show*'; do
 done
 stub_tool awk '*#*' "exit 1"
 PATH="$repo/bin:$PATH" expect_status 3 --message message
-# Printing a finding counts too: refused input, in every mode.
+# Wording and printing a finding count too: refused input, in every mode.
 stub_tool awk '*::error::*' "exit 1"
 printf 'Co-authored-by: Codex <codex@example.invalid>\n' > "$repo/refused"
 PATH="$repo/bin:$PATH" expect_status 3 --text < "$repo/refused"
 PATH="$repo/bin:$PATH" expect_status 3 --message "$repo/refused"
 PATH="$repo/bin:$PATH" expect_status 3 "$clean" "$bad"
+
+# closed_status WANT ARGS... runs the check with standard output and standard error closed.
+closed_status() {
+	local want="$1" status=0
+	shift
+	(cd "$repo" && bash "$CHECK" "$@" >&- 2>&-) || status=$?
+	[[ "$status" -eq "$want" ]] || {
+		printf 'closed output, %s: expected exit %d, got %d\n' "$*" "$want" "$status" >&2
+		exit 1
+	}
+}
+closed_status 3 --text < "$repo/refused"
+closed_status 3 --message "$repo/refused"
+closed_status 3 "$clean" "$bad"
+closed_status 3 missing-ref "$clean"
+closed_status 2 --unknown
+
+# Bash keeps a long text in a temporary file. A file size limit of 0 makes that write fail.
+{ cat "$repo/refused"; awk 'BEGIN { for (i = 0; i < 2000; i++) printf "%080d\n", 0 }'; } > "$repo/long"
+long="$(commit_as Dev dev@example.invalid "$(printf 'feat: l\n\n'; head -c 100000 "$repo/long")")"
+expect_status 1 --message "$repo/long"
+(trap '' XFSZ; ulimit -f 0; expect_status 3 --message "$repo/long")
+(trap '' XFSZ; ulimit -f 0; expect_status 3 "$long^" "$long")
+(trap '' XFSZ; ulimit -f 0; expect_status 3 --text < "$repo/long")
 
 # git's own reading finds a folded credit without the unfolding, below a divider line too.
 stub_tool awk '*flush*' 'exec cat'
