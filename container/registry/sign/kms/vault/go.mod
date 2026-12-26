@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/golusoris/golusoris/container/registry/sign v0.0.0-20261030052321-26a731438cab
-	github.com/moby/moby/api v1.57.0
+	github.com/moby/moby/api v1.57.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 )
 
@@ -42,35 +42,36 @@ require (
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/go-openapi/analysis v1.0.2 // indirect
+	github.com/go-openapi/analysis v1.0.5 // indirect
+	github.com/go-openapi/core/json v0.0.5 // indirect
 	github.com/go-openapi/errors v0.22.9 // indirect
-	github.com/go-openapi/jsonpointer v1.0.3 // indirect
-	github.com/go-openapi/jsonreference v1.0.3 // indirect
-	github.com/go-openapi/loads v0.25.4 // indirect
-	github.com/go-openapi/runtime v0.33.6 // indirect
-	github.com/go-openapi/runtime/server-middleware v0.33.5 // indirect
-	github.com/go-openapi/spec v1.0.2 // indirect
-	github.com/go-openapi/strfmt v0.27.5 // indirect
-	github.com/go-openapi/swag/conv v0.29.3 // indirect
-	github.com/go-openapi/swag/fileutils v0.29.3 // indirect
-	github.com/go-openapi/swag/jsonutils v0.29.3 // indirect
-	github.com/go-openapi/swag/loading v0.29.2 // indirect
-	github.com/go-openapi/swag/mangling v0.29.2 // indirect
-	github.com/go-openapi/swag/pools v0.29.3 // indirect
-	github.com/go-openapi/swag/stringutils v0.29.3 // indirect
-	github.com/go-openapi/swag/typeutils v0.29.3 // indirect
-	github.com/go-openapi/swag/yamlutils v0.29.2 // indirect
-	github.com/go-openapi/validate v1.0.3 // indirect
+	github.com/go-openapi/go-yaml v0.0.8 // indirect
+	github.com/go-openapi/jsonpointer v1.0.4 // indirect
+	github.com/go-openapi/jsonreference v1.0.4 // indirect
+	github.com/go-openapi/loads v0.27.0 // indirect
+	github.com/go-openapi/runtime v0.36.0 // indirect
+	github.com/go-openapi/runtime/server-middleware v0.36.0 // indirect
+	github.com/go-openapi/spec v1.0.4 // indirect
+	github.com/go-openapi/strfmt v0.28.1 // indirect
+	github.com/go-openapi/swag/conv v0.31.0 // indirect
+	github.com/go-openapi/swag/fileutils v0.31.0 // indirect
+	github.com/go-openapi/swag/jsonutils v0.31.0 // indirect
+	github.com/go-openapi/swag/loading v0.31.0 // indirect
+	github.com/go-openapi/swag/mangling v0.31.0 // indirect
+	github.com/go-openapi/swag/pools v0.31.0 // indirect
+	github.com/go-openapi/swag/stringutils v0.31.0 // indirect
+	github.com/go-openapi/swag/typeutils v0.31.0 // indirect
+	github.com/go-openapi/swag/yamlutils v0.31.0 // indirect
+	github.com/go-openapi/validate v1.1.0 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.6 // indirect
-	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
+	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/golusoris/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c // indirect
 	github.com/golusoris/golusoris/core v0.12.1 // indirect
-	github.com/google/certificate-transparency-go v1.4.0 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.33.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
 	github.com/in-toto/attestation v1.2.0 // indirect
 	github.com/in-toto/in-toto-golang v0.11.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
@@ -107,17 +108,17 @@ require (
 	github.com/shibumi/go-pathspec v1.3.0 // indirect
 	github.com/shirou/gopsutil/v4 v4.26.6 // indirect
 	github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a // indirect
-	github.com/sigstore/rekor v1.6.5 // indirect
-	github.com/sigstore/rekor-tiles/v2 v2.4.2 // indirect
+	github.com/sigstore/rekor v1.6.6 // indirect
+	github.com/sigstore/rekor-tiles/v2 v2.4.11 // indirect
 	github.com/sigstore/sigstore v1.11.4 // indirect
-	github.com/sigstore/sigstore-go v1.4.1 // indirect
-	github.com/sigstore/timestamp-authority/v2 v2.2.0 // indirect
+	github.com/sigstore/sigstore-go v1.4.2 // indirect
+	github.com/sigstore/timestamp-authority/v2 v2.2.2 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
-	github.com/theupdateframework/go-tuf v0.7.0 // indirect
-	github.com/theupdateframework/go-tuf/v2 v2.4.2 // indirect
+	github.com/theupdateframework/go-tuf v0.7.1 // indirect
+	github.com/theupdateframework/go-tuf/v2 v2.6.0 // indirect
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/transparency-dev/formats v0.1.1 // indirect
@@ -135,19 +136,18 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/mod v0.44.0 // indirect
-	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261026165753-2ffab32bce7e // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261019180522-ce908d29299b // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/term v0.49.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261118221215-c8830f628b3f // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	k8s.io/klog/v2 v2.140.0 // indirect
 )
 
 replace github.com/golusoris/golusoris/container/registry => ../../..
