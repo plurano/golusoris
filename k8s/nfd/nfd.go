@@ -24,6 +24,7 @@ package nfd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -51,6 +52,10 @@ const maxNameLen = 200
 // fileMode lets nfd-worker read the file whatever user it runs as.
 const fileMode os.FileMode = 0o644
 
+// defaultTimeout bounds one refresh by default, and the rename of the writers
+// without a context; the retries of a rename take about 2s on Windows.
+const defaultTimeout = 10 * time.Second
+
 // Label namespaces NFD accepts inside the denied kubernetes.io namespace.
 const (
 	featureNS = "feature.node.kubernetes.io"
@@ -75,8 +80,37 @@ func WriteFeatureFile(dir, name string, labels map[string]string) error {
 // WriteFeatureFileUntil atomically writes labels to dir/name with a
 // `# +expiry-time` directive set to expiry; a zero expiry omits it. The file
 // is written to a dot-prefixed temporary in dir and renamed into place, so
-// nfd-worker never reads a partial file.
+// nfd-worker never reads a partial file. A failing rename is not tried again
+// after 10 seconds; the time to write and sync the temporary file does not count.
 func WriteFeatureFileUntil(dir, name string, labels map[string]string, expiry time.Time) error {
+	return limitedWriter(renameInto).write(dir, name, labels, expiry)
+}
+
+// fileWriter holds the two steps that touch the disk, so tests can slow or fail each.
+type fileWriter struct {
+	fill   func(f *os.File, body []byte) error // writes, syncs and closes the temporary file
+	rename func(oldpath, newpath string) error // publishes it under its final name
+}
+
+// limitedWriter starts its limit when the rename does, so a slow sync before it still publishes the file.
+func limitedWriter(rename func(ctx context.Context, oldpath, newpath string) error) fileWriter {
+	return fileWriter{fill: fillTemp, rename: func(oldpath, newpath string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+		defer cancel()
+		return rename(ctx, oldpath, newpath)
+	}}
+}
+
+// renameInto renames the temporary file, retrying until ctx ends.
+func renameInto(ctx context.Context, oldpath, newpath string) error {
+	if err := robustfs.Rename(ctx, oldpath, newpath); err != nil {
+		return fmt.Errorf("nfd: rename into place: %w", err)
+	}
+	return nil
+}
+
+// write keeps the previous file when a step fails.
+func (w fileWriter) write(dir, name string, labels map[string]string, expiry time.Time) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
@@ -84,7 +118,7 @@ func WriteFeatureFileUntil(dir, name string, labels map[string]string, expiry ti
 	if err != nil {
 		return err
 	}
-	return writeAtomic(dir, name, body)
+	return w.writeAtomic(dir, name, body)
 }
 
 // validateName checks that name is a single, non-hidden path element.
@@ -148,16 +182,15 @@ func render(labels map[string]string, expiry time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func writeAtomic(dir, name string, body []byte) error {
+// writeAtomic writes body to a temporary file in dir and renames it once it is complete; a failure removes the temporary file.
+func (w fileWriter) writeAtomic(dir, name string, body []byte) error {
 	tmp, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return fmt.Errorf("nfd: create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
-	if err = fillTemp(tmp, body); err == nil {
-		if renameErr := robustfs.Rename(tmpPath, filepath.Join(dir, name)); renameErr != nil {
-			err = fmt.Errorf("nfd: rename into place: %w", renameErr)
-		}
+	if err = w.fill(tmp, body); err == nil {
+		err = w.rename(tmpPath, filepath.Join(dir, name))
 	}
 	if err != nil {
 		if rmErr := os.Remove(tmpPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
