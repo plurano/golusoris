@@ -16,7 +16,7 @@ from typing import NamedTuple, TextIO
 BARE_DOWNLOAD_RE = re.compile(
     r"(?:^|[;&|({]|(?:\$\()|\b(?:then|do|run:))\s*"
     r"((?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()]+\s+)*)"
-    r"(?:(\$\(GO\)\s+install)|(go\s+(?:install|get|mod\s+download))\b)"
+    r"(?:(\$\(GO\)\s+install)|(go\s+(?:install|get|mod\s+download))|(setup-envtest\s+use))\b"
 )
 
 SCOPE_PATTERNS = (
@@ -349,7 +349,7 @@ def check_early_exit_reader(path: str, raw_lines: list[str]) -> list[Finding]:
 
 
 def check_bare_module_download(path: str, raw_lines: list[str]) -> list[Finding]:
-    """Flag bare go install/get/mod download commands missing retry wrapper."""
+    """Flag bare go install/get/mod download and setup-envtest use commands missing retry.sh."""
     findings: list[Finding] = []
     for lno, line in enumerate(raw_lines[:MAX_FILE_LINES], 1):
         stripped = strip_comment(line)
