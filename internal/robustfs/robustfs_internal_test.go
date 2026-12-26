@@ -180,3 +180,22 @@ func TestRetryer_doneContextStopsRetries(t *testing.T) {
 	require.ErrorIs(t, r.run(ctx), context.Canceled)
 	require.Equal(t, 1, f.calls)
 }
+
+// TestRenameRemove_doneContextLeavesFile checks that both functions pass their context on.
+func TestRenameRemove_doneContextLeavesFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "f")
+	require.NoError(t, os.WriteFile(path, []byte("x"), 0o600))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, Rename(ctx, path, path+".new"), context.Canceled)
+	require.ErrorIs(t, Remove(ctx, path), context.Canceled)
+	require.FileExists(t, path)
+	require.NoFileExists(t, path+".new")
+}
+
+// TestRunTimeout_value pins the limit that the other tests only use relatively.
+func TestRunTimeout_value(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, time.Minute, runTimeout)
+}
