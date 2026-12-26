@@ -249,7 +249,8 @@ _JOB_KEY = re.compile(
 _JOB_IF_KEY = re.compile(r"^    if:(?:\s|$)")
 _JOB_IF_LINE = re.compile(r"^    if:\s*(?P<expr>\S(?:.*\S)?)\s*$")
 _BLOCK_SCALAR = re.compile(
-    r"^(?:\s*-\s+|\s*[^\s:#][^:#]*:\s*)[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:\s++#.*+)?\s*+$"
+    r"^(?:\s*-\s+|\s*[^\s:#][^:#]*:\s*)(?:&[^\s\[\]{},]++\s++)?"  # optional YAML anchor
+    r"[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:\s++#.*+)?\s*+$"
 )
 _SEQ_MAP_PREFIX = re.compile(r"^(?P<prefix>\s*-\s+)[^\s:#][^:#]*:")
 _USES_KEY = re.compile(r"^(?:-[ \t]+)?(?P<kq>['\"]?)uses(?P=kq)[ \t]*:")

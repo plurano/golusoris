@@ -102,12 +102,12 @@ jobs:
           IMAGE: ${{ inputs.image }}
           REPO: ${{ inputs.repository }}
           REGISTRY: ${{ inputs.registry }}
-          SIGNER_DIGEST: ${{ inputs.signer-digest }}
-          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
-          SOURCE_DIGEST: ${{ inputs.source-digest }}
-          SOURCE_REF: ${{ inputs.source-ref }}
-          VERIFY_PROVENANCE: ${{ inputs.verify-attestation }}
-          VERIFY_SBOM: ${{ inputs.verify-sbom }}
+          SIGNER_DIGEST: &signer-digest ${{ inputs.signer-digest }}
+          SIGNER_WORKFLOW: &signer-workflow ${{ inputs.signer-workflow }}
+          SOURCE_DIGEST: &source-digest ${{ inputs.source-digest }}
+          SOURCE_REF: &source-ref ${{ inputs.source-ref }}
+          VERIFY_PROVENANCE: &verify-attestation ${{ inputs.verify-attestation }}
+          VERIFY_SBOM: &verify-sbom ${{ inputs.verify-sbom }}
           VERIFY_SIGNATURE: ${{ inputs.verify-signature }}
         run: |
           set -euo pipefail
@@ -166,10 +166,10 @@ jobs:
           DIGEST: ${{ inputs.digest }}
           REPO: ${{ inputs.repository }}
           OIDC_ISSUER: ${{ inputs.oidc-issuer }}
-          SIGNER_DIGEST: ${{ inputs.signer-digest }}
-          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
-          SOURCE_DIGEST: ${{ inputs.source-digest }}
-          SOURCE_REF: ${{ inputs.source-ref }}
+          SIGNER_DIGEST: *signer-digest
+          SIGNER_WORKFLOW: *signer-workflow
+          SOURCE_DIGEST: *source-digest
+          SOURCE_REF: *source-ref
         run: |
           set -euo pipefail
           cosign verify \
@@ -187,12 +187,12 @@ jobs:
           IMAGE: ${{ inputs.image }}
           DIGEST: ${{ inputs.digest }}
           REPO: ${{ inputs.repository }}
-          SIGNER_DIGEST: ${{ inputs.signer-digest }}
-          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
-          SOURCE_DIGEST: ${{ inputs.source-digest }}
-          SOURCE_REF: ${{ inputs.source-ref }}
-          VERIFY_PROVENANCE: ${{ inputs.verify-attestation }}
-          VERIFY_SBOM: ${{ inputs.verify-sbom }}
+          SIGNER_DIGEST: *signer-digest
+          SIGNER_WORKFLOW: *signer-workflow
+          SOURCE_DIGEST: *source-digest
+          SOURCE_REF: *source-ref
+          VERIFY_PROVENANCE: *verify-attestation
+          VERIFY_SBOM: *verify-sbom
         run: |
           set -euo pipefail
           verify_predicate() {
