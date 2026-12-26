@@ -277,6 +277,9 @@ func TestMasterStartLeavesFailingRobot(t *testing.T) {
 // absentPortEnv selects the child role of TestMavlinkFinalizeFaultsAfterFailedConnect and names its port.
 const absentPortEnv = "GOLUSORIS_ROBOTICS_ABSENT_PORT"
 
+// faultStackBytes sizes growStack above Windows exception frames without escaping to the heap.
+const faultStackBytes = 64 << 10
+
 // TestMavlinkFinalizeFaultsAfterFailedConnect shows why startRobots leaves the failing robot alone.
 // The fault ends a child process: recovering it here could corrupt the heap on Windows (golang/go#81238).
 func TestMavlinkFinalizeFaultsAfterFailedConnect(t *testing.T) {
@@ -288,7 +291,7 @@ func TestMavlinkFinalizeFaultsAfterFailedConnect(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMavlinkFinalizeFaultsAfterFailedConnect$")
-	cmd.Env = append(os.Environ(), absentPortEnv+"="+filepath.Join(t.TempDir(), "absent"), "GOTRACEBACK=single")
+	cmd.Env = append(os.Environ(), absentPortEnv+"="+filepath.Join(t.TempDir(), "absent"), "GOTRACEBACK=single", "GOGC=off")
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || !strings.Contains(string(out), "nil pointer dereference") ||
@@ -305,8 +308,19 @@ func finalizeAfterFailedConnect(t *testing.T, port string) {
 		t.Fatal("Connect() = nil, want an error for an absent port")
 	}
 	finalized := make(chan error, 1)
-	go func() { finalized <- adaptor.Finalize() }()
+	go func() {
+		_ = growStack(0)
+		finalized <- adaptor.Finalize()
+	}()
 	t.Logf("Finalize() = %v, want a fault", <-finalized)
+}
+
+// growStack widens the goroutine stack because Windows writes the exception record on the faulting stack (golang/go#81238).
+//
+//go:noinline
+func growStack(i int) byte {
+	var buf [faultStackBytes]byte
+	return buf[i]
 }
 
 // TestStartAndSignalClosesOnPanic checks that a panicking robot start still releases watchStartup.
