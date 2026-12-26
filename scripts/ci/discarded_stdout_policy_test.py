@@ -142,6 +142,100 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("accept", 0, "if-compound-cond", "#!/usr/bin/env bash\nif a && bash b >/dev/null; then :; fi"),
     ("accept", 0, "heredoc-unquoted-text", "#!/usr/bin/env bash\ncat <<EOF\nbash a >/dev/null\nEOF"),
     ("accept", 0, "heredoc-unquoted-cmdsubst", "#!/usr/bin/env bash\ncat <<EOF\n$(bash a >/dev/null)\nEOF"),
+    ("report", 2, "dup-1to1-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&1"),
+    ("accept", 0, "dup-1to1-alone", "#!/usr/bin/env bash\nbash a 1>&1"),
+    ("report", 2, "block-inner-1to1-inherits-null", "#!/usr/bin/env bash\n{ bash a 1>&1; } >/dev/null"),
+    ("report", 2, "dup-stdout-from-null-stderr", "#!/usr/bin/env bash\nbash a 2>/dev/null >&2"),
+    ("accept", 0, "dup-1to2-alone", "#!/usr/bin/env bash\nbash a 1>&2"),
+    ("accept", 0, "dup-1to2-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&2"),
+    ("accept", 0, "block-inner-1to2-escapes-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null"),
+    ("accept", 0, "dup-roundtrip-3-alone", "#!/usr/bin/env bash\nbash a 3>&1 1>&3"),
+    ("report", 2, "block-inner-roundtrip-3-inherits-null", "#!/usr/bin/env bash\n{ bash a 3>&1 1>&3; } >/dev/null"),
+    ("accept", 0, "dup-saved-stdout-restored", "#!/usr/bin/env bash\nbash a 3>&1 >/dev/null 1>&3"),
+    ("report", 2, "dup-from-fd3-null", "#!/usr/bin/env bash\nbash a 3>/dev/null 1>&3"),
+    ("report", 2, "amp-redir-sets-fd2-null", "#!/usr/bin/env bash\nbash a &>/dev/null 1>&2"),
+    ("accept", 0, "amp-redir-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null &>file 1>&2"),
+    ("report", 2, "amp-append-sets-fd2-null", "#!/usr/bin/env bash\nbash a &>>/dev/null 1>&2"),
+    ("accept", 0, "amp-append-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null &>>file 1>&2"),
+    ("report", 2, "dup-word-sets-fd2-null", "#!/usr/bin/env bash\nbash a >&/dev/null 1>&2"),
+    ("accept", 0, "dup-word-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null >&file 1>&2"),
+    ("report", 2, "append-fd2-null-copied", "#!/usr/bin/env bash\nbash a 2>>/dev/null 1>&2"),
+    ("accept", 0, "append-overrides-null", "#!/usr/bin/env bash\nbash a >/dev/null >>file"),
+    ("report", 2, "clobber-fd2-null-copied", "#!/usr/bin/env bash\nbash a 2>|/dev/null 1>&2"),
+    ("accept", 0, "clobber-overrides-null", "#!/usr/bin/env bash\nbash a >/dev/null >|file"),
+    ("report", 2, "rw-explicit-fd1-null", "#!/usr/bin/env bash\nbash a 1<>/dev/null"),
+    ("accept", 0, "rw-default-fd0-null", "#!/usr/bin/env bash\nbash a <>/dev/null"),
+    ("report", 2, "in-explicit-fd1-null", "#!/usr/bin/env bash\nbash a 1</dev/null"),
+    ("accept", 0, "in-explicit-fd1-file", "#!/usr/bin/env bash\nbash a >/dev/null 1<file"),
+    ("report", 2, "indup-fd1-from-null-stdin", "#!/usr/bin/env bash\nbash a </dev/null 1<&0"),
+    ("accept", 0, "indup-fd1-from-inherited-stdin", "#!/usr/bin/env bash\nbash a >/dev/null 1<&0"),
+    ("report", 2, "indup-default-fd0-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null <&0"),
+    ("report", 2, "move-fd3-null-to-stdout", "#!/usr/bin/env bash\nbash a 3>/dev/null >&3-"),
+    ("accept", 0, "move-fd3-saved-stdout-restored", "#!/usr/bin/env bash\nbash a 3>&1 >/dev/null 1>&3-"),
+    ("accept", 0, "move-closes-source-fd3", "#!/usr/bin/env bash\nbash a 3>/dev/null 2>&3- 1>&3"),
+    ("report", 2, "inmove-fd3-null-to-stdout", "#!/usr/bin/env bash\nbash a 3>/dev/null 1<&3-"),
+    ("accept", 0, "close-stdout-after-null", "#!/usr/bin/env bash\nbash a >/dev/null >&-"),
+    ("report", 2, "close-stderr-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null 2>&-"),
+    ("accept", 0, "inclose-fd1-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1<&-"),
+    ("report", 2, "inclose-stdin-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null <&-"),
+    ("accept", 0, "dup-dynamic-source-after-null", '#!/usr/bin/env bash\nbash a >/dev/null 1>&"$fd"'),
+    ("accept", 0, "dup-unknown-source-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&unknown"),
+    ("report", 2, "dup-dynamic-stderr-then-null", '#!/usr/bin/env bash\nbash a 2>&"$fd" >/dev/null'),
+    ("accept", 0, "named-fd-to-null", "#!/usr/bin/env bash\nbash a {fd}>/dev/null"),
+    ("report", 2, "named-fd-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null {fd}>file"),
+    ("report", 2, "unquoted-escaped-cmd", "#!/usr/bin/env bash\n\\bash a >/dev/null"),
+    ("report", 2, "unquoted-escaped-devnull", "#!/usr/bin/env bash\nbash a >/dev/nu\\ll"),
+    ("accept", 0, "unquoted-escaped-non-interp", "#!/usr/bin/env bash\n\\true a >/dev/nu\\ll"),
+    ("report", 2, "unquoted-line-cont-cmd-and-null", "#!/usr/bin/env bash\nba\\\nsh a >/dev/nu\\\nll"),
+    ("accept", 0, "unquoted-line-cont-non-interp", "#!/usr/bin/env bash\ntr\\\nue a >/dev/null"),
+    ("accept", 0, "unquoted-escaped-backslash-before-cont", "#!/usr/bin/env bash\nbash a >/dev/nu\\\\\\\nll"),
+    ("report", 2, "unquoted-escaped-backslash-in-split", "#!/usr/bin/env bash\nenv -S \\\\\\\ntrue >/dev/null"),
+    ("report", 2, "dquote-line-cont-cmd-and-null", '#!/usr/bin/env bash\n"ba\\\nsh" a >"/dev/nu\\\nll"'),
+    ("accept", 0, "dquote-keeps-backslash-before-b", '#!/usr/bin/env bash\n"\\bash" a >/dev/null'),
+    ("accept", 0, "dquote-keeps-backslash-in-target", '#!/usr/bin/env bash\nbash a >"/dev/nu\\ll"'),
+    ("report", 2, "dquote-unescapes-dollar-for-split", '#!/usr/bin/env bash\nenv -S "true \\$x" >/dev/null'),
+    ("report", 2, "dquote-unescapes-quote-for-split", '#!/usr/bin/env bash\nenv -S "true \\"a\\"" >/dev/null'),
+    ("report", 2, "dquote-unescapes-backslash-for-split", '#!/usr/bin/env bash\nenv -S "true \\\\a" >/dev/null'),
+    ("accept", 0, "dquote-unescapes-backtick-for-split", '#!/usr/bin/env bash\nenv -S "true \\`a\\`" >/dev/null'),
+    ("accept", 0, "squote-keeps-backslash-cmd", "#!/usr/bin/env bash\n'\\bash' a >/dev/null"),
+    ("accept", 0, "squote-keeps-backslash-target", "#!/usr/bin/env bash\nbash a >'/dev/nu\\ll'"),
+    ("report", 2, "ansi-c-no-backslash-static", "#!/usr/bin/env bash\n$'bash' a >$'/dev/null'"),
+    ("accept", 0, "ansi-c-no-backslash-non-interp", "#!/usr/bin/env bash\n$'true' a >/dev/null"),
+    ("accept", 0, "ansi-c-backslash-cmd-not-static", "#!/usr/bin/env bash\n$'ba\\x73h' a >/dev/null"),
+    ("accept", 0, "ansi-c-backslash-nul-not-static", "#!/usr/bin/env bash\n$'true\\x00/bash' a >/dev/null"),
+    ("accept", 0, "ansi-c-backslash-target-not-static", "#!/usr/bin/env bash\nbash a >$'/dev/nu\\x6cl'"),
+    ("report", 2, "ansi-c-backslash-split-fails-closed", "#!/usr/bin/env bash\nenv -S $'true\\ta' >/dev/null"),
+    ("accept", 0, "env-split-short-sep-accept", "#!/usr/bin/env bash\nenv -S 'true' >/dev/null"),
+    ("report", 2, "env-split-assign-and-bash", "#!/usr/bin/env bash\nenv -S 'FOO=1 bash a' >/dev/null"),
+    ("accept", 0, "env-split-short-attached-accept", "#!/usr/bin/env bash\nenv -S'true' >/dev/null"),
+    ("report", 2, "env-split-short-attached-report", "#!/usr/bin/env bash\nenv -S'bash a' >/dev/null"),
+    ("accept", 0, "env-split-bundled-sep-accept", "#!/usr/bin/env bash\nenv -iS 'true' >/dev/null"),
+    ("report", 2, "env-split-bundled-sep-report", "#!/usr/bin/env bash\nenv -iS 'bash a' >/dev/null"),
+    ("accept", 0, "env-split-bundled-attached-accept", "#!/usr/bin/env bash\nenv -iS'true' >/dev/null"),
+    ("report", 2, "env-split-bundled-attached-report", "#!/usr/bin/env bash\nenv -iS'bash a' >/dev/null"),
+    ("accept", 0, "env-split-long-sep-accept", "#!/usr/bin/env bash\nenv --split-string 'true' >/dev/null"),
+    ("accept", 0, "env-split-long-eq-accept", "#!/usr/bin/env bash\nenv --split-string=true >/dev/null"),
+    ("report", 2, "env-split-assign-then-outer-bash", "#!/usr/bin/env bash\nenv -S 'FOO=1' bash a >/dev/null"),
+    ("accept", 0, "env-split-assign-then-outer-true", "#!/usr/bin/env bash\nenv -S 'FOO=1' true a >/dev/null"),
+    ("report", 2, "env-split-flag-and-bash-then-arg", "#!/usr/bin/env bash\nenv -S '-i bash' a >/dev/null"),
+    ("accept", 0, "env-split-flag-and-true-then-bash", "#!/usr/bin/env bash\nenv -S '-i true' bash >/dev/null"),
+    ("accept", 0, "env-split-true-with-bash-arg", "#!/usr/bin/env bash\nenv -S 'true bash' >/dev/null"),
+    ("report", 2, "env-split-unset-consumes-outer-arg", "#!/usr/bin/env bash\nenv -S '-u' X bash a >/dev/null"),
+    ("accept", 0, "env-split-unset-consumes-bash-name", "#!/usr/bin/env bash\nenv -S '-u' bash true >/dev/null"),
+    ("report", 2, "env-split-dynamic-sep", '#!/usr/bin/env bash\nenv -S "$cmd" >/dev/null'),
+    ("report", 2, "env-split-dynamic-attached", '#!/usr/bin/env bash\nenv -S"$cmd" >/dev/null'),
+    ("report", 2, "env-split-dynamic-long-eq", '#!/usr/bin/env bash\nenv --split-string="$cmd" >/dev/null'),
+    ("report", 2, "env-split-unsafe-backslash", "#!/usr/bin/env bash\nenv -S 'true\\a' >/dev/null"),
+    ("report", 2, "env-split-unsafe-squote", '#!/usr/bin/env bash\nenv -S "true \'a\'" >/dev/null'),
+    ("report", 2, "env-split-unsafe-dquote", "#!/usr/bin/env bash\nenv -S 'true \"a\"' >/dev/null"),
+    ("report", 2, "env-split-unsafe-dollar", "#!/usr/bin/env bash\nenv -S 'true $x' >/dev/null"),
+    ("report", 2, "env-split-unsafe-hash", "#!/usr/bin/env bash\nenv -S 'true #c' >/dev/null"),
+    ("report", 2, "env-split-nested-short-sep", "#!/usr/bin/env bash\nenv -S '-S true' >/dev/null"),
+    ("report", 2, "env-split-nested-short-attached", "#!/usr/bin/env bash\nenv -S '-Strue' >/dev/null"),
+    ("report", 2, "env-split-nested-bundled", "#!/usr/bin/env bash\nenv -S '-iS true' >/dev/null"),
+    ("report", 2, "env-split-nested-long-sep", "#!/usr/bin/env bash\nenv -S '--split-string true' >/dev/null"),
+    ("report", 2, "env-split-nested-long-eq", "#!/usr/bin/env bash\nenv -S '--split-string=true' >/dev/null"),
+    ("accept", 0, "env-split-post-cmd-dash-s", "#!/usr/bin/env bash\nenv -S 'true -S bash' >/dev/null"),
 )
 
 
@@ -288,33 +382,98 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
             ],
         )
 
-    def test_zero_files_fails_closed(self) -> None:
-        """Zero discovered test files write an error to stderr and exit non-zero."""
+    def test_unreadable_directory_fails_closed(self) -> None:
+        """An unreadable directory below scripts/ exits 3 naming unreadable directory."""
+        if not hasattr(os, "geteuid") or os.geteuid() == 0:
+            self.skipTest("chmod 0 does not block root")
+        self.write_script(
+            "scripts/ci/clean_test.sh",
+            "#!/usr/bin/env bash\nexpect_success bash check.sh",
+        )
+        locked = self.root / "scripts" / "locked"
+        locked.mkdir(parents=True)
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
         with patch.object(policy, "repository_root", return_value=self.root):
             code, out, err = self.run_main([])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+        self.assertIn("unreadable directory", err)
+
+    def test_symlinked_test_file_not_reported(self) -> None:
+        """Default discovery skips symlinked *_test.sh files and symlinked directories."""
+        self.write_script(
+            "scripts/ci/clean_test.sh",
+            "#!/usr/bin/env bash\nexpect_success bash check.sh",
+        )
+        outside = self.write_script(
+            "outside_bad.sh",
+            "#!/usr/bin/env bash\nbash check.sh >/dev/null",
+        )
+        (self.root / "scripts" / "ci" / "x_test.sh").symlink_to(outside)
+        outside_dir = self.root / "outside_dir"
+        self.write_script(
+            "outside_dir/y_test.sh",
+            "#!/usr/bin/env bash\nbash check.sh >/dev/null",
+        )
+        (self.root / "scripts" / "linked_dir").symlink_to(outside_dir)
+        with patch.object(policy, "repository_root", return_value=self.root):
+            code, out, err = self.run_main([])
+        self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_out_of_order_walk_sorted_by_line(self) -> None:
+        """Findings visited later-line-first by the AST stack are reported in line order."""
+        planted = self.write_script(
+            "branch_order_test.sh",
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    "if cond; then",
+                    "\tbash a >/dev/null",
+                    "else",
+                    "\tbash b >/dev/null",
+                    "fi",
+                ]
+            ),
+        )
+        code, out, err = self.run_main([str(planted)])
+        self.assertEqual(code, 1, f"stdout={out!r} stderr={err!r}")
+        self.assertEqual(err, "")
+        self.assertEqual(
+            out.splitlines(),
+            [
+                f"{planted}:3: {policy.FINDING_MESSAGE}",
+                f"{planted}:5: {policy.FINDING_MESSAGE}",
+            ],
+        )
+
+    def test_zero_files_fails_closed(self) -> None:
+        """Zero discovered test files write an error to stderr and exit 3."""
+        with patch.object(policy, "repository_root", return_value=self.root):
+            code, out, err = self.run_main([])
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("no test files", err)
 
     def test_missing_and_unreadable_files_fail_closed(self) -> None:
-        """Missing, unreadable, or invalid-UTF-8 files and directories write to stderr and exit non-zero."""
+        """Missing, unreadable, or invalid-UTF-8 files and directories write to stderr and exit 3."""
         missing = self.root / "missing_test.sh"
         code, out, err = self.run_main([str(missing)])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("unreadable test file", err)
 
         directory = self.root / "directory_test.sh"
         directory.mkdir()
         code, out, err = self.run_main([str(directory)])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("unreadable test file", err)
 
         bad_utf8 = self.root / "bad_utf8_test.sh"
         bad_utf8.write_bytes(b"#!/usr/bin/env bash\n\xff\xfe\n")
         code, out, err = self.run_main([str(bad_utf8)])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("unreadable test file", err)
 
@@ -323,34 +482,34 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
             unreadable.chmod(0)
             self.addCleanup(unreadable.chmod, 0o600)
             code, out, err = self.run_main([str(unreadable)])
-            self.assertNotEqual(code, 0)
+            self.assertEqual(code, 3)
             self.assertEqual(out, "")
             self.assertIn("unreadable test file", err)
 
     def test_parse_error_fails_closed(self) -> None:
-        """Shell syntax errors write a diagnostic to stderr and exit non-zero."""
+        """Shell syntax errors write a diagnostic to stderr and exit 3."""
         broken = self.write_script("broken_test.sh", "#!/usr/bin/env bash\nif then")
         code, out, err = self.run_main([str(broken)])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn(str(broken), err)
 
     def test_shfmt_not_found_fails_closed(self) -> None:
-        """Missing SHFMT_BIN writes an error to stderr and exits non-zero."""
+        """Missing SHFMT_BIN writes an error to stderr and exits 3."""
         valid = self.write_script("valid_test.sh", "#!/usr/bin/env bash\necho ok")
         absent = str(self.root / "no-such-shfmt")
         with patch.dict(os.environ, {"SHFMT_BIN": absent}):
             code, out, err = self.run_main([str(valid)])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("no-such-shfmt", err)
 
     def test_node_limit_reached_fails_closed(self) -> None:
-        """Exceeding MAX_AST_NODES writes an error to stderr and exits non-zero."""
+        """Exceeding MAX_AST_NODES writes an error to stderr and exits 3."""
         valid = self.write_script("limit_test.sh", "#!/usr/bin/env bash\necho a\necho b")
         with patch.object(policy, "MAX_AST_NODES", 3):
             code, out, err = self.run_main([str(valid)])
-        self.assertNotEqual(code, 0)
+        self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("exceeds", err)
 
