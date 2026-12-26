@@ -10,10 +10,57 @@ readonly repo_root
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-kubeconform-policy.XXXXXX")"
 readonly suite_root
 trap 'rm -rf "$suite_root"' EXIT
+mkdir -p "$suite_root/tmp"
+export TMPDIR="$suite_root/tmp"
+
+# Strip inherited Git hook variables and isolate fixtures from user or system Git config.
+for git_var in "${!GIT_@}"; do unset "$git_var"; done
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 # Expected pins come from the pin file, so a version bump never needs a test edit.
 # shellcheck source=/dev/null
 source "$repo_root/tools/tool-versions.env"
+# shellcheck source=scripts/ci/lib/schemas.sh
+source "$repo_root/scripts/ci/lib/schemas.sh"
 
+# Aborts the suite with a diagnostic message when a policy invariant fails.
+fail_case() {
+	printf '%s\n' "$*" >&2
+	exit 1
+}
+
+# Asserts two strings match so callers avoid repeating inline failure branches.
+assert_eq() {
+	if [[ "$1" != "$2" ]]; then
+		fail_case "$3: got '$1', want '$2'"
+	fi
+}
+
+# Asserts a regular file exists at the given path.
+require_file() {
+	if [[ ! -f "$1" ]]; then
+		fail_case "$2: missing $1"
+	fi
+}
+
+# Asserts a path is completely absent from the filesystem.
+forbid_path() {
+	if [[ -e "$1" || -L "$1" ]]; then
+		fail_case "$2: unexpected $1"
+	fi
+}
+
+# Keeps passing live steps silent while printing combined output whenever a step fails.
+run_quiet() {
+	local output status=0
+	output="$("$@" 2>&1)" || status=$?
+	if ((status != 0)); then
+		printf '%s\n' "$output" >&2
+		return "$status"
+	fi
+}
+
+# Verifies that a command fails non-zero and surfaces the expected diagnostic text.
 expect_failure() {
 	local expected="$1"
 	shift
@@ -28,6 +75,32 @@ expect_failure() {
 	fi
 }
 
+# Verifies both the exact non-zero exit status and the expected diagnostic substring.
+expect_exit() {
+	local want_rc="$1"
+	local expected="$2"
+	shift 2
+	local output rc=0
+	output="$("$@" 2>&1)" || rc=$?
+	if ((rc != want_rc)); then
+		printf 'expected exit %d, got %d for %s: %s\n' "$want_rc" "$rc" "$*" "$output" >&2
+		exit 1
+	fi
+	if [[ "$output" != *"$expected"* ]]; then
+		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
+		exit 1
+	fi
+}
+
+# Commits fixture trees deterministically without ambient user or GPG configuration.
+commit_fixture() {
+	local root="$1"
+	local message="$2"
+	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
+		commit -q -m "$message"
+}
+
+# Creates a fixture repository with a minimal Helm chart and one selected static HISS manifest.
 new_fixture() {
 	local name="$1"
 	local shape="$2"
@@ -48,8 +121,29 @@ EOF
 	printf '%s\n' "$root"
 }
 
-fake="$suite_root/kubeconform"
-cat >"$fake" <<'EOF'
+# Builds a local partial-clone-capable Git repository to exercise fetch_pinned_tree offline.
+init_local_schema_repo() {
+	origin_repo="$suite_root/schema-origin"
+	mkdir -p "$origin_repo/wanted" "$origin_repo/other"
+	printf '# root doc\n' >"$origin_repo/README.md"
+	printf '{"type":"object"}\n' >"$origin_repo/wanted/widget_v1.json"
+	printf '{"type":"object"}\n' >"$origin_repo/other/ignored_v1.json"
+	git -C "$origin_repo" init -q --template= -b main
+	git -C "$origin_repo" config uploadpack.allowFilter true
+	git -C "$origin_repo" config uploadpack.allowAnySHA1InWant true
+	git -C "$origin_repo" add .
+	commit_fixture "$origin_repo" 'pinned schema tree'
+	origin_commit="$(git -C "$origin_repo" rev-parse HEAD)"
+	printf '{"type":"object"}\n' >"$origin_repo/wanted/later_v1.json"
+	git -C "$origin_repo" add .
+	commit_fixture "$origin_repo" 'later unpinned commit'
+	origin_url="file://$origin_repo"
+}
+
+# Writes fake kubeconform, docker, and sleep executables for deterministic contract checks.
+write_fake_validators() {
+	fake="$suite_root/kubeconform"
+	cat >"$fake" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == -v ]]; then
@@ -57,192 +151,426 @@ if [[ "${1:-}" == -v ]]; then
 	exit 0
 fi
 printf '%s\n' "$*" >"${FAKE_LOG:?}"
-if [[ -n "${FAKE_CALLS_LOG:-}" ]]; then
-	printf '%s\n' "$*" >>"$FAKE_CALLS_LOG"
-fi
-if [[ -n "${FAKE_RUN_COUNT_FILE:-}" ]]; then
-	runs=0
-	if [[ -f "$FAKE_RUN_COUNT_FILE" ]]; then
-		runs="$(<"$FAKE_RUN_COUNT_FILE")"
-	fi
-	runs=$((runs + 1))
-	printf '%d\n' "$runs" >"$FAKE_RUN_COUNT_FILE"
-	if ((runs <= ${FAKE_DOWNLOAD_FAILS:-0})); then
-		# kubeconform v0.8.0 words a connection failure and an HTTP status differently.
-		if ((runs == 2)); then
-			printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: error while downloading schema at https://example.invalid - received HTTP status 403\n' >&2
-		else
-			printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: failed downloading schema at https://example.invalid: timeout\n' >&2
-		fi
-		exit "${FAKE_EXIT_STATUS:-1}"
-	fi
-fi
-if [[ "${FAKE_INVALID_MANIFEST:-false}" == true ]]; then
-	printf "deploy/static.yaml - ConfigMap chart-fixture is invalid: additional properties 'unknownField' not allowed\n" >&2
-	exit "${FAKE_EXIT_STATUS:-5}"
-fi
 if [[ "${FAKE_FAIL:-false}" == true ]]; then
 	printf 'synthetic kubeconform failure\n' >&2
 	exit 9
 fi
 EOF
-chmod +x "$fake"
+	chmod +x "$fake"
 
-clean_root="$(new_fixture fake-clean negative/clean-configmap.yaml)"
-fake_log="$suite_root/fake.log"
-FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root" >/dev/null
-for required in \
-	'-strict' \
-	"-kubernetes-version ${KUBERNETES_SCHEMA_VERSION#v}" \
-	"$KUBERNETES_SCHEMA_COMMIT" \
-	"$CRD_SCHEMA_COMMIT" \
-	'-skip AppStack'; do
-	if ! grep -Fq -- "$required" "$fake_log"; then
-		printf 'kubeconform contract lacks: %s\n' "$required" >&2
-		exit 1
-	fi
+	fake_docker="$suite_root/docker"
+	printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"$fake_docker"
+	chmod +x "$fake_docker"
+
+	fake_bin="$suite_root/fake-bin"
+	mkdir -p "$fake_bin"
+	cat >"$fake_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"${FAKE_SLEEP_LOG:?}"
+EOF
+	chmod +x "$fake_bin/sleep"
+}
+
+# Writes a PATH-prepended Git wrapper that injects controlled fetch and checkout failures.
+write_fake_git() {
+	local real_git
+	real_git="$(command -v git)"
+	cat >"$fake_bin/git" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+real_git='$real_git'
+if [[ -n "\${FAKE_GIT_LOG:-}" ]]; then
+	printf 'prompt=%s args=%s\n' "\${GIT_TERMINAL_PROMPT-unset}" "\$*" >>"\$FAKE_GIT_LOG"
+fi
+target_dir=""
+if [[ "\${1:-}" == -C ]]; then
+	target_dir="\${2:-}"
+fi
+subcmd=""
+for tok in "\$@"; do
+	case "\$tok" in
+	init | config | sparse-checkout | fetch | checkout | rev-parse | status)
+		subcmd="\$tok"
+		break
+		;;
+	esac
 done
-
-wrong_root="$(new_fixture wrong-version negative/clean-configmap.yaml)"
-expect_failure 'kubeconform version is v0.0.0, want v0.8.0' \
-	env FAKE_LOG="$fake_log" FAKE_VERSION=v0.0.0 KUBECONFORM_BIN="$fake" \
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$wrong_root"
-
-failure_root="$(new_fixture scanner-failure negative/clean-configmap.yaml)"
-expect_failure 'synthetic kubeconform failure' \
-	env FAKE_LOG="$fake_log" FAKE_FAIL=true KUBECONFORM_BIN="$fake" \
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$failure_root"
-
-symlink_root="$(new_fixture symlink negative/clean-configmap.yaml)"
-ln -s static.yaml "$symlink_root/deploy/alias.yaml"
-expect_failure 'kubeconform refuses symlink input' \
-	env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$symlink_root"
-
-# Schema download retry and delay validation policy block.
-retry_count_file="$suite_root/retry.count"
-retry_calls_file="$suite_root/retry.calls"
-
-retry_transient_root="$(new_fixture retry-transient negative/clean-configmap.yaml)"
-rm -f "$retry_count_file" "$retry_calls_file"
-retry_rc=0
-retry_out="$(
-	FAKE_LOG="$fake_log" \
-		FAKE_RUN_COUNT_FILE="$retry_count_file" \
-		FAKE_CALLS_LOG="$retry_calls_file" \
-		FAKE_DOWNLOAD_FAILS=2 \
-		KUBECONFORM_RETRY_DELAY_SECONDS=0 \
-		KUBECONFORM_BIN="$fake" \
-		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$retry_transient_root" 2>&1
-)" || retry_rc=$?
-if ((retry_rc != 0)); then
-	printf 'expected transient download failure x2 then success to exit 0, got %d: %s\n' \
-		"$retry_rc" "$retry_out" >&2
-	exit 1
-fi
-if [[ ! -f "$retry_count_file" || "$(<"$retry_count_file")" != "3" ]]; then
-	printf 'expected exactly 3 runs for transient download recovery, got %s\n' \
-		"$(cat "$retry_count_file" 2>/dev/null || printf missing)" >&2
-	exit 1
-fi
-if [[ "$retry_out" != *'failed downloading schema'* || "$retry_out" != *'::warning::kubeconform attempt 1/4'* || "$retry_out" != *'::warning::kubeconform attempt 2/4'* ]]; then
-	printf 'missing visible attempt output or retry warnings: %s\n' "$retry_out" >&2
-	exit 1
-fi
-unique_caches="$(awk '{for (i = 1; i < NF; i++) if ($i == "-cache") seen[$(i + 1)] = 1} END {n = 0; for (k in seen) n++; print n}' "$retry_calls_file")"
-if [[ "$unique_caches" != "1" ]]; then
-	printf 'expected 1 shared cache directory across retries, got %s\n' "$unique_caches" >&2
-	exit 1
-fi
-
-retry_permanent_root="$(new_fixture retry-permanent negative/clean-configmap.yaml)"
-rm -f "$retry_count_file" "$retry_calls_file"
-retry_rc=0
-retry_out="$(
-	FAKE_LOG="$fake_log" \
-		FAKE_RUN_COUNT_FILE="$retry_count_file" \
-		FAKE_CALLS_LOG="$retry_calls_file" \
-		FAKE_DOWNLOAD_FAILS=9 \
-		FAKE_EXIT_STATUS=7 \
-		KUBECONFORM_RETRY_DELAY_SECONDS=0 \
-		KUBECONFORM_BIN="$fake" \
-		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$retry_permanent_root" 2>&1
-)" || retry_rc=$?
-if ((retry_rc != 7)); then
-	printf 'expected permanent download failure to propagate exit 7, got %d: %s\n' \
-		"$retry_rc" "$retry_out" >&2
-	exit 1
-fi
-if [[ ! -f "$retry_count_file" || "$(<"$retry_count_file")" != "4" ]]; then
-	printf 'expected exactly 4 runs for permanent download failure, got %s\n' \
-		"$(cat "$retry_count_file" 2>/dev/null || printf missing)" >&2
-	exit 1
-fi
-if [[ "$retry_out" != *'::warning::kubeconform attempt 3/4'* || "$retry_out" == *'::warning::kubeconform attempt 4/4'* ]]; then
-	printf 'expected retry warnings on attempts 1..3 only: %s\n' "$retry_out" >&2
-	exit 1
-fi
-
-retry_invalid_root="$(new_fixture retry-invalid negative/clean-configmap.yaml)"
-rm -f "$retry_count_file"
-retry_rc=0
-retry_out="$(
-	FAKE_LOG="$fake_log" \
-		FAKE_RUN_COUNT_FILE="$retry_count_file" \
-		FAKE_INVALID_MANIFEST=true \
-		FAKE_EXIT_STATUS=5 \
-		KUBECONFORM_RETRY_DELAY_SECONDS=0 \
-		KUBECONFORM_BIN="$fake" \
-		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$retry_invalid_root" 2>&1
-)" || retry_rc=$?
-if ((retry_rc != 5)); then
-	printf 'expected invalid manifest to fail at once with exit 5, got %d: %s\n' \
-		"$retry_rc" "$retry_out" >&2
-	exit 1
-fi
-if [[ ! -f "$retry_count_file" || "$(<"$retry_count_file")" != "1" ]]; then
-	printf 'expected exactly 1 run for invalid manifest, got %s\n' \
-		"$(cat "$retry_count_file" 2>/dev/null || printf missing)" >&2
-	exit 1
-fi
-if [[ "$retry_out" == *'::warning::'* ]]; then
-	printf 'unexpected retry warning on invalid manifest failure: %s\n' "$retry_out" >&2
-	exit 1
-fi
-
-for bad_delay in 61 x; do
-	rm -f "$retry_count_file"
-	bad_rc=0
-	bad_out="$(
-		FAKE_LOG="$fake_log" \
-			FAKE_RUN_COUNT_FILE="$retry_count_file" \
-			KUBECONFORM_RETRY_DELAY_SECONDS="$bad_delay" \
-			KUBECONFORM_BIN="$fake" \
-			bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root" 2>&1
-	)" || bad_rc=$?
-	if ((bad_rc != 2)); then
-		printf 'expected exit 2 for KUBECONFORM_RETRY_DELAY_SECONDS=%s, got %d: %s\n' \
-			"$bad_delay" "$bad_rc" "$bad_out" >&2
-		exit 1
+if [[ "\${FAKE_GIT_MODE:-}" == fetch_then_checkout ]]; then
+	step=0
+	[[ -f "\$FAKE_GIT_STATE" ]] && step="\$(<"\$FAKE_GIT_STATE")"
+	if [[ "\$subcmd" == fetch ]] && ((step == 0)); then
+		printf '1\n' >"\$FAKE_GIT_STATE"
+		printf '1\n' >>"\$FAKE_GIT_ATTEMPTS"
+		printf 'fatal: transient fetch failure\n' >&2
+		exit 128
 	fi
-	if [[ "$bad_out" != *'KUBECONFORM_RETRY_DELAY_SECONDS'* ]]; then
-		printf 'missing KUBECONFORM_RETRY_DELAY_SECONDS diagnostic for %s: %s\n' \
-			"$bad_delay" "$bad_out" >&2
-		exit 1
+	if [[ "\$subcmd" == checkout ]] && ((step == 1)); then
+		printf '2\n' >"\$FAKE_GIT_STATE"
+		printf '2\n' >>"\$FAKE_GIT_ATTEMPTS"
+		: >"\$target_dir/stale-from-attempt-2"
+		printf 'fatal: transient promisor checkout failure\n' >&2
+		exit 128
 	fi
-	if [[ -e "$retry_count_file" ]]; then
-		printf 'validator must not run on invalid delay %s\n' "$bad_delay" >&2
-		exit 1
+	if [[ "\$subcmd" == fetch ]] && ((step == 2)); then
+		printf '3\n' >"\$FAKE_GIT_STATE"
+		printf '3\n' >>"\$FAKE_GIT_ATTEMPTS"
 	fi
-done
+elif [[ "\${FAKE_GIT_MODE:-}" == always_fail_fetch && "\$subcmd" == fetch ]]; then
+	printf 'x\n' >>"\$FAKE_GIT_ATTEMPTS"
+	printf 'fatal: synthetic permanent git fetch error\n' >&2
+	exit "\${FAKE_GIT_EXIT:-128}"
+fi
+exec "\$real_git" "\$@"
+EOF
+	chmod +x "$fake_bin/git"
+}
 
-positive_root="$(new_fixture hiss-positive positive/unknown-field.yaml)"
-expect_failure "additional properties 'unknownField' not allowed" \
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$positive_root"
-for shape in negative/clean-configmap.yaml gap/local-appstack.yaml; do
-	hiss_root="$(new_fixture "hiss-${shape%%/*}" "$shape")"
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$hiss_root" >/dev/null
-done
+# Writes a driver that runs one function of the sourced scripts in its own strict shell and prints the arrays it set.
+write_call_driver() {
+	call="$suite_root/call.sh"
+	cat >"$call" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+. "$CALL_ROOT/scripts/ci/lib/schemas.sh"
+. "$CALL_ROOT/scripts/ci/kubeconform.sh"
+work_root="${CALL_WORK_ROOT:-}"
+staged_files=(${CALL_MANIFEST:+"$CALL_MANIFEST"})
+crd_patterns=()
+validator_cmd=()
+"$@"
+printf '%s\n' ${crd_patterns[@]+"${crd_patterns[@]}"} ${validator_cmd[@]+"${validator_cmd[@]}"}
+EOF
+	chmod +x "$call"
+	export CALL_ROOT="$repo_root"
+}
+
+# Verifies sparse partial checkout, low-speed settings, commit pinning, and bad-delay rejection.
+test_fetch_sparse_and_validation() {
+	local dest="$suite_root/fetch-clean"
+	SCHEMA_FETCH_DELAY_SECONDS=0 run_quiet fetch_pinned_tree "$origin_url" "$origin_commit" "$dest" '/wanted/'
+	require_file "$dest/wanted/widget_v1.json" 'sparse wanted file'
+	forbid_path "$dest/wanted/later_v1.json" 'historical commit pin'
+	forbid_path "$dest/other" 'unselected folder'
+	forbid_path "$dest/README.md" 'root file outside non-cone pattern'
+	assert_eq "$(git -C "$dest" rev-parse HEAD)" "$origin_commit" 'fetched HEAD'
+	assert_eq "$(git -C "$dest" config --get http.lowSpeedLimit)" '1000' 'http.lowSpeedLimit'
+	assert_eq "$(git -C "$dest" config --get http.lowSpeedTime)" '60' 'http.lowSpeedTime'
+	assert_eq "$(git -C "$dest" config --get maintenance.auto)" 'false' 'maintenance.auto'
+
+	expect_failure '0000000000000000000000000000000000000000' \
+		env SCHEMA_FETCH_DELAY_SECONDS=0 "$call" fetch_pinned_tree \
+		"$origin_url" 0000000000000000000000000000000000000000 "$suite_root/fetch-unknown" /wanted/
+
+	expect_exit 1 'schema checkout HEAD is' \
+		env SCHEMA_FETCH_DELAY_SECONDS=0 "$call" fetch_pinned_tree \
+		"$origin_url" main "$suite_root/fetch-branch" /wanted/
+
+	local bad_delay git_log="$suite_root/bad-delay.git.log"
+	for bad_delay in 61 x; do
+		rm -f "$git_log"
+		expect_exit 2 'SCHEMA_FETCH_DELAY_SECONDS' \
+			env PATH="$fake_bin:$PATH" FAKE_GIT_LOG="$git_log" SCHEMA_FETCH_DELAY_SECONDS="$bad_delay" \
+			"$call" fetch_pinned_tree "$origin_url" "$origin_commit" "$suite_root/fetch-bad" /wanted/
+		forbid_path "$git_log" "git invocation on bad delay $bad_delay"
+	done
+}
+
+# Verifies fetch+checkout retries from an empty destination, warning counts, backoff, and error text.
+test_fetch_retries() {
+	local state="$suite_root/retry.state" attempts="$suite_root/retry.attempts"
+	local git_log="$suite_root/retry.git.log" sleep_log="$suite_root/retry.sleep.log"
+	local dest="$suite_root/fetch-transient"
+	rm -f "$state" "$attempts" "$git_log" "$sleep_log"
+	local rc=0 out=""
+	out="$(
+		PATH="$fake_bin:$PATH" \
+			FAKE_GIT_MODE=fetch_then_checkout \
+			FAKE_GIT_STATE="$state" \
+			FAKE_GIT_ATTEMPTS="$attempts" \
+			FAKE_GIT_LOG="$git_log" \
+			FAKE_SLEEP_LOG="$sleep_log" \
+			SCHEMA_FETCH_DELAY_SECONDS=0 \
+			fetch_pinned_tree "$origin_url" "$origin_commit" "$dest" '/wanted/' 2>&1
+	)" || rc=$?
+	assert_eq "$rc" '0' "2 failures then success exit status ($out)"
+	assert_eq "$(wc -l <"$attempts" | tr -d ' ')" '3' 'transient retry attempt count'
+	assert_eq "$(grep -c '^::warning::' <<<"$out")" '2' "transient retry warnings ($out)"
+	forbid_path "$dest/stale-from-attempt-2" 'stale file from failed checkout attempt'
+	require_file "$dest/wanted/widget_v1.json" 'recovered sparse file'
+	forbid_path "$dest/other" 'recovered sparse exclusion'
+	forbid_path "$sleep_log" 'sleep call when delay is 0'
+	if ! grep -Fq 'prompt=0 args=-C' "$git_log"; then
+		fail_case 'missing GIT_TERMINAL_PROMPT=0 on git calls'
+	fi
+
+	rm -f "$attempts" "$sleep_log"
+	rc=0
+	out="$(
+		PATH="$fake_bin:$PATH" \
+			FAKE_GIT_MODE=always_fail_fetch \
+			FAKE_GIT_EXIT=128 \
+			FAKE_GIT_ATTEMPTS="$attempts" \
+			FAKE_SLEEP_LOG="$sleep_log" \
+			fetch_pinned_tree "$origin_url" "$origin_commit" "$suite_root/fetch-perm" '/wanted/' 2>&1
+	)" || rc=$?
+	assert_eq "$rc" '128' "4th failure propagated exit status ($out)"
+	assert_eq "$(wc -l <"$attempts" | tr -d ' ')" '4' 'permanent failure attempt count'
+	assert_eq "$(grep -c '^::warning::' <<<"$out")" '3' "permanent failure warnings ($out)"
+	if [[ "$out" != *'fatal: synthetic permanent git fetch error'* ]]; then
+		fail_case "missing git error in: $out"
+	fi
+	assert_eq "$(tr '\n' ',' <"$sleep_log")" '10,20,40,' 'exponential backoff seconds'
+}
+
+# Verifies CRD group extraction across indentation, quotes, character allow-list, and 1..64 bounds.
+test_crd_group_extraction() {
+	local grp_dir="$suite_root/groups"
+	mkdir -p "$grp_dir"
+	cat >"$grp_dir/sample.yaml" <<'EOF'
+# apiVersion: comment.ignored.io/v1
+apiVersion: v1
+---
+apiVersion: "v1"
+---
+apiVersion: "alpha-1.example.io/v1"
+---
+  apiVersion: 'beta.example.io/v1alpha1'
+---
+      apiVersion: gamma.example.io/v2
+---
+apiVersion: alpha-1.example.io/v1beta1
+EOF
+	local got
+	got="$("$call" collect_crd_groups "$grp_dir/sample.yaml" | tr '\n' ',')"
+	assert_eq "$got" '/alpha-1.example.io/,/beta.example.io/,/gamma.example.io/,' 'extracted CRD patterns'
+
+	printf 'apiVersion: v1\nkind: ConfigMap\n' >"$grp_dir/core-only.yaml"
+	expect_exit 1 'CRD API group count outside bound 1..64: 0' \
+		"$call" collect_crd_groups "$grp_dir/core-only.yaml"
+
+	local i
+	: >"$grp_dir/many.yaml"
+	for ((i = 1; i <= 65; i++)); do
+		printf 'apiVersion: g%02d.example.io/v1\n---\n' "$i" >>"$grp_dir/many.yaml"
+	done
+	expect_exit 1 'CRD API group count outside bound 1..64: 65' \
+		"$call" collect_crd_groups "$grp_dir/many.yaml"
+
+	printf 'apiVersion: BadGroup.io/v1\n' >"$grp_dir/upper.yaml"
+	expect_exit 1 'invalid CRD API group: BadGroup.io' \
+		"$call" collect_crd_groups "$grp_dir/upper.yaml"
+
+	printf 'apiVersion: bad-ä.io/v1\n' >"$grp_dir/locale.yaml"
+	expect_exit 1 'invalid CRD API group:' \
+		"$call" collect_crd_groups "$grp_dir/locale.yaml"
+
+	printf 'apiVersion: bad_group.io/v1\n' >"$grp_dir/underscore.yaml"
+	expect_exit 1 'invalid CRD API group: bad_group.io' \
+		"$call" collect_crd_groups "$grp_dir/underscore.yaml"
+}
+
+# Creates local core and CRD stub repositories for offline prepare_schemas contract checks.
+init_stub_schema_pair() {
+	core_stub="$suite_root/core-stub"
+	crd_stub="$suite_root/crd-stub"
+	mkdir -p "$core_stub/${KUBERNETES_SCHEMA_VERSION}-standalone-strict" "$core_stub/v1.0.0-standalone"
+	printf '{}\n' >"$core_stub/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json"
+	printf '{}\n' >"$core_stub/v1.0.0-standalone/old.json"
+	git -C "$core_stub" init -q --template= -b main
+	git -C "$core_stub" config uploadpack.allowFilter true
+	git -C "$core_stub" config uploadpack.allowAnySHA1InWant true
+	git -C "$core_stub" add .
+	commit_fixture "$core_stub" 'core stub'
+	core_stub_sha="$(git -C "$core_stub" rev-parse HEAD)"
+
+	mkdir -p "$crd_stub/argoproj.io" "$crd_stub/unrequested.io"
+	printf '{}\n' >"$crd_stub/argoproj.io/application_v1alpha1.json"
+	printf '{}\n' >"$crd_stub/unrequested.io/other_v1.json"
+	git -C "$crd_stub" init -q --template= -b main
+	git -C "$crd_stub" config uploadpack.allowFilter true
+	git -C "$crd_stub" config uploadpack.allowAnySHA1InWant true
+	git -C "$crd_stub" add .
+	commit_fixture "$crd_stub" 'crd stub'
+	crd_stub_sha="$(git -C "$crd_stub" rev-parse HEAD)"
+}
+
+# Verifies per-run sparse schema fetch and KUBECONFORM_SCHEMA_DIR reuse plus drift rejection.
+test_schema_preparation() {
+	init_stub_schema_pair
+	local per_run_work="$suite_root/per-run-work" manifest="$suite_root/per-run.yaml"
+	mkdir -p "$per_run_work"
+	printf 'apiVersion: argoproj.io/v1alpha1\nkind: Application\n' >"$manifest"
+	run_quiet env -u KUBECONFORM_SCHEMA_DIR CALL_WORK_ROOT="$per_run_work" CALL_MANIFEST="$manifest" \
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" \
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha" \
+		"$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	require_file "$per_run_work/schemas/core/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json" \
+		'per-run core folder'
+	forbid_path "$per_run_work/schemas/core/v1.0.0-standalone" 'per-run unselected core version'
+	require_file "$per_run_work/schemas/crds/argoproj.io/application_v1alpha1.json" 'per-run requested CRD group'
+	forbid_path "$per_run_work/schemas/crds/unrequested.io" 'per-run unrequested CRD group'
+
+	local cache_dir="$suite_root/cache-stub"
+	local -a cached=(env SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$cache_dir"
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION")
+	local -a pins=(KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha")
+	run_quiet "${cached[@]}" "${pins[@]}" "$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	run_quiet "${cached[@]}" "${pins[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+	require_file "$cache_dir/crds/unrequested.io/other_v1.json" 'full CRD catalogue in KUBECONFORM_SCHEMA_DIR'
+
+	expect_exit 1 "$cache_dir/core" "${cached[@]}" KUBERNETES_SCHEMA_COMMIT="$origin_commit" \
+		CRD_SCHEMA_COMMIT="$crd_stub_sha" "$call" prepare_schemas x y
+
+	printf '{"tampered":true}\n' >"$cache_dir/crds/unrequested.io/other_v1.json"
+	expect_exit 1 "$cache_dir/crds" "${cached[@]}" "${pins[@]}" "$call" prepare_schemas x y
+}
+
+# Verifies Docker --network none, /schemas read-only mount, and native local path templates.
+test_validator_cmd() {
+	local docker_args
+	local -a pins=(KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" KUBECONFORM_VERSION="$KUBECONFORM_VERSION"
+		KUBECONFORM_IMAGE_DIGEST="$KUBECONFORM_IMAGE_DIGEST")
+	docker_args="$(env "${pins[@]}" DOCKER_BIN="$fake_docker" \
+		"$call" build_validator_cmd "" /host/schemas /host/manifests)"
+	local flag
+	for flag in \
+		'--network' 'none' '--read-only' '--cap-drop' 'ALL' '--security-opt' 'no-new-privileges' \
+		'/host/manifests:/manifests:ro' '/host/schemas:/schemas:ro' \
+		'-strict' "${KUBERNETES_SCHEMA_VERSION#v}" '-skip' 'AppStack' \
+		'/schemas/core/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
+		'/schemas/crds/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+		'/manifests'; do
+		if ! grep -Fxq -- "$flag" <<<"$docker_args"; then
+			fail_case "Docker validator lacks $flag in: $docker_args"
+		fi
+	done
+	if grep -Fq 'http' <<<"$docker_args" || grep -Fq -- '-cache' <<<"$docker_args"; then
+		fail_case "Docker validator retained network or cache flag: $docker_args"
+	fi
+
+	local native_args
+	native_args="$(env "${pins[@]}" "$call" build_validator_cmd "$fake" /host/schemas /host/manifests)"
+	for flag in \
+		"$fake" '-strict' "${KUBERNETES_SCHEMA_VERSION#v}" '-skip' 'AppStack' \
+		'/host/schemas/core/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json' \
+		'/host/schemas/crds/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+		'/host/manifests'; do
+		if ! grep -Fxq -- "$flag" <<<"$native_args"; then
+			fail_case "native validator lacks $flag in: $native_args"
+		fi
+	done
+	if grep -Fq 'http' <<<"$native_args" || grep -Fq -- '-cache' <<<"$native_args"; then
+		fail_case "native validator retained network or cache flag: $native_args"
+	fi
+}
+
+# Verifies usage, layout, version-mismatch, and symlink guards on the kubeconform.sh entrypoint.
+test_cli_guards() {
+	expect_exit 2 'usage:' bash "$repo_root/scripts/ci/kubeconform.sh" --bad
+	mkdir -p "$suite_root/no-deploy"
+	expect_exit 1 'Kubernetes validation requires deploy/' \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$suite_root/no-deploy"
+
+	local wrong_root symlink_root fake_log="$suite_root/fake.log"
+	wrong_root="$(new_fixture wrong-version negative/clean-configmap.yaml)"
+	expect_failure 'kubeconform version is v0.0.0, want v0.8.0' \
+		env FAKE_LOG="$fake_log" FAKE_VERSION=v0.0.0 KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$wrong_root"
+
+	symlink_root="$(new_fixture symlink negative/clean-configmap.yaml)"
+	ln -s static.yaml "$symlink_root/deploy/alias.yaml"
+	expect_failure 'kubeconform refuses symlink input' \
+		env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$symlink_root"
+}
+
+# Populates shared KUBECONFORM_SCHEMA_DIR once and checks required arguments, failure, and drift guards.
+test_shared_schema_contract() {
+	shared_schemas="$suite_root/shared-schemas"
+	export KUBECONFORM_SCHEMA_DIR="$shared_schemas"
+
+	local clean_root fake_log="$suite_root/fake.log"
+	clean_root="$(new_fixture fake-clean negative/clean-configmap.yaml)"
+	# The one download runs with a Git hook's variables, which must never redirect it into the caller's repository.
+	local victim="$suite_root/hook-victim" before
+	git clone -q "$origin_url" "$victim"
+	before="$(cat "$victim/.git/HEAD" "$victim/.git/config")"
+	run_quiet env GIT_DIR="$victim/.git" GIT_WORK_TREE="$victim" \
+		FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root"
+	assert_eq "$(cat "$victim/.git/HEAD" "$victim/.git/config")" "$before" 'repository of the calling Git hook'
+	local required
+	for required in \
+		'-strict' \
+		"-kubernetes-version ${KUBERNETES_SCHEMA_VERSION#v}" \
+		'-skip AppStack' \
+		"$shared_schemas/core/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
+		"$shared_schemas/crds/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"; do
+		if ! grep -Fq -- "$required" "$fake_log"; then
+			fail_case "kubeconform contract lacks: $required"
+		fi
+	done
+	if grep -Fq 'http' "$fake_log"; then
+		fail_case "kubeconform arguments must not hold http: $(<"$fake_log")"
+	fi
+
+	local failure_root
+	failure_root="$(new_fixture scanner-failure negative/clean-configmap.yaml)"
+	expect_failure 'synthetic kubeconform failure' \
+		env FAKE_LOG="$fake_log" FAKE_FAIL=true KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$failure_root"
+
+	local bad_head_dir="$suite_root/bad-head-schemas"
+	mkdir -p "$bad_head_dir"
+	run_quiet fetch_pinned_tree "$origin_url" "$origin_commit" "$bad_head_dir/core" '/wanted/'
+	expect_exit 1 "$bad_head_dir/core" \
+		env KUBECONFORM_SCHEMA_DIR="$bad_head_dir" FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root"
+
+	local core_cm="$shared_schemas/core/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json"
+	printf '\n' >>"$core_cm"
+	expect_exit 1 "$shared_schemas/core" \
+		env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root"
+	git --git-dir="$shared_schemas/core/.git" --work-tree="$shared_schemas/core" checkout -q -- .
+}
+
+# Runs live kubeconform checks for missing schemas and HISS positive, negative, and gap shapes.
+test_shared_schema_live_cases() {
+	local unknown_root
+	unknown_root="$(new_fixture unknown-schema negative/clean-configmap.yaml)"
+	cat >"$unknown_root/deploy/unknown.yaml" <<'EOF'
+apiVersion: unknown.example.invalid/v1
+kind: Widget
+metadata:
+  name: unmapped-widget
+EOF
+	git -C "$unknown_root" add deploy/unknown.yaml
+	expect_failure 'could not find schema for Widget' \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$unknown_root"
+
+	local positive_root shape hiss_root
+	positive_root="$(new_fixture hiss-positive positive/unknown-field.yaml)"
+	expect_failure "additional properties 'unknownField' not allowed" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$positive_root"
+	for shape in negative/clean-configmap.yaml gap/local-appstack.yaml; do
+		hiss_root="$(new_fixture "hiss-${shape%%/*}" "$shape")"
+		run_quiet bash "$repo_root/scripts/ci/kubeconform.sh" --root "$hiss_root"
+	done
+}
+
+init_local_schema_repo
+write_fake_validators
+write_fake_git
+write_call_driver
+test_fetch_sparse_and_validation
+test_fetch_retries
+test_crd_group_extraction
+test_schema_preparation
+test_validator_cmd
+test_cli_guards
+test_shared_schema_contract
+test_shared_schema_live_cases
 
 printf 'kubeconform pin, schema, selection, failure, and HISS policy tests passed\n'
