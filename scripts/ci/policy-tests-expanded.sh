@@ -34,6 +34,8 @@ changed=0
 for workflow in "$copy"/.github/workflows/*.y*ml; do
 	python3 -B "$script_dir/workflow_aliases.py" "$workflow" >"$work/expanded"
 	if ! cmp -s "$workflow" "$work/expanded"; then
+		# A link workflow points outside the copy; cp would write through it.
+		rm "$workflow"
 		cp "$work/expanded" "$workflow"
 		changed=$((changed + 1))
 	fi

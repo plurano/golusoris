@@ -180,6 +180,8 @@ class WorkflowAliasesTest(unittest.TestCase):
         step = [*STEPS, "      - run:"]
         for lines in (
             ["a: &p x", "b: &q [*p]", "c: *q"],
+            ["a: &p x", "b: {k: &p y}"],
+            ["a: &p x", "b: &q {k: &p y}"],
             ["a: &p x", "b: [one,", "  *p]"],
             ["a: &p x", "c#d: *p"],
             ["a: &n x", "b: 'one", "  k: *n", "  two'"],

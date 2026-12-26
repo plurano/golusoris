@@ -13,7 +13,8 @@ unset $names
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 fixture="$(mktemp -d)"
-trap 'rm -rf "$fixture"' EXIT
+outside="$(mktemp -d)"
+trap 'rm -rf "$fixture" "$outside"' EXIT
 workflow="$fixture/.github/workflows/a.yml"
 mkdir -p "$fixture/.github/workflows"
 git -C "$fixture" init -q
@@ -74,3 +75,18 @@ printf 'gone\n' >"$fixture/gone"
 git -C "$fixture" add gone
 rm "$fixture/gone"
 bash "$script_dir/policy-tests-expanded.sh" "$fixture" >/dev/null
+
+# A workflow that links to a file outside the repository: expect writes and
+# compares through the link, so it reports a target that the run rewrote.
+rm "$workflow"
+ln -s "$outside/linked.yml" "$workflow"
+expect 0 'policy ran, expanded=1' 'link to a file outside the repository' <<'YAML'
+a: &level read
+b:
+  id-token: write
+  contents: *level
+YAML
+if [[ ! -L "$workflow" ]]; then
+	printf 'policy-tests-expanded: replaced a linked workflow in the repository it was given\n' >&2
+	exit 1
+fi

@@ -144,6 +144,8 @@ class Expander:
     def anchor(self, line: str, prefix: str, key: str, name: str, head: str) -> None:
         """Append an anchored value without its anchor and start reading its nested lines."""
         self.define(name)
+        if OTHER_FORM.match(f"{key}: {head}"):
+            raise ValueError(f"anchor or alias form not read: {line.strip()}")
         if key == "steps":
             self.out.append(line)
             return
