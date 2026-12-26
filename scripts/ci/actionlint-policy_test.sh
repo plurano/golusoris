@@ -260,7 +260,14 @@ import re
 import sys
 
 path = pathlib.Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines()
+sys.path.insert(0, sys.argv[-1])
+sys.dont_write_bytecode = True
+import workflow_aliases
+
+try:
+    lines = workflow_aliases.expand(path.read_text(encoding="utf-8").splitlines())
+except ValueError as err:
+    raise SystemExit(f"{path}: {err}") from err
 job_pattern = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 starts = [index for index, line in enumerate(lines) if job_pattern.match(line)]
 jobs = {}
@@ -315,7 +322,7 @@ if timeout < 60:
 if "        run: scripts/ci/go-modules.sh verify" not in build:
     raise SystemExit("cache writer build does not verify every module before saving")
 PY
-	} | python3 - "$workflow" "$action"
+	} | python3 - "$workflow" "$action" "$repo_root/scripts/ci"
 }
 
 check_reusable_go_cache_writer_contract() {
@@ -368,7 +375,7 @@ for name in sorted(expected - {"build"}):
     if "    needs: build" not in jobs[name]:
         raise SystemExit(f"reusable cache reader {name} does not depend on build")
 PY
-	} | python3 - "$workflow"
+	} | python3 - "$workflow" "$repo_root/scripts/ci"
 }
 
 check_reusable_go_cache_writer_timeout() {
@@ -389,7 +396,7 @@ timeout = next(
 if timeout < 60:
     raise SystemExit("reusable cache writer build timeout must cover cache upload")
 PY
-	} | python3 - "$workflow"
+	} | python3 - "$workflow" "$repo_root/scripts/ci"
 }
 
 ryuk_module_default() {
@@ -851,6 +858,27 @@ pathlib.Path(sys.argv[2]).write_text(
 PY
 expect_failure_matching 'reusable cache writer build timeout must cover cache upload' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_timeout_negative"
+
+# Step aliases: a good anchored step passes, a wrong one and an unknown one fail.
+write_alias_workflow() {
+	local path="$1" cache="$2" alias="$3" name
+	{
+		printf 'jobs:\n  build:\n    steps:\n      - &go\n        uses: actions/setup-go@v0\n'
+		printf '        with:\n          cache: %s\n          cache-dependency-path: go.sum\n' "$cache"
+		for name in lint gosec vuln test apidiff; do
+			printf '  %s:\n    needs: build\n    steps:\n      - *%s\n' "$name" "$alias"
+		done
+	} >"$path"
+}
+
+write_alias_workflow "$suite_root/alias-good.yml" true go
+check_reusable_go_cache_users "$suite_root/alias-good.yml"
+write_alias_workflow "$suite_root/alias-wrong.yml" false go
+expect_failure_matching 'reusable setup-go cache users changed' \
+	check_reusable_go_cache_users "$suite_root/alias-wrong.yml"
+write_alias_workflow "$suite_root/alias-unknown.yml" true missing
+expect_failure_matching 'has no earlier step anchor' \
+	check_reusable_go_cache_users "$suite_root/alias-unknown.yml"
 
 test_ryuk_reconnection_contract
 

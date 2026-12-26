@@ -40,7 +40,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Stop on a draft pull request
+      - &stop-on-draft
+        name: Stop on a draft pull request
         uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - name: Check PR title
         env:
@@ -73,14 +74,15 @@ jobs:
     # scripts/ci/go-modules.sh.
     timeout-minutes: 65
     env:
-      CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      CI_SCOPE_BASE: &ci-scope-base ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *stop-on-draft
+      - &checkout-full
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-      - uses: ./.github/actions/setup-go
+      - &setup-go
+        uses: ./.github/actions/setup-go
       - name: Install pinned formatting and lint tools
         run: |
           set -euo pipefail
@@ -119,10 +121,10 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup-go
+      - *stop-on-draft
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *setup-go
       - name: gosec
         env:
           GO_MODULE_GROUP: primary
@@ -149,10 +151,9 @@ jobs:
     # vulnerability scan.
     timeout-minutes: 20
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup-go
+      - *stop-on-draft
+      - *checkout
+      - *setup-go
       - name: govulncheck
         env:
           GO_MODULE_GROUP: primary
@@ -194,26 +195,26 @@ jobs:
             toolchain: module
             primary: true
     env:
-      CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      CI_SCOPE_BASE: *ci-scope-base
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - name: Decide the CI scope gate
+      - *stop-on-draft
+      - *checkout-full
+      - &decide-scope
+        name: Decide the CI scope gate
         shell: bash
         env:
-          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-        run: |
+          CI_SCOPE_BASE: *ci-scope-base
+        run: &decide-scope-script |
           gated="$(python3 -B scripts/ci/ci_scope.py gate)"
           case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac
           echo "CI_GATED=$gated" >> "$GITHUB_ENV"
           echo "ci-scope: gate=$gated" >> "$GITHUB_STEP_SUMMARY"
-      - name: Pull Docker Hub images through mirror.gcr.io
+      - &docker-hub-mirror-gated
+        name: Pull Docker Hub images through mirror.gcr.io
         if: env.CI_GATED != 'skip'
         uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - uses: ./.github/actions/setup-go
+      - &setup-go-gated
+        uses: ./.github/actions/setup-go
         if: env.CI_GATED != 'skip'
       - name: Install pinned shfmt for the docstring policy suite
         if: env.CI_GATED != 'skip'
@@ -412,16 +413,14 @@ jobs:
     # job and therefore restores the completed primary key without saving it.
     timeout-minutes: 60
     env:
-      CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      CI_SCOPE_BASE: *ci-scope-base
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - name: Pull Docker Hub images through mirror.gcr.io
+      - *stop-on-draft
+      - *checkout-full
+      - &docker-hub-mirror
+        name: Pull Docker Hub images through mirror.gcr.io
         uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - uses: ./.github/actions/setup-go
+      - *setup-go
       - name: Compile and analyze repository C sources
         run: |
           docker info
@@ -466,39 +465,27 @@ jobs:
       GO_MODULE_SHARD_COUNT: '4'
       GO_MODULE_SHARD_INDEX: ${{ matrix.shard }}
       GO_COVERAGE_DIR: .coverage/split-${{ matrix.shard }}
-      CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      CI_SCOPE_BASE: *ci-scope-base
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - name: Decide the CI scope gate
-        shell: bash
-        env:
-          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-        run: |
-          gated="$(python3 -B scripts/ci/ci_scope.py gate)"
-          case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac
-          echo "CI_GATED=$gated" >> "$GITHUB_ENV"
-          echo "ci-scope: gate=$gated" >> "$GITHUB_STEP_SUMMARY"
-      - name: Pull Docker Hub images through mirror.gcr.io
-        if: env.CI_GATED != 'skip'
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
+      - *stop-on-draft
+      - *checkout-full
+      - *decide-scope
+      - *docker-hub-mirror-gated
       - name: Pre-pull shard testcontainers images
         if: env.CI_GATED != 'skip'
         timeout-minutes: 30
         shell: bash
         run: bash scripts/ci/pull-split-test-images.sh
-      - uses: ./.github/actions/setup-go
-        if: env.CI_GATED != 'skip'
+      - *setup-go-gated
       # hw/udev and media/3d are cgo modules in this sweep; hosted images lack their headers.
-      - name: Install cgo system libraries
+      - &install-cgo-libs
+        name: Install cgo system libraries
         if: env.CI_GATED != 'skip'
         timeout-minutes: 15
         uses: ./.github/actions/install-cgo-libs
       # testutil/pact test binaries link libpact_ffi, which pact-go searches only in fixed system paths.
-      - name: Resolve Pact FFI asset digest
+      - &pact-ffi-digest
+        name: Resolve Pact FFI asset digest
         id: pact-ffi-asset
         if: env.CI_GATED != 'skip'
         shell: bash
@@ -506,13 +493,15 @@ jobs:
           digest="$(python3 -B scripts/ci/pact_ffi.py --asset-digest)"
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::bad Pact FFI asset digest: $digest" >&2; exit 1; }
           printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-      - name: Cache verified Pact FFI
+      - &pact-ffi-cache
+        name: Cache verified Pact FFI
         if: env.CI_GATED != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .workingdir/cache/pact-ffi
           key: pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}
-      - name: Install verified Pact FFI
+      - &pact-ffi-install
+        name: Install verified Pact FFI
         if: env.CI_GATED != 'skip'
         run: |
           # go1.27.4 walks pact-go's -L/tmp while /tmp is os.TempDir(); move temp files outside that scan.
@@ -567,12 +556,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - name: Verify Docker daemon
+      - *stop-on-draft
+      - *checkout
+      - *docker-hub-mirror
+      - &docker-info
+        name: Verify Docker daemon
         run: docker info
       - name: Build documentation strictly from immutable tooling
         run: bash scripts/ci/mkdocs-build.sh
@@ -583,10 +571,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup-go
+      - *stop-on-draft
+      - *checkout
+      - *setup-go
       - name: Enforce measured hot-path allocation budgets
         run: bash scripts/ci/allocation-budget.sh
 
@@ -598,10 +585,9 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup-go
+      - *stop-on-draft
+      - *checkout
+      - *setup-go
       - name: Build and test the root against the required core version
         run: bash scripts/ci/core-skew.sh
 
@@ -613,53 +599,20 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
-      CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+      CI_SCOPE_BASE: *ci-scope-base
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
+      - *stop-on-draft
+      - *checkout-full
       - name: Decide the CI scope gate
         shell: bash
-        run: |
-          gated="$(python3 -B scripts/ci/ci_scope.py gate)"
-          case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac
-          echo "CI_GATED=$gated" >> "$GITHUB_ENV"
-          echo "ci-scope: gate=$gated" >> "$GITHUB_STEP_SUMMARY"
-      - uses: ./.github/actions/setup-go
-        if: env.CI_GATED != 'skip'
+        run: *decide-scope-script
+      - *setup-go-gated
       # hw/udev and media/3d are cgo modules; hosted images lack their headers.
-      - name: Install cgo system libraries
-        if: env.CI_GATED != 'skip'
-        timeout-minutes: 15
-        uses: ./.github/actions/install-cgo-libs
+      - *install-cgo-libs
       # testutil/pact test binaries link libpact_ffi, which pact-go searches only in fixed system paths.
-      - name: Resolve Pact FFI asset digest
-        id: pact-ffi-asset
-        if: env.CI_GATED != 'skip'
-        shell: bash
-        run: |
-          digest="$(python3 -B scripts/ci/pact_ffi.py --asset-digest)"
-          [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::bad Pact FFI asset digest: $digest" >&2; exit 1; }
-          printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-      - name: Cache verified Pact FFI
-        if: env.CI_GATED != 'skip'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .workingdir/cache/pact-ffi
-          key: pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}
-      - name: Install verified Pact FFI
-        if: env.CI_GATED != 'skip'
-        run: |
-          # go1.27.4 walks pact-go's -L/tmp while /tmp is os.TempDir(); move temp files outside that scan.
-          install -d -m 0700 "$RUNNER_TEMP/tmp"
-          echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"
-          pact_dir="${RUNNER_TEMP}/pact-ffi"
-          install -d -m 0700 "$pact_dir"
-          python3 -B scripts/ci/pact_ffi.py --cache-dir .workingdir/cache/pact-ffi --lib-dir "$pact_dir"
-          echo "PACT_GO_LIB_DOWNLOAD_PATH=$pact_dir" >> "$GITHUB_ENV"
-          echo "CGO_LDFLAGS=-L$pact_dir -Wl,-rpath,$pact_dir" >> "$GITHUB_ENV"
+      - *pact-ffi-digest
+      - *pact-ffi-cache
+      - *pact-ffi-install
       - name: Fail on any recovered nil-dereference fault
         if: env.CI_GATED != 'skip'
         run: bash scripts/ci/fault-recovery.sh
@@ -672,16 +625,12 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # GoReleaser derives the snapshot version from the latest tag.
-          fetch-depth: 0
+      - *stop-on-draft
+      - *checkout-full # GoReleaser derives the snapshot version from the latest tag.
       - name: Read release tool pins
         shell: bash
         run: bash scripts/ci/export-release-tool-pins.sh
-      - uses: ./.github/actions/setup-go
+      - *setup-go
       - name: Install pinned GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -746,9 +695,8 @@ jobs:
           - target: windows/arm64
             runner: windows-11-arm
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *stop-on-draft
+      - *checkout
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
@@ -772,12 +720,13 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - id: verified-download
+      - *stop-on-draft
+      - *checkout
+      - &verified-download
+        id: verified-download
         uses: plurano/horistes/actions/verified-download@962524ee8f56e372c3d6c46bcafaf956d7cc44a5
-      - name: Install pinned ShellCheck
+      - &install-shellcheck
+        name: Install pinned ShellCheck
         env:
           VERIFIED_DOWNLOAD_LIB: ${{ steps.verified-download.outputs.lib }}
         run: |
@@ -792,27 +741,18 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0   # template pins name release commits and tags
-      - uses: ./.github/actions/setup-go
+      - *stop-on-draft
+      - *checkout-full # template pins name release commits and tags
+      - &setup-go-no-cache
+        uses: ./.github/actions/setup-go
         with:
           cache: false
       - name: Install pinned actionlint
         run: |
           . tools/tool-versions.env
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"
-      - id: verified-download
-        uses: plurano/horistes/actions/verified-download@962524ee8f56e372c3d6c46bcafaf956d7cc44a5
-      - name: Install pinned ShellCheck
-        env:
-          VERIFIED_DOWNLOAD_LIB: ${{ steps.verified-download.outputs.lib }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci/install-shellcheck.sh "$RUNNER_TEMP/shellcheck-bin"
-          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
+      - *verified-download
+      - *install-shellcheck
       - name: Lint GitHub and Gitea workflows
         run: ACTIONLINT_BIN="$(go env GOPATH)/bin/actionlint" bash scripts/ci/actionlint.sh
       - name: Check template workflows against their pinned reusable workflows
@@ -821,16 +761,11 @@ jobs:
   policy:
     name: CI policy tests
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-go
-        with:
-          cache: false
+      - *stop-on-draft
+      - *checkout-full
+      - *setup-go-no-cache
       - name: Install pinned actionlint, yq, Helm, buf and lefthook
         run: |
           . tools/tool-versions.env
@@ -840,17 +775,13 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "github.com/bufbuild/buf/cmd/buf@${BUF_VERSION}"
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "github.com/evilmartians/lefthook/v2@${LEFTHOOK_VERSION}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - id: verified-download
-        uses: plurano/horistes/actions/verified-download@962524ee8f56e372c3d6c46bcafaf956d7cc44a5
-      - name: Install pinned ShellCheck
-        env:
-          VERIFIED_DOWNLOAD_LIB: ${{ steps.verified-download.outputs.lib }}
-        run: |
-          set -euo pipefail
-          bash scripts/ci/install-shellcheck.sh "$RUNNER_TEMP/shellcheck-bin"
-          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
+      - *verified-download
+      - *install-shellcheck
       - name: Run the CI script policy tests
         run: make ci-policy-test
+      # Scripts that read a workflow line by line see what stands behind an alias only here.
+      - name: Run them again with every workflow alias written out
+        run: make ci-policy-test-expanded
       # Runs for bot PRs and the merge queue, which the dco job skips.
       - name: Refuse git conflict comment lines in the commits under test
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -868,13 +799,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - name: Verify Docker daemon
-        run: docker info
+      - *stop-on-draft
+      - *checkout
+      - *docker-hub-mirror
+      - *docker-info
       - name: Format, initialize from locks, and validate modules
         run: bash scripts/ci/terraform-validate.sh
 
@@ -883,25 +811,19 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: ./.github/actions/setup-go
-        with:
-          cache: false
+      - *stop-on-draft
+      - *checkout
+      - *setup-go-no-cache
       - name: Install pinned Helm renderer
         run: |
           . tools/tool-versions.env
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "helm.sh/helm/v4/cmd/helm@${HELM_VERSION}"
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - name: Verify Docker daemon
-        run: docker info
+      - *docker-hub-mirror
+      - *docker-info
       - name: Validate static and rendered Kubernetes resources
         run: bash scripts/ci/kubeconform.sh
       # Gap C14-02: a CNPG backup must bootstrap a recovery cluster with equal data.
-      - id: verified-download
-        uses: plurano/horistes/actions/verified-download@962524ee8f56e372c3d6c46bcafaf956d7cc44a5
+      - *verified-download
       - name: Run CNPG backup restore in kind
         timeout-minutes: 30
         env:
@@ -928,9 +850,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *stop-on-draft
+      - *checkout
       - name: Check if example spec exists
         id: spec-check
         run: |
@@ -939,9 +860,7 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: ./.github/actions/setup-go
-        with:
-          cache: false
+      - *setup-go-no-cache
       - name: Compute the vacuum cache key
         id: vacuum-key
         run: |
@@ -979,27 +898,12 @@ jobs:
     # Build owns the cache save; this job restores the same all-module key.
     timeout-minutes: 20
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0   # need full history for git describe
-      - name: Decide the CI scope gate
-        shell: bash
-        env:
-          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-        run: |
-          gated="$(python3 -B scripts/ci/ci_scope.py gate)"
-          case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac
-          echo "CI_GATED=$gated" >> "$GITHUB_ENV"
-          echo "ci-scope: gate=$gated" >> "$GITHUB_STEP_SUMMARY"
-      - uses: ./.github/actions/setup-go
-        if: env.CI_GATED != 'skip'
+      - *stop-on-draft
+      - *checkout-full # need full history for git describe
+      - *decide-scope
+      - *setup-go-gated
       # apidiff type-checks every module, including the cgo ones.
-      - name: Install cgo system libraries
-        if: env.CI_GATED != 'skip'
-        timeout-minutes: 15
-        uses: ./.github/actions/install-cgo-libs
+      - *install-cgo-libs
       - name: Install apidiff
         if: env.CI_GATED != 'skip'
         run: |
@@ -1043,9 +947,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *stop-on-draft
+      - *checkout
       - name: Dependency Review
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -1064,11 +967,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0   # full history so gitleaks can scan all commits
+      - *stop-on-draft
+      - *checkout-full # full history so gitleaks can scan all commits
       # The gitleaks-action wrapper requires a paid GITLEAKS_LICENSE for ORG
       # repos; the gitleaks binary itself is free (MIT). Run it directly with
       # the repo's .gitleaks.toml. Native secret-scanning + push-protection are
@@ -1108,13 +1008,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - name: Verify Docker daemon
-        run: docker info
+      - *stop-on-draft
+      - *checkout
+      - *docker-hub-mirror
+      - *docker-info
       - name: Run full-tree custom Semgrep gate
         run: bash scripts/ci/semgrep-scan.sh
       # HISS-20 enforcement coverage: replay .config/hiss/testdata against the
@@ -1134,11 +1031,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
+      - *stop-on-draft
+      - *checkout-full
       - name: Test the DCO check
         run: bash scripts/ci/check-dco_test.sh
       - name: Check Signed-off-by on every human-authored PR commit
@@ -1166,9 +1060,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
+      - *checkout-full
       - name: Test the attribution check
         run: bash scripts/ci/check-attribution_test.sh
       - name: Refuse model or coding-tool attribution in the commits that land
@@ -1183,13 +1075,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - name: Verify Docker daemon
-        run: docker info
+      - *stop-on-draft
+      - *checkout
+      - *docker-hub-mirror
+      - *docker-info
       - name: REUSE lint from immutable tooling
         run: bash scripts/ci/reuse-lint.sh
 
@@ -1209,16 +1098,11 @@ jobs:
           - runner: ubuntu-26.04-arm
             platform: linux/arm64
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
-      - uses: ./.github/actions/setup-go
-        with:
-          cache: false
-      - name: Verify Docker daemon
-        run: docker info
+      - *stop-on-draft
+      - *checkout
+      - *docker-hub-mirror
+      - *setup-go-no-cache
+      - *docker-info
       - name: Build and smoke scaffolded app image
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -1266,9 +1150,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Stop on a draft pull request
-        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - *stop-on-draft
+      - *checkout
       - name: Test aggregate result policy
         run: bash scripts/ci/check-required-jobs_test.sh
       - name: Verify all gating jobs passed

@@ -177,6 +177,8 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@python3 -B scripts/ci/comment_proof_policy_test.py
 	@bash scripts/ci/retry_test.sh
 	@python3 -B scripts/ci/workflow-concurrency-policy-test.py
+	@python3 -B scripts/ci/workflow_aliases_test.py
+	@bash scripts/ci/policy-tests-expanded_test.sh
 	@python3 -B scripts/ci/workflow_actor_policy_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_uses_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_scan_test.py
@@ -189,6 +191,10 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@python3 -B scripts/ci/regenerate.py check
 	@python3 -B scripts/ci/osv-ignores.py selftest
 	@python3 -B scripts/ci/osv-ignores.py check
+
+.PHONY: ci-policy-test-expanded
+ci-policy-test-expanded: ## run the policy tests again with every workflow alias written out
+	@bash scripts/ci/policy-tests-expanded.sh
 
 .PHONY: release-notes-check
 release-notes-check: ## require a migration guide for a breaking newest CHANGELOG entry and no change an earlier tagged release shipped
@@ -426,7 +432,7 @@ endif
 endif
 
 .PHONY: verify-all
-verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
+verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test ci-policy-test-expanded release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
 	@echo "All verification gates passed cleanly."
 
 # BEGIN praetor documentation gate

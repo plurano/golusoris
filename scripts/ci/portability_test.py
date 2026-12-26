@@ -27,6 +27,7 @@ from unittest import TestCase, main, mock, skipUnless
 
 import pact_ffi
 import portability
+import workflow_aliases
 
 ROOT = Path(__file__).resolve().parents[2]
 UNSAFE_TMPDIR = "/tmp"  # noqa: S108 - fallback selection input, never written. # nosec B108
@@ -780,7 +781,7 @@ class PortabilityDriverTest(TestCase):
         )
         install_steps = 0
         for path in workflows:
-            text = path.read_text(encoding="utf-8")
+            text = workflow_aliases.expand_text(path)
             steps = re.split(r"(?m)^ {6}- ", text)
             for step in steps:
                 if "scripts/ci/pact_ffi.py" not in step or "--lib-dir" not in step:
@@ -807,7 +808,7 @@ LLVM_MINGW_RETRY = """foreach ($attempt in 1..3) {
 
 class WindowsARM64ToolchainTests(TestCase):
     def setUp(self) -> None:
-        self.workflow = (ROOT / ".github/workflows/portability.yml").read_text(encoding="utf-8")
+        self.workflow = workflow_aliases.expand_text(ROOT / ".github/workflows/portability.yml")
 
     def _toolchain_steps(self, workflow: str) -> tuple[str, str, str]:
         names = (
@@ -1394,7 +1395,7 @@ class PactFFIInstallerTests(TestCase):
         cache_path = ".workingdir/cache/pact-ffi"
         cache_key = "pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}"
         for path in workflows:
-            text = path.read_text(encoding="utf-8")
+            text = workflow_aliases.expand_text(path)
             self.assertNotIn("hashFiles('scripts/ci/pact_ffi.py')", text)
             steps = re.split(r"(?m)^ {6}- ", text)
             for index, step in enumerate(steps[1:], 1):
@@ -1432,7 +1433,7 @@ class PactFFIInstallerTests(TestCase):
         """Keep every Unix Pact install's Go temp storage outside the scanned /tmp tree."""
         install_steps = 0
         for name in ("ci.yml", "portability.yml"):
-            text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            text = workflow_aliases.expand_text(ROOT / ".github" / "workflows" / name)
             for job in re.split(r"(?m)^  (?=[\w-]+:\s*$)", text):
                 for step in re.split(r"(?m)^ {6}- ", job)[1:]:
                     if "scripts/ci/pact_ffi.py" not in step or "--lib-dir" not in step:
@@ -1443,6 +1444,24 @@ class PactFFIInstallerTests(TestCase):
                     with self.subTest(workflow=name, job=job.splitlines()[0], step=step.splitlines()[0]):
                         self._assert_pact_step_exports_tmpdir(step)
         self.assertEqual(install_steps, 3)
+
+    def _aliased_pact_step(self, first: str, alias: str) -> str:
+        """Return the second step of a workflow that anchors first and then uses alias."""
+        lines = ["    steps:", "      - &pact", "        name: Install", f"        run: {first}"]
+        expanded = "\n".join(workflow_aliases.expand([*lines, f"      - *{alias}"]))
+        return re.split(r"(?m)^ {6}- ", expanded)[2]
+
+    def test_workflow_pact_step_alias_is_read_as_its_step(self) -> None:
+        """Positive, negative and unknown: an alias stands for exactly its anchored step."""
+        good = (
+            '|\n          install -d -m 0700 "$RUNNER_TEMP/tmp"\n'
+            '          echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"'
+        )
+        self._assert_pact_step_exports_tmpdir(self._aliased_pact_step(good, "pact"))
+        with self.assertRaises(AssertionError):
+            self._assert_pact_step_exports_tmpdir(self._aliased_pact_step("true", "pact"))
+        with self.assertRaisesRegex(ValueError, "has no earlier step anchor"):
+            self._aliased_pact_step(good, "missing")
 
     def test_positive_workflow_pact_tmpdir_export(self) -> None:
         """Accept a synthetic Unix step creating and exporting RUNNER_TEMP/tmp."""
