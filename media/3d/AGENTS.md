@@ -33,5 +33,8 @@ window via `app.App(width, height, title)`; `NewApp` passes former g3n defaults
   needs GPU plus display server. Other builds keep scene types available;
   `NewApp` and `Run` return `ErrUnsupported`. Import directly:
   `github.com/golusoris/golusoris/media/3d`.
+- `Scene.FindPath` since g3n v0.3.0: path starts at child, not at node
+  (v0.2.0: `root/child`, now `child`). First child with matching name decides;
+  later siblings of same name never searched -> give siblings unique names.
 - `App.Run` blocks calling goroutine until window closes — own main
  goroutine; do not call it from inside fx lifecycle hook.

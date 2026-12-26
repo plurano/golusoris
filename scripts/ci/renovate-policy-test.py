@@ -514,9 +514,8 @@ def k8s_hold_valid(config: dict[str, object], gomod: str) -> bool:
         rule
         for rule in rules
         if isinstance(rule, dict)
-        and rule.get("matchDatasources") == ["go"]
-        and rule.get("matchPackageNames") == K8S_HOLD_MODULES
-        and rule.get("allowedVersions") == "<0.38"
+        and {key: value for key, value in rule.items() if key != "description"}
+        == {"matchDatasources": ["go"], "matchPackageNames": K8S_HOLD_MODULES, "allowedVersions": "<0.38"}
     ]
     return len(holds) == 1 and "\tsigs.k8s.io/controller-runtime v0.25." in gomod
 
@@ -530,12 +529,13 @@ def test_k8s_hold(config: dict[str, object], gomod: str) -> bool:
             file=sys.stderr,
         )
         return False
-    mutated = json.loads(json.dumps(config))
-    mutated["packageRules"] = [
-        rule for rule in mutated["packageRules"] if rule.get("matchPackageNames") != K8S_HOLD_MODULES
-    ]
+    others = [rule for rule in config["packageRules"] if rule.get("matchPackageNames") != K8S_HOLD_MODULES]
+    hold = next(rule for rule in config["packageRules"] if rule.get("matchPackageNames") == K8S_HOLD_MODULES)
+    # A further key can switch the hold off or limit it to some updates.
+    weakened = [[], [{**hold, "enabled": False}], [{**hold, "matchUpdateTypes": ["major"]}]]
     newer = gomod.replace("sigs.k8s.io/controller-runtime v0.25.", "sigs.k8s.io/controller-runtime v0.26.")
-    if k8s_hold_valid(mutated, gomod) or k8s_hold_valid(config, newer):
+    accepted = [rules for rules in weakened if k8s_hold_valid({**config, "packageRules": others + rules}, gomod)]
+    if accepted or k8s_hold_valid(config, newer):
         print("k8s.io hold negative control was accepted", file=sys.stderr)
         return False
     return True
