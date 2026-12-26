@@ -90,3 +90,26 @@ if [[ ! -L "$workflow" ]]; then
 	printf 'policy-tests-expanded: replaced a linked workflow in the repository it was given\n' >&2
 	exit 1
 fi
+
+# A linked folder is refused, and the files behind it keep their content.
+printf 'a: &level read\nb: *level\n' >"$outside/a.yml"
+cp "$outside/a.yml" "$fixture/before"
+rm -r "$fixture/.github"
+for folder in .github .github/workflows; do
+	mkdir -p "$fixture/$(dirname "$folder")" "$outside/workflows"
+	cp "$outside/a.yml" "$outside/workflows/a.yml"
+	target="$outside"
+	[[ "$folder" == .github ]] || target="$outside/workflows"
+	ln -s "$target" "$fixture/$folder"
+	status=0
+	output="$(bash "$script_dir/policy-tests-expanded.sh" "$fixture" 2>&1)" || status=$?
+	if [[ "$status" -ne 1 || "$output" != "policy-tests-expanded: $folder is a link; a real folder is needed" ]]; then
+		printf 'policy-tests-expanded link at %s: exit %s: %s\n' "$folder" "$status" "$output" >&2
+		exit 1
+	fi
+	if ! cmp -s "$outside/workflows/a.yml" "$fixture/before"; then
+		printf 'policy-tests-expanded: changed a file behind the link %s\n' "$folder" >&2
+		exit 1
+	fi
+	rm "$fixture/$folder"
+done

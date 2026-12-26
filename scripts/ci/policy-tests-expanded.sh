@@ -16,6 +16,13 @@ unset $names
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "${1:-$script_dir/../..}" && pwd)"
+# Behind a linked folder, the replacement below would change files outside the copy.
+for folder in .github .github/workflows; do
+	if [[ -L "$root/$folder" ]]; then
+		printf 'policy-tests-expanded: %s is a link; a real folder is needed\n' "$folder" >&2
+		exit 1
+	fi
+done
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 copy="$work/repository"

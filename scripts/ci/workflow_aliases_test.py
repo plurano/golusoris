@@ -14,6 +14,7 @@ import unittest.mock
 from pathlib import Path
 
 import workflow_actor_policy
+import workflow_aliases
 from workflow_aliases import aliased_steps, content, expand, main, scalars
 
 STEPS = ["jobs:", "  a:", "    steps:"]
@@ -204,6 +205,14 @@ class WorkflowAliasesTest(unittest.TestCase):
             with self.subTest(lines[0]), self.assertRaisesRegex(ValueError, "write out more than"):
                 expand(lines)
 
+    def test_document_size_stops_at_the_parser_limit(self) -> None:
+        """Boundary: one byte over the parser's limit is named as such; the limit itself passes."""
+        room = workflow_aliases.MAX_DOCUMENT_BYTES - len("a: longer\nb: longer\nc: \n")
+        lines = ["a: &a longer", "b: *a", "c: " + "y" * room]
+        self.assertEqual(expand(lines), ["a: longer", "b: longer", lines[2]])
+        with self.assertRaisesRegex(ValueError, "is over 1048576 bytes"):
+            expand([*lines[:2], lines[2] + "y"])
+
     def test_alias_left_beside_its_anchor_is_refused(self) -> None:
         """Negative: text that parses the same is still refused when an alias stays in it."""
         both = scalars([*STEPS, "      - &one", "        run: y", "      - *one"])
@@ -217,6 +226,16 @@ class WorkflowAliasesTest(unittest.TestCase):
         lines = [*STEPS[:-1], "    steps: &all", "      - run: x", "  b:", "    ? steps", "    : *all"]
         with self.assertRaisesRegex(ValueError, "not written out in a step list"):
             expand(lines)
+
+    def test_step_list_alias_outside_a_job_is_refused(self) -> None:
+        """Negative: only `jobs.<job>.steps` may stay an alias; no reader looks at another `steps` key."""
+        shared = [*STEPS[:-1], "    steps: &all", "      - run: x", "  b:"]
+        for lines, place in (
+            (["    with:", "      steps: *all"], "jobs.b.with.steps"),
+            (["steps: *all"], "steps"),
+        ):
+            with self.subTest(place), self.assertRaisesRegex(ValueError, f"not written out at {place}"):
+                expand([*shared, *lines])
 
     def test_block_mark_on_its_own_line_starts_text(self) -> None:
         """Boundary: YAML reads an alias look-alike behind such a mark as text."""
@@ -249,6 +268,18 @@ class CommandTest(unittest.TestCase):
     def test_result_is_printed(self) -> None:
         """Positive: the expanded text goes to standard output."""
         self.assertEqual(self.run_on(b"a: &n x\nb: *n\n"), (0, "a: x\nb: x\n", ""))
+
+    def test_output_is_utf_8_in_any_locale(self) -> None:
+        """Boundary: output redirected on a cp1252 system keeps every character and line end."""
+        text = "# \u2500 rule\na: x\u2028y\n".encode()
+        with tempfile.TemporaryDirectory() as folder, io.BytesIO() as written:
+            path = Path(folder) / "one.yml"
+            path.write_bytes(text)
+            with io.TextIOWrapper(written, encoding="cp1252", newline="\r\n") as out:
+                with contextlib.redirect_stdout(out):
+                    code = main([str(path)])
+                out.flush()
+                self.assertEqual((code, written.getvalue()), (0, text))
 
     def test_refused_form_exits_1(self) -> None:
         """Negative: a form that is not read prints no text."""

@@ -14,6 +14,7 @@ alias left in it, is an error, so a form this file misreads fails too.
 
 from __future__ import annotations
 
+import io
 import re
 import subprocess  # Only the parser's error types; the actor policy runs it. # nosec B404
 import sys
@@ -36,6 +37,8 @@ BLOCK_SCALAR = re.compile(
 STEP_INDENT = 6
 # An alias of aliases doubles the text; this bound stops it long before memory does.
 MAX_COPIED = 1 << 20
+# The YAML parser refuses a larger document without saying why.
+MAX_DOCUMENT_BYTES = 1 << 20
 # YAML writes every anchor and alias with one of these signs in front of its name.
 SIGN = re.compile(r"[&*]\S")
 CONTENT = ("path", "text", "key", "style")
@@ -194,7 +197,10 @@ def scalar_column(line: str) -> int | None:
 
 def scalars(lines: list[str]) -> list[dict]:
     """Return every key and value a YAML parser reads from the lines."""
-    document = workflow_actor_policy._parse_document("".join(f"{line}\n" for line in lines))
+    text = "".join(f"{line}\n" for line in lines)
+    if len(text.encode()) > MAX_DOCUMENT_BYTES:
+        raise ValueError(f"workflow is over {MAX_DOCUMENT_BYTES} bytes, aliases written out or not")
+    document = workflow_actor_policy._parse_document(text)
     if document["error"]:
         raise ValueError(document["error"])
     return workflow_actor_policy._document_scalars(document)
@@ -206,12 +212,12 @@ def content(items: list[dict]) -> list[list]:
 
 
 def aliased_steps(items: list[dict]) -> int:
-    """Count the step lists that are one alias; refuse an alias anywhere else."""
+    """Count the jobs whose whole step list is one alias; refuse an alias anywhere else."""
     whole: dict[tuple[str, ...], bool] = {}
     for item in items:
         path = item["path"]
-        if "steps" in path[:-1]:
-            steps = tuple(path[: path.index("steps") + 1])
+        if len(path) > 3 and path[0] == "jobs" and path[2] == "steps":
+            steps = tuple(path[:3])
             if whole.setdefault(steps, item["alias"]) == item["alias"]:
                 continue
         elif not item["alias"]:
@@ -237,7 +243,8 @@ def expand(lines: list[str]) -> list[str]:
 
 def expand_text(path: Path) -> str:
     """Read one workflow and return its text with every alias written out."""
-    lines = path.read_text(encoding="utf-8").splitlines()
+    with path.open(encoding="utf-8") as source:  # splitlines also splits on U+2028 inside a value
+        lines = [line.rstrip("\n") for line in source]
     return "".join(f"{line}\n" for line in expand(lines))
 
 
@@ -254,6 +261,8 @@ def main(argv: list[str]) -> int:
     except ValueError as err:
         sys.stderr.write(f"{argv[0]}: {err}\n")
         return 1
+    if isinstance(sys.stdout, io.TextIOWrapper):  # redirected output takes the locale's encoding
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     sys.stdout.write(text)
     return 0
 
