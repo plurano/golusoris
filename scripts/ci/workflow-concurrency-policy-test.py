@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Check GitHub workflow concurrency groups, cancel-in-progress scope, and job-level always() rules."""
+"""Check GitHub workflow concurrency keys, groups, cancel-in-progress scope, push queue-branch filters, and job-level always() rules."""
 
 from __future__ import annotations
 
@@ -27,7 +27,18 @@ EXCEPTIONS: dict[str, tuple[str, str]] = {}
 _TOP_KEY = re.compile(
     r"^(?P<q>['\"]?)(?P<key>[A-Za-z_-]+)(?P=q):(?=[ \t]|$)(?P<rest>.*)$"
 )
-_CHILD_KEY = re.compile(r"^  (?P<key>[A-Za-z_-]+):(?P<rest>.*)$")
+_CHILD_KEY = re.compile(r"^  (?P<key>[A-Za-z_-]+):(?=[ \t]|$)(?P<rest>.*)$")
+_CONCURRENCY_KEYS: frozenset[str] = frozenset(("group", "cancel-in-progress"))
+_PUSH_FILTER_KEYS: frozenset[str] = frozenset(
+    ("branches", "tags", "paths", "paths-ignore", "tags-ignore")
+)
+_PUSH_KEY = re.compile(r"^    (?P<key>[A-Za-z_-]+):(?P<rest>(?:[ \t].*)?)$")
+_PUSH_SEQ_ITEM = re.compile(r"^(?P<indent>     *)-[ \t]+(?P<rest>\S.*)$")
+_PLAIN_FILTER_SCALAR = re.compile(r"\A[A-Za-z0-9_./-][A-Za-z0-9_./*?+\[\]-]*\Z")
+_FLOW_ITEM = re.compile(
+    r"""[ \t]*(?P<item>'(?:[^']|'')*'|"(?:[^"\\]|\\["\\])*"|[^\s,\[\]{}'"]+)[ \t]*(?:,(?=[ \t]*\S)|\Z)"""
+)
+_BRANCH_PATTERN = re.compile(r"\A(?P<fixed>[A-Za-z0-9_./-]+)(?P<glob>[*?+\[].*)?\Z")
 _JOB_KEY = re.compile(
     r"^  (?P<q>['\"]?)(?P<key>[A-Za-z_][A-Za-z0-9_-]*)(?P=q):"
     r"(?=[ \t]|$)(?P<rest>.*)$"
@@ -245,12 +256,28 @@ def _called_prefix_finding(name: str) -> str:
     )
 
 
+def _concurrency_key_findings(name: str, lines: list[str]) -> list[str]:
+    """Refuse quoted, unknown, or unreadable child keys under concurrency."""
+    has_key = False
+    for line in _significant_lines(lines):
+        if has_key and line.startswith("   "):
+            continue
+        match = _CHILD_KEY.match(line)
+        if match is None or match.group("key") not in _CONCURRENCY_KEYS:
+            return [f"{name}: concurrency has a key the check cannot read"]
+        has_key = True
+    return []
+
+
 def _called_group_findings(
     name: str, blocks: dict[str, tuple[str, list[str]]]
 ) -> list[str]:
     """Require a literal concurrency-group prefix on a called workflow without PR or queue triggers."""
     if "concurrency" not in blocks:
         return []
+    key_findings = _concurrency_key_findings(name, blocks["concurrency"][1])
+    if key_findings:
+        return key_findings
     group = _concurrency_fields(blocks["concurrency"][1]).get("group", "")
     if _GROUP_SCALAR.fullmatch(group) and not group.startswith("${{"):
         return []
@@ -486,6 +513,199 @@ def _always_findings(name: str, blocks: dict[str, tuple[str, list[str]]]) -> lis
     ]
 
 
+def _decode_filter_token(token: str) -> str | None:
+    """Decode a plain, single-quoted, or double-quoted YAML filter scalar."""
+    if token.startswith("'") and _EXPRESSION_STRING.fullmatch(token):
+        return token[1:-1].replace("''", "'")
+    if token.startswith('"') and _DOUBLE_QUOTED_SCALAR.fullmatch(token):
+        return re.sub(r'\\(["\\])', r"\1", token[1:-1])
+    if _PLAIN_FILTER_SCALAR.fullmatch(token):
+        return token
+    return None
+
+
+def _parse_filter_scalar(token: str) -> str | None:
+    """Return a non-empty, non-negated filter pattern scalar, or None."""
+    value = _decode_filter_token(token)
+    if not value or value.startswith("!"):
+        return None
+    return value
+
+
+def _flow_filter_items(value: str) -> list[str] | None:
+    """Parse a YAML flow sequence of filter scalars."""
+    if not (value.startswith("[") and value.endswith("]")):
+        return None
+    content = value[1:-1].strip(" \t")
+    items: list[str] = []
+    pos = 0
+    for _ in range(len(content)):
+        if pos == len(content):
+            break
+        match = _FLOW_ITEM.match(content, pos)
+        if match is None:
+            return None
+        scalar = _parse_filter_scalar(match.group("item"))
+        if scalar is None:
+            return None
+        items.append(scalar)
+        pos = match.end()
+    return items
+
+
+def _append_push_item(
+    items: list[str], seq_indent: int, line: str
+) -> int | None:
+    """Append one block-sequence filter item and return its indentation."""
+    match = _PUSH_SEQ_ITEM.match(line)
+    if match is None:
+        return None
+    indent = len(match.group("indent"))
+    if seq_indent and indent != seq_indent:
+        return None
+    scalar = _parse_filter_scalar(
+        _without_condition_comments(match.group("rest")).strip()
+    )
+    if scalar is None:
+        return None
+    items.append(scalar)
+    return indent
+
+
+def _start_push_filter(
+    filters: dict[str, list[str]], key: str, raw_rest: str
+) -> str | None:
+    """Record a push filter key and return key when a block sequence follows."""
+    if key not in _PUSH_FILTER_KEYS or key in filters:
+        return None
+    rest = _without_condition_comments(raw_rest).strip()
+    if not rest:
+        filters[key] = []
+        return key
+    items = _flow_filter_items(rest)
+    if items is None:
+        return None
+    filters[key] = items
+    return ""
+
+
+def _push_filters(lines: list[str]) -> dict[str, list[str]] | None:
+    """Parse allowlisted push filter lists from the significant lines of push:."""
+    filters: dict[str, list[str]] = {}
+    block_key = ""
+    seq_indent = 0
+    for line in lines:
+        key_match = _PUSH_KEY.match(line)
+        if key_match is not None:
+            next_key = _start_push_filter(
+                filters, key_match.group("key"), key_match.group("rest")
+            )
+            if next_key is None:
+                return None
+            block_key = next_key
+            seq_indent = 0
+            continue
+        next_indent = (
+            _append_push_item(filters[block_key], seq_indent, line)
+            if block_key
+            else None
+        )
+        if next_indent is None:
+            return None
+        seq_indent = next_indent
+    return None if any(not items for items in filters.values()) else filters
+
+
+def _push_lines(body: list[str]) -> list[str] | None:
+    """Extract significant child lines of a block-mapping push: trigger."""
+    lines: list[str] = []
+    seen_push = False
+    in_push = False
+    for line in _significant_lines(body):
+        key, empty = _job_entry(line)
+        if key:
+            if key == "push":
+                if seen_push or not empty:
+                    return None
+                seen_push = True
+                in_push = True
+            else:
+                in_push = False
+        elif in_push:
+            lines.append(line)
+    return lines
+
+
+def _valid_branch_pattern(pattern: str) -> bool:
+    """Report whether a push branches pattern cannot match gh-readonly-queue refs."""
+    match = _BRANCH_PATTERN.fullmatch(pattern)
+    if match is None:
+        return False
+    fixed = match.group("fixed")
+    glob = match.group("glob") or ""
+    # In GitHub Actions filter patterns, '?' makes the preceding character optional.
+    if glob.startswith("?"):
+        fixed = fixed[:-1]
+    if fixed.startswith("gh-readonly-queue"):
+        return False
+    return not (bool(glob) and "gh-readonly-queue/".startswith(fixed))
+
+
+def _push_excludes_queue(on_block: tuple[str, list[str]]) -> bool:
+    """Report whether on.push is a block mapping filtered away from queue branches."""
+    lines = _push_lines(on_block[1])
+    if lines is None:
+        return False
+    filters = _push_filters(lines)
+    if filters is None or not ("branches" in filters or "tags" in filters):
+        return False
+    return all(
+        _valid_branch_pattern(pattern) for pattern in filters.get("branches", ())
+    )
+
+
+def _push_queue_findings(
+    name: str,
+    on_block: tuple[str, list[str]],
+    cancel: str | None,
+    group: str,
+    events: set[str],
+) -> list[str]:
+    """Require push to exclude merge queue branches when sharing a cancelling group."""
+    if "push" not in events or "merge_group" not in events:
+        return []
+    cancel_events = _cancel_events(cancel or "")
+    if cancel != "true" and "merge_group" not in cancel_events:
+        return []
+    parts = _group_parts(group) or ()
+    if _has_scope(parts, ("run",)) or _push_excludes_queue(on_block):
+        return []
+    return [
+        (
+            f"{name}: push also runs on the merge queue branch and shares its "
+            "group; limit push to named branches or tags"
+        )
+    ]
+
+
+def _concurrency_findings(
+    name: str, blocks: dict[str, tuple[str, list[str]]], events: set[str]
+) -> list[str]:
+    """Check top-level concurrency keys, group, cancel scope, and push/queue isolation."""
+    lines = blocks["concurrency"][1]
+    key_findings = _concurrency_key_findings(name, lines)
+    if key_findings:
+        return key_findings
+    fields = _concurrency_fields(lines)
+    group = fields.get("group", "")
+    cancel = fields.get("cancel-in-progress")
+    return (
+        _group_findings(name, group, events)
+        + _cancel_findings(name, cancel, group, events)
+        + _push_queue_findings(name, blocks["on"], cancel, group, events)
+    )
+
+
 def _queue_only_findings(
     name: str, blocks: dict[str, tuple[str, list[str]]], events: set[str]
 ) -> list[str]:
@@ -497,13 +717,7 @@ def _queue_only_findings(
     )
     if "concurrency" not in blocks:
         return always
-    fields = _concurrency_fields(blocks["concurrency"][1])
-    group = fields.get("group", "")
-    return (
-        _group_findings(name, group, events)
-        + _cancel_findings(name, fields.get("cancel-in-progress"), group, events)
-        + always
-    )
+    return _concurrency_findings(name, blocks, events) + always
 
 
 def check(name: str, text: str, today: datetime.date) -> list[str]:
@@ -526,13 +740,7 @@ def check(name: str, text: str, today: datetime.date) -> list[str]:
         return _queue_only_findings(name, blocks, events)
     if "concurrency" not in blocks:
         return [f"{name}: pull-request workflow has no top-level concurrency group"]
-    fields = _concurrency_fields(blocks["concurrency"][1])
-    group = fields.get("group", "")
-    return (
-        _group_findings(name, group, events)
-        + _cancel_findings(name, fields.get("cancel-in-progress"), group, events)
-        + _always_findings(name, blocks)
-    )
+    return _concurrency_findings(name, blocks, events) + _always_findings(name, blocks)
 
 
 def scan(root: Path, today: datetime.date) -> list[str]:
@@ -1527,7 +1735,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
     def test_push_or_merge_group_cancel_fails(self) -> None:
         """Refuse cancel-in-progress expressions that include push."""
         text = (
-            "on:\n  pull_request:\n  push:\n  merge_group:\n"
+            "on:\n  pull_request:\n  push:\n    branches: [main]\n  merge_group:\n"
             "concurrency:\n"
             "  group: ${{ github.workflow }}-${{ github.ref }}\n"
             "  cancel-in-progress: ${{ github.event_name == 'push' || "
@@ -1619,7 +1827,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
         """Accept merge_group workflows without PR triggers when main is not cancelled."""
         for text in (
             (
-                "on: [push, merge_group]\n"
+                "on:\n  push:\n    branches: [main]\n  merge_group:\n"
                 "concurrency:\n"
                 "  group: ${{ github.workflow }}-${{ github.ref }}\n"
                 "  cancel-in-progress: ${{ github.event_name == 'merge_group' }}\n"
@@ -1661,7 +1869,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
         ):
             with self.subTest(cancel=cancel):
                 text = (
-                    "on: [push, merge_group]\n"
+                    "on:\n  push:\n    branches: [main]\n  merge_group:\n"
                     "concurrency:\n"
                     f"  group: {group}\n"
                     f"  cancel-in-progress: {cancel}\n"
@@ -1839,7 +2047,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
         for group in ("ci # github.ref", '"ci # github.ref"'):
             with self.subTest(group=group):
                 text = (
-                    "on: [pull_request, merge_group, push]\n"
+                    "on:\n  pull_request:\n  merge_group:\n  push:\n    branches: [main]\n"
                     "concurrency:\n"
                     f"  group: {group}\n"
                     "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
@@ -1923,7 +2131,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
     def test_push_and_merge_group_constant_group_fails(self) -> None:
         """Refuse a constant concurrency group on a push and merge_group workflow."""
         text = (
-            "on: [push, merge_group]\n"
+            "on:\n  push:\n    branches: [main]\n  merge_group:\n"
             "concurrency:\n"
             "  group: ci\n"
             "  cancel-in-progress: ${{ github.event_name == 'merge_group' }}\n"
@@ -1967,7 +2175,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
             ("on: merge_group\n", "true"),
             ("on: merge_group\n", "${{ github.event_name == 'merge_group' }}"),
             (
-                "on: [push, merge_group]\n",
+                "on:\n  push:\n    branches: [main]\n  merge_group:\n",
                 "${{ github.event_name == 'merge_group' }}",
             ),
         ):
@@ -2002,14 +2210,17 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
             "${{ github.event_name == 'pull_request_target' || "
             "github.event_name == 'merge_group' }}"
         )
+        filtered_pr_queue_push = (
+            "\n  pull_request:\n  merge_group:\n  push:\n    branches: [main]"
+        )
         cases = (
             ("pull_request", "${{ github.workflow }}-${{ github.event.pull_request.number }}", pr_cancel),
             ("pull_request_target", "${{ github.workflow }}-${{ github.event.number }}", prt_cancel),
             ("[pull_request, schedule]", "${{ github.workflow }}-${{ github.ref }}", pr_cancel),
-            ("[pull_request, merge_group, push]", "${{ github.workflow }}-${{ github.ref }}", both_cancel),
+            (filtered_pr_queue_push, "${{ github.workflow }}-${{ github.ref }}", both_cancel),
             ("[pull_request_target, merge_group]", "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}", prt_both),
             ("[pull_request_target, merge_group]", "${{  github.workflow  }}-${{  github.event.number   ||   github.ref  }}", prt_both),
-            ("[pull_request, merge_group, push]", "tiny-trainers-${{ inputs.version || github.ref }}", both_cancel),
+            (filtered_pr_queue_push, "tiny-trainers-${{ inputs.version || github.ref }}", both_cancel),
             ("[pull_request, merge_group]", "1_${{ github.ref || github.run_id }}", both_cancel),
             ("merge_group", "_queue-${{ github.run_id }}", "true"),
             ("[pull_request, merge_group, push]", ">-\n    ${{ github.workflow }}-${{ github.event.pull_request.number ||\n    github.run_id }}", pr_cancel),
@@ -2056,7 +2267,7 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 [f"{scope_prefix}{queue_cancel} || true", queue_finding],
             ),
             (
-                "[push, merge_group]",
+                "\n  push:\n    branches: [main]\n  merge_group:",
                 f"{ref_group}\n    || true",
                 queue_cancel,
                 [f"{group_prefix}{ref_group} || true", shared_finding],
@@ -2089,13 +2300,13 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
                 "    \njobs: {}\n"
             ),
             (
-                "on: [push, merge_group]\nconcurrency:\n"
+                "on:\n  push:\n    branches: [main]\n  merge_group:\nconcurrency:\n"
                 "  group: >-\n    ${{ github.workflow }}-${{ github.ref }}\n"
                 "  cancel-in-progress: >-\n"
                 "    ${{ github.event_name == 'merge_group' }}\njobs: {}\n"
             ),
             (
-                "on: [push, merge_group]\nconcurrency:\n"
+                "on:\n  push:\n    branches: [main]\n  merge_group:\nconcurrency:\n"
                 "  group: ${{ github.workflow }}-${{ github.ref }}\n"
                 "  cancel-in-progress: ${{ github.event_name == 'merge_group' }}\n"
                 "jobs: {}\n"
@@ -2249,6 +2460,220 @@ class WorkflowConcurrencyPolicyTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(check("w.yml", text, _TODAY), [])
+
+    def test_push_and_merge_group_shared_queue_branch_fails(self) -> None:
+        """Refuse push + merge_group triggers that can run on gh-readonly-queue branches."""
+        expected = [
+            (
+                "w.yml: push also runs on the merge queue branch and shares its "
+                "group; limit push to named branches or tags"
+            )
+        ]
+        refused_triggers = (
+            "on: [push, merge_group]",
+            "on:\n  push:\n  merge_group:",
+            "on:\n  merge_group:\n  push:\n    branches: ['**']",
+            "on:\n  merge_group:\n  push:\n    branches: ['*']",
+            "on:\n  merge_group:\n  push:\n    branches: ['g*']",
+            "on:\n  merge_group:\n  push:\n    branches: ['gh-readonly-queue/**']",
+            "on:\n  merge_group:\n  push:\n    branches: ['gh-readonly-queue/main/*']",
+            "on:\n  merge_group:\n  push:\n    branches: ['x?gh-readonly-queue/**']",
+            "on:\n  merge_group:\n  push:\n    branches-ignore: [main]",
+            "on:\n  merge_group:\n  push:\n    tags: ['v*']\n    branches-ignore: [main]",
+            "on:\n  merge_group:\n  push:\n    tags-ignore: ['v*']",
+            "on:\n  merge_group:\n  push:\n    paths: ['src/**']",
+            "on:\n  merge_group:\n  push:\n    branches: []",
+            "on:\n  merge_group:\n  push:\n    branches:\n    tags: ['v*']",
+            "on:\n  merge_group:\n  push:\n    branches: ['!main']",
+            "on:\n  merge_group:\n  push:\n    branches: ['main branch']",
+            "on:\n  merge_group:\n  push:\n    tags: ['!v1']",
+            "on:\n  merge_group:\n  push:\n    tags: ['']",
+            "on:\n  merge_group:\n  push: &p\n    branches: [main]",
+            "on:\n  merge_group:\n  push:\n    branches: &b [main]",
+            "on:\n  merge_group:\n  push:\n    branches:\n      - &b main",
+            "on:\n  merge_group:\n  push:\n    tags: [*b]",
+            "on:\n  push:\n    branches: [main]\n  push:\n  merge_group:",
+            "on:\n  merge_group:\n  push:\n    branches: ['*']\n    branches: [main]",
+            "on:\n  merge_group:\n  push:\n    branches: [main,]",
+            "on:\n  merge_group:\n  push:\n    branches: [main\n  workflow_dispatch:",
+            "on:\n  merge_group:\n  push:\n    branches: main]",
+            "on:\n  merge_group:\n  push:\n    branches:\n      - 'main",
+            'on:\n  merge_group:\n  push:\n    tags:\n      - "\\x6d"',
+            "on:\n  merge_group:\n  push:\n    branches: [main]\n      - dev",
+            "on:\n  merge_group:\n  push:\n    branches:\n      not-a-seq",
+            "on:\n  merge_group:\n  push:\n    branches:\n      - main\n     - 'lts-*'",
+            "on:\n  push:\n  workflow_dispatch:\n    branches: [main]\n  merge_group:",
+        )
+        for triggers in refused_triggers:
+            with self.subTest(triggers=triggers):
+                text = (
+                    f"{triggers}\nconcurrency:\n"
+                    "  group: ${{ github.workflow }}-${{ github.ref }}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'merge_group' }}\n"
+                    "jobs: {}\n"
+                )
+                self.assertEqual(check("w.yml", text, _TODAY), expected)
+
+    def test_push_and_merge_group_filtered_push_passes(self) -> None:
+        """Accept push + merge_group workflows whose push filter excludes queue branches."""
+        accepted_pushes = (
+            "    branches: [main]",
+            "    branches:\n      - main\n      - 'lts-*'",
+            "    tags:\n      - 'v*.*.*'",
+            "    branches: [main]\n    tags: ['v*']",
+            "    branches: [main] # default branch",
+            "    branches:\n      - 'lts-*' # long-term support",
+            '    branches: ["main", "release/v1_0.x"]',
+            "    branches: [gh]",
+            "    branches: ['lts-v?']",
+            "    branches: [main]\n    paths: ['src/**']",
+            "    branches: [main]\n    paths-ignore: ['docs/**']",
+            "    branches: [main]\n    tags-ignore: ['v*']",
+        )
+        for push_body in accepted_pushes:
+            with self.subTest(push_body=push_body):
+                text = (
+                    f"on:\n  push:\n{push_body}\n  merge_group:\n"
+                    "concurrency:\n"
+                    "  group: ${{ github.workflow }}-${{ github.ref }}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'merge_group' }}\n"
+                    "jobs: {}\n"
+                )
+                self.assertEqual(check("w.yml", text, _TODAY), [])
+
+    def test_pull_request_push_and_merge_group_unfiltered_push_fails(self) -> None:
+        """Refuse unfiltered push with pull_request and merge_group when cancel names both."""
+        finding = (
+            "w.yml: push also runs on the merge queue branch and shares its "
+            "group; limit push to named branches or tags"
+        )
+        text = (
+            "on:\n  pull_request:\n  push:\n  merge_group:\n"
+            "concurrency:\n"
+            "  group: ${{ github.workflow }}-${{ github.ref }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+            "github.event_name == 'merge_group' }}\n"
+            "jobs: {}\n"
+        )
+        self.assertEqual(check("w.yml", text, _TODAY), [finding])
+        unscoped_true = (
+            "on: [push, merge_group]\nconcurrency:\n  group: queue-${{ github.ref }}\n"
+            "  cancel-in-progress: true\njobs: {}\n"
+        )
+        self.assertEqual(
+            check("w.yml", unscoped_true, _TODAY),
+            [
+                "w.yml: cancel-in-progress must be scoped to pull-request events, got true",
+                finding,
+            ],
+        )
+
+    def test_run_id_group_with_unfiltered_push_passes(self) -> None:
+        """Accept an unfiltered push when github.run_id or absent merge_group prevents sharing."""
+        for text in (
+            (
+                "on: [push, merge_group]\nconcurrency:\n"
+                "  group: ${{ github.workflow }}-${{ github.run_id }}\n"
+                "  cancel-in-progress: ${{ github.event_name == 'merge_group' }}\n"
+                "jobs: {}\n"
+            ),
+            (
+                "on: [pull_request, push]\nconcurrency:\n"
+                "  group: ${{ github.workflow }}-${{ github.ref }}\n"
+                "  cancel-in-progress: ${{ github.event_name == 'pull_request' || "
+                "github.event_name == 'merge_group' }}\njobs: {}\n"
+            ),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(check("w.yml", text, _TODAY), [])
+
+    def test_pr_number_or_ref_group_without_queue_cancel_fails(self) -> None:
+        """Refuse pull_request-only cancel on merge_group when PR number falls back to ref."""
+        expected = [
+            (
+                "w.yml: merge queue runs share github.ref when a pull request "
+                "is queued again; cancel-in-progress must cover merge_group"
+            )
+        ]
+        for part in (
+            "github.event.pull_request.number || github.ref",
+            "github.event.number || github.ref",
+        ):
+            with self.subTest(part=part):
+                text = (
+                    "on: [pull_request, merge_group]\n"
+                    "concurrency:\n"
+                    f"  group: ${{{{ github.workflow }}}}-${{{{ {part} }}}}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+                    "jobs: {}\n"
+                )
+                self.assertEqual(check("w.yml", text, _TODAY), expected)
+
+    def test_group_part_without_prefix_or_pr_number_fails(self) -> None:
+        """Refuse a bare PR number group and a ref group on pull_request_target."""
+        no_prefix = (
+            "w.yml: concurrency group has neither github.workflow nor a literal prefix"
+        )
+        shared_base = (
+            "w.yml: pull_request_target runs share github.ref with the base "
+            "branch; key the group by github.event.pull_request.number or "
+            "github.event.number"
+        )
+        cases = (
+            ("pull_request", "${{ github.event.pull_request.number }}", no_prefix),
+            ("pull_request", "${{ github.event.number }}", no_prefix),
+            ("pull_request_target", "x-${{ inputs.version || github.ref }}", shared_base),
+            ("pull_request_target", "x-${{ github.ref || github.run_id }}", shared_base),
+        )
+        for event, group, finding in cases:
+            with self.subTest(event=event, group=group):
+                text = (
+                    f"on: {event}\nconcurrency:\n  group: {group}\n"
+                    f"  cancel-in-progress: ${{{{ github.event_name == '{event}' }}}}\n"
+                    "jobs: {}\n"
+                )
+                self.assertEqual(check("w.yml", text, _TODAY), [finding])
+
+    def test_concurrency_unreadable_or_unknown_key_fails(self) -> None:
+        """Refuse quoted, unknown, or malformed child keys under top-level concurrency."""
+        expected = ["w.yml: concurrency has a key the check cannot read"]
+        cases = (
+            (
+                "on:\n  push:\n    branches: [main]\n  merge_group:\n",
+                '  group: ${{ github.workflow }}-${{ github.run_id }}\n  "cancel-in-progress": true\n',
+            ),
+            (
+                "on: pull_request\n",
+                (
+                    "  'group': ${{ github.workflow }}-${{ github.ref }}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+                ),
+            ),
+            (
+                "on: pull_request\n",
+                (
+                    "  group: ${{ github.workflow }}-${{ github.ref }}\n"
+                    "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+                    "  extra: true\n"
+                ),
+            ),
+            (
+                "on: merge_group\n",
+                "  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel: true\n",
+            ),
+            (
+                "on: pull_request\n",
+                '    "cancel-in-progress": true\n',
+            ),
+            (
+                "on: workflow_call\n",
+                "  group:ci\n",
+            ),
+        )
+        for triggers, concurrency_body in cases:
+            with self.subTest(triggers=triggers, concurrency_body=concurrency_body):
+                text = f"{triggers}concurrency:\n{concurrency_body}jobs: {{}}\n"
+                self.assertEqual(check("w.yml", text, _TODAY), expected)
 
     def test_scan_reads_workflow_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
