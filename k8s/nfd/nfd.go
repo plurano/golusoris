@@ -24,6 +24,7 @@ package nfd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -51,6 +52,9 @@ const maxNameLen = 200
 // fileMode lets nfd-worker read the file whatever user it runs as.
 const fileMode os.FileMode = 0o644
 
+// defaultTimeout bounds one write; a blocked Windows rename retries for 2s.
+const defaultTimeout = 10 * time.Second
+
 // Label namespaces NFD accepts inside the denied kubernetes.io namespace.
 const (
 	featureNS = "feature.node.kubernetes.io"
@@ -77,6 +81,13 @@ func WriteFeatureFile(dir, name string, labels map[string]string) error {
 // is written to a dot-prefixed temporary in dir and renamed into place, so
 // nfd-worker never reads a partial file.
 func WriteFeatureFileUntil(dir, name string, labels map[string]string, expiry time.Time) error {
+	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+	defer cancel()
+	return writeFeatureFile(ctx, dir, name, labels, expiry)
+}
+
+// writeFeatureFile keeps the previous file when ctx ends before the rename.
+func writeFeatureFile(ctx context.Context, dir, name string, labels map[string]string, expiry time.Time) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
@@ -84,7 +95,7 @@ func WriteFeatureFileUntil(dir, name string, labels map[string]string, expiry ti
 	if err != nil {
 		return err
 	}
-	return writeAtomic(dir, name, body)
+	return writeAtomic(ctx, dir, name, body)
 }
 
 // validateName checks that name is a single, non-hidden path element.
@@ -148,14 +159,15 @@ func render(labels map[string]string, expiry time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func writeAtomic(dir, name string, body []byte) error {
+// writeAtomic writes body to a temporary file in dir and renames it to name; a failure removes the temporary file.
+func writeAtomic(ctx context.Context, dir, name string, body []byte) error {
 	tmp, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return fmt.Errorf("nfd: create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
 	if err = fillTemp(tmp, body); err == nil {
-		if renameErr := robustfs.Rename(tmpPath, filepath.Join(dir, name)); renameErr != nil {
+		if renameErr := robustfs.Rename(ctx, tmpPath, filepath.Join(dir, name)); renameErr != nil {
 			err = fmt.Errorf("nfd: rename into place: %w", renameErr)
 		}
 	}

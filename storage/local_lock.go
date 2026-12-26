@@ -131,8 +131,10 @@ func (l *localOperationLock) acquire(ctx context.Context, phase string) error {
 		return fmt.Errorf("storage: acquire local %s lock: %w", phase, lockErr)
 	case errors.Is(err, retry.ErrExhausted):
 		return fmt.Errorf("storage: acquire local %s lock: retry limit reached", phase)
-	default:
+	case ctx.Err() != nil:
 		return fmt.Errorf("storage: local %s lock wait: %w", phase, ctx.Err())
+	default:
+		return fmt.Errorf("storage: local %s lock wait: %w", phase, err)
 	}
 }
 

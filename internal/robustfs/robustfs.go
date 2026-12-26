@@ -48,9 +48,9 @@ func osRetryer(op func() error) retryer {
 }
 
 // run executes the operation, retrying transient errors up to attempts times
-// and starting no attempt after runTimeout.
-func (r retryer) run() error {
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+// and starting no attempt after runTimeout or once ctx is done.
+func (r retryer) run(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	var last error
 	err := retry.Do(ctx, func(context.Context) error {
@@ -71,18 +71,18 @@ func (r retryer) run() error {
 	case errors.Is(err, retry.ErrExhausted):
 		return fmt.Errorf("%d attempts: %w", attempts, last)
 	default:
-		return fmt.Errorf("robustfs: retry: %w", err)
+		return fmt.Errorf("robustfs: %w", err)
 	}
 }
 
 // Rename moves oldpath to newpath, retrying transient sharing and access errors.
-func Rename(oldpath, newpath string) error {
-	return osRetryer(func() error { return os.Rename(oldpath, newpath) }).run()
+func Rename(ctx context.Context, oldpath, newpath string) error {
+	return osRetryer(func() error { return os.Rename(oldpath, newpath) }).run(ctx)
 }
 
 // Remove removes the named file, retrying transient sharing and access errors.
 // Non-transient errors (such as os.ErrNotExist) pass through unwrapped so
 // callers can inspect them with errors.Is.
-func Remove(path string) error {
-	return osRetryer(func() error { return os.Remove(path) }).run()
+func Remove(ctx context.Context, path string) error {
+	return osRetryer(func() error { return os.Remove(path) }).run(ctx)
 }

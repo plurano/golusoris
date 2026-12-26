@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1357,4 +1358,21 @@ func TestLocalOperationLock_AcquireReportsLockError(t *testing.T) {
 	if strings.Contains(err.Error(), "retry:") {
 		t.Fatalf("acquire error = %v; want no retry package text", err)
 	}
+}
+
+// TestLocalOperationLock_AcquireStopsAtRetryLimit pins the attempt limit, the
+// wait between attempts and the error for a lock that stays held.
+func TestLocalOperationLock_AcquireStopsAtRetryLimit(t *testing.T) {
+	t.Parallel()
+	_, waiter := newHeldLocalLock(t)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := waiter.acquire(context.Background(), "test")
+		if want := "storage: acquire local test lock: retry limit reached"; err == nil || err.Error() != want {
+			t.Fatalf("acquire error = %v; want %q", err, want)
+		}
+		if got, want := time.Since(start), 59990*time.Millisecond; got != want {
+			t.Fatalf("acquire waited %s; want %s", got, want)
+		}
+	})
 }

@@ -58,7 +58,7 @@ func (f *fakeOp) retryer() retryer {
 func TestRetryer_retriesTransientUntilSuccess(t *testing.T) {
 	t.Parallel()
 	f := &fakeOp{failures: 3, err: errTransient}
-	require.NoError(t, f.retryer().run())
+	require.NoError(t, f.retryer().run(t.Context()))
 	require.Equal(t, 4, f.calls)
 	require.Equal(t, []time.Duration{time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond}, f.sleeps)
 }
@@ -66,7 +66,7 @@ func TestRetryer_retriesTransientUntilSuccess(t *testing.T) {
 func TestRetryer_nonTransientFailsAtOnce(t *testing.T) {
 	t.Parallel()
 	f := &fakeOp{failures: attempts, err: errPermanent}
-	err := f.retryer().run()
+	err := f.retryer().run(t.Context())
 	require.ErrorIs(t, err, errPermanent)
 	require.EqualError(t, err, "permanent")
 	require.Same(t, errPermanent, err)
@@ -78,14 +78,15 @@ func TestRetryer_nonTransientFailsAtOnce(t *testing.T) {
 func TestRetryer_succeedsOnLastAttempt(t *testing.T) {
 	t.Parallel()
 	f := &fakeOp{failures: attempts - 1, err: errTransient}
-	require.NoError(t, f.retryer().run())
+	require.NoError(t, f.retryer().run(t.Context()))
 	require.Equal(t, attempts, f.calls)
 }
 
+// Negative: a failure that never clears stops at the attempt bound, within about two seconds of waiting.
 func TestRetryer_givesUpAfterBound(t *testing.T) {
 	t.Parallel()
 	f := &fakeOp{failures: attempts, err: errTransient}
-	err := f.retryer().run()
+	err := f.retryer().run(t.Context())
 	require.ErrorIs(t, err, errTransient)
 	require.EqualError(t, err, "64 attempts: transient")
 	require.Equal(t, attempts, f.calls)
@@ -106,7 +107,7 @@ func TestRename_renamesFile(t *testing.T) {
 	oldPath := filepath.Join(dir, "old")
 	newPath := filepath.Join(dir, "new")
 	require.NoError(t, os.WriteFile(oldPath, []byte("data"), 0o600))
-	require.NoError(t, Rename(oldPath, newPath))
+	require.NoError(t, Rename(t.Context(), oldPath, newPath))
 	got, err := os.ReadFile(newPath)
 	require.NoError(t, err)
 	require.Equal(t, "data", string(got))
@@ -117,7 +118,7 @@ func TestRename_renamesFile(t *testing.T) {
 func TestRename_notExistFails(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	err := Rename(filepath.Join(dir, "nonexistent"), filepath.Join(dir, "dst"))
+	err := Rename(t.Context(), filepath.Join(dir, "nonexistent"), filepath.Join(dir, "dst"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
@@ -126,7 +127,7 @@ func TestRemove_removesFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f")
 	require.NoError(t, os.WriteFile(path, []byte("content"), 0o600))
-	require.NoError(t, Remove(path))
+	require.NoError(t, Remove(t.Context(), path))
 	_, err := os.Stat(path)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
@@ -134,7 +135,7 @@ func TestRemove_removesFile(t *testing.T) {
 func TestRemove_notExistReturnsErrNotExist(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	err := Remove(filepath.Join(dir, "nonexistent"))
+	err := Remove(t.Context(), filepath.Join(dir, "nonexistent"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
@@ -152,9 +153,30 @@ func TestRetryer_slowCallsEndAtTimeout(t *testing.T) {
 			return errTransient
 		}
 		r.clk = clockwork.NewRealClock()
-		err := r.run()
+		err := r.run(t.Context())
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.ErrorIs(t, err, errTransient)
 		require.Equal(t, 2, calls)
 	})
+}
+
+// TestRetryer_doneContextStopsRetries runs no call on a done context and none
+// after the context ends between two calls.
+func TestRetryer_doneContextStopsRetries(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	f := &fakeOp{failures: attempts, err: errTransient}
+	r := f.retryer()
+	op := r.op
+	r.op = func() error {
+		cancel()
+		return op()
+	}
+	err := r.run(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, errTransient)
+	require.Equal(t, 1, f.calls)
+
+	require.ErrorIs(t, r.run(ctx), context.Canceled)
+	require.Equal(t, 1, f.calls)
 }

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jonboulle/clockwork"
+	"github.com/stretchr/testify/require"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"go.uber.org/fx/fxtest"
 
@@ -821,4 +823,24 @@ func TestResumePersistedCompletionWithoutScratch(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("callback calls = %d, want 1", calls.Load())
 	}
+}
+
+// TestRemoveScratchUploadFiles_KeepsInfoWhenDataStays verifies a failed data
+// removal leaves the .info file, the only entry the expiry sweep looks for.
+func TestRemoveScratchUploadFiles_KeepsInfoWhenDataStays(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	data, info := filepath.Join(dir, "id"), filepath.Join(dir, "id.info")
+	blocker := filepath.Join(data, "blocker")
+	require.NoError(t, os.Mkdir(data, 0o700))
+	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
+	require.NoError(t, os.WriteFile(info, nil, 0o600))
+
+	require.Error(t, removeScratchUploadFiles(context.Background(), data, info))
+	require.FileExists(t, info)
+
+	require.NoError(t, os.Remove(blocker))
+	require.NoError(t, removeScratchUploadFiles(context.Background(), data, info))
+	require.NoFileExists(t, info)
+	require.NoDirExists(t, data)
 }
