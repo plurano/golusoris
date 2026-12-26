@@ -73,6 +73,7 @@ write_suite "$clean_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTrue(
 write_suite "$clean_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$clean_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$clean_root" add .
@@ -92,6 +93,7 @@ write_suite "$failure_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTru
 write_suite "$failure_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$failure_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$failure_root" add .
@@ -118,6 +120,7 @@ write_suite "$empty_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTrue(
 write_suite "$empty_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$empty_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$empty_root" add .
@@ -138,6 +141,7 @@ write_suite "$symlink_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTru
 write_suite "$symlink_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$symlink_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$symlink_root" add .
@@ -157,6 +161,7 @@ required_suites=(
 	'scripts/ci/context_size_test.py'
 	'scripts/ci/skill_frontmatter_test.py'
 	'scripts/ci/docstring_coverage_policy_test.py'
+	'scripts/ci/discarded_stdout_policy_test.py'
 	'scripts/ci/docker_mirror_order_test.py'
 	'scripts/ci/bash32_compat_test.py'
 	'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
@@ -243,7 +248,7 @@ assert_required_suite_once() {
 		printf 'required suite did not run exactly once\n' >&2
 		return 1
 	fi
-	[[ "$output" == *'15 suites passed'* ]]
+	[[ "$output" == *'16 suites passed'* ]]
 }
 
 extra_root="$(new_repo extra-suites)"
