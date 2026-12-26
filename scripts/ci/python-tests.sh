@@ -113,7 +113,7 @@ run_tests() {
 	shift 2
 	if [[ -f "$root/scripts/ci/ci_scope.py" ]]; then
 		local rc=0
-		"$python_bin" "$root/scripts/ci/ci_scope.py" --root "$root" any '*.py' 'scripts/ci/*' '.config/lefthook/*' '*AGENTS.md' '*SKILL.md' || rc=$?
+		"$python_bin" "$root/scripts/ci/ci_scope.py" --root "$root" any '*.py' 'scripts/ci/*' 'scripts/*_test.sh' '.config/lefthook/*' '*AGENTS.md' '*SKILL.md' || rc=$?
 		case "$rc" in
 			0) ;;
 			1)

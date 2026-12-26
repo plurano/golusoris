@@ -256,6 +256,38 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
         self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
         self.assertEqual((out, err), ("", ""))
 
+    def test_default_discovery_across_scripts_tree(self) -> None:
+        """Default discovery scans regular *_test.sh suites at any depth below scripts/ only."""
+        bad = "#!/usr/bin/env bash\nbash check.sh >/dev/null"
+        ci_bad = self.write_script("scripts/ci/ci_bad_test.sh", bad)
+        lib_bad = self.write_script(
+            "scripts/ci/lib/lib_bad_test.sh",
+            "#!/usr/bin/env bash\n:\nsh check.sh >/dev/null",
+        )
+        hook_bad = self.write_script(
+            "scripts/hooks/hook_bad_test.sh",
+            "#!/usr/bin/env bash\n:\n:\npython3 check.py >/dev/null",
+        )
+        self.write_script(
+            "scripts/ci/clean_test.sh",
+            "#!/usr/bin/env bash\nexpect_success bash check.sh",
+        )
+        self.write_script("x_test.sh", bad)
+        self.write_script("scripts/ci/x.sh", bad)
+        (self.root / "scripts" / "hooks" / "dir_test.sh").mkdir(parents=True, exist_ok=True)
+        with patch.object(policy, "repository_root", return_value=self.root):
+            code, out, err = self.run_main([])
+        self.assertEqual(code, 1, f"stdout={out!r} stderr={err!r}")
+        self.assertEqual(err, "")
+        self.assertEqual(
+            out.splitlines(),
+            [
+                f"{ci_bad}:2: {policy.FINDING_MESSAGE}",
+                f"{lib_bad}:3: {policy.FINDING_MESSAGE}",
+                f"{hook_bad}:4: {policy.FINDING_MESSAGE}",
+            ],
+        )
+
     def test_zero_files_fails_closed(self) -> None:
         """Zero discovered test files write an error to stderr and exit non-zero."""
         with patch.object(policy, "repository_root", return_value=self.root):

@@ -303,6 +303,44 @@ expect_failure 'required pull_test_images suite was skipped' \
 expect_failure 'required suite did not run exactly once' \
 	assert_required_suite_once "$suite_root/no-dedupe.sh" "$extra_root"
 
+# The discarded-output scan reads every *_test.sh below scripts/, so a pull request that changes only one must run it.
+assert_shell_suite_in_scope() {
+	local runner="$1" root="$2" base output
+	base="$(git -C "$root" rev-parse HEAD)"
+	printf ':\n' >>"$root/scripts/hooks/sample_test.sh"
+	git -C "$root" add scripts/hooks/sample_test.sh
+	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false commit -q -m hook
+	output="$(CI_SCOPE_BASE="$base" bash "$runner" --root "$root" 2>&1)"
+	if [[ "$output" != *'suites passed'* ]]; then
+		printf 'changed shell suite did not run the Python suites: %s\n' "$output" >&2
+		return 1
+	fi
+}
+
+scope_root="$(new_repo scope)"
+write_git_suites "$scope_root" "'status', '--porcelain'" "'.'"
+mkdir -p "$scope_root/scripts/hooks"
+printf '#!/usr/bin/env bash\n' >"$scope_root/scripts/hooks/sample_test.sh"
+git -C "$scope_root" add .
+git -C "$scope_root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false commit -q -m base
+assert_shell_suite_in_scope "$scope_root/scripts/ci/python-tests.sh" "$scope_root"
+scope_base="$(git -C "$scope_root" rev-parse HEAD)"
+printf 'text\n' >"$scope_root/note.txt"
+git -C "$scope_root" add note.txt
+git -C "$scope_root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false commit -q -m note
+scope_output="$(CI_SCOPE_BASE="$scope_base" bash "$scope_root/scripts/ci/python-tests.sh" --root "$scope_root" 2>&1)"
+[[ "$scope_output" == *'skipping python-tests'* ]] || {
+	printf 'unrelated change was not skipped: %s\n' "$scope_output" >&2
+	exit 1
+}
+sed "s| 'scripts/\*_test[.]sh'||" "$scope_root/scripts/ci/python-tests.sh" >"$suite_root/no-shell-scope.sh"
+if cmp -s "$scope_root/scripts/ci/python-tests.sh" "$suite_root/no-shell-scope.sh"; then
+	printf 'scope mutation changed nothing\n' >&2
+	exit 1
+fi
+expect_failure 'changed shell suite did not run the Python suites' \
+	assert_shell_suite_in_scope "$suite_root/no-shell-scope.sh" "$scope_root"
+
 expect_success python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/negative/test_complete_dimensions.py"
 expect_success python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/gap/test_positive_only.py"
 expect_failure 'FAILED' python3 -B \

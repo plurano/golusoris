@@ -3,13 +3,15 @@
 
 """Report shell test statements that run bash, sh or python3 with stdout sent to /dev/null.
 
-Covers statements whose ordered descriptor-1 redirects (>, >>, >|, &>, &>>, >&) end at
-/dev/null and that run bash, sh or python3 directly, by path basename, through env
-(including -S and --split-string), or inside a redirected subshell, { } block, && or ||
-chain, loop, if or case whose stdout is not redirected again or piped. Excludes conditions
-of if, elif, while and until, negated (!) statements, and the left side of || whose right
-side is a single NAME=$? or NAME="$?" assignment. Shell functions, other wrapper
-programs (timeout, xargs) and command words taken from a variable are outside its reach.
+Without CLI arguments, scans every regular *_test.sh file at any depth below scripts/ in
+sorted order. Covers statements whose ordered descriptor-1 redirects (>, >>, >|, &>, &>>,
+>&) end at /dev/null and that run bash, sh or python3 directly, by path basename, through
+env (including -S and --split-string), or inside a redirected subshell, { } block, && or
+|| chain, loop, if or case whose stdout is not redirected again or piped. Excludes
+conditions of if, elif, while and until, negated (!) statements, and the left side of ||
+whose right side is a single NAME=$? or NAME="$?" assignment. Shell functions, other
+wrapper programs (timeout, xargs), command words taken from a variable, and a call behind
+time inside a { } block, as in { time bash a; } >/dev/null, are outside its reach.
 """
 
 from __future__ import annotations
@@ -296,8 +298,12 @@ def repository_root() -> Path:
 
 
 def default_test_files(root: Path) -> list[str]:
-    """List default scripts/ci/*_test.sh paths under root."""
-    return [str(path) for path in sorted((root / "scripts" / "ci").glob("*_test.sh"))]
+    """List sorted regular *_test.sh paths at any depth below root/scripts."""
+    return [
+        str(path)
+        for path in sorted((root / "scripts").rglob("*_test.sh"))
+        if path.is_file() and not path.is_symlink()
+    ]
 
 
 def main() -> int:
