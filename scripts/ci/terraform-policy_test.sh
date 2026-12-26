@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-terraform-policy.XXXXXX")"
 readonly suite_root
 trap 'rm -rf "$suite_root"' EXIT
@@ -57,7 +59,7 @@ chmod +x "$fake"
 clean_root="$(new_fixture clean)"
 fake_log="$suite_root/fake.log"
 FAKE_LOG="$fake_log" TERRAFORM_BIN="$fake" \
-	bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$clean_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$clean_root"
 if [[ "$(wc -l <"$fake_log")" -ne 5 ]] || \
 	[[ "$(grep -Fc 'init -backend=false -input=false -lockfile=readonly -no-color' "$fake_log")" -ne 2 ]] || \
 	[[ "$(grep -Fc 'validate -no-color' "$fake_log")" -ne 2 ]]; then

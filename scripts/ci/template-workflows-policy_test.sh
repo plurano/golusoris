@@ -120,7 +120,7 @@ check_pin_cases() {
 
 	# Positive case: exact pin, tag match, required input supplied.
 	write_template_ci "$template_ci" "$sha_v100" "v1.0.0" "level"
-	bash "$root/scripts/ci/template-workflows.sh" --root "$root" >/dev/null
+	expect_success bash "$root/scripts/ci/template-workflows.sh" --root "$root"
 
 	# Unknown input case: actionlint detects undeclared inputs on workflow_call.
 	write_template_ci "$template_ci" "$sha_v100" "v1.0.0" "levle"

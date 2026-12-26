@@ -5,6 +5,8 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 fixture=$(mktemp -d)
 trap 'find "$fixture" -depth -delete' EXIT
 
@@ -22,7 +24,7 @@ for skill in adhd-format caveman social-text; do
 done
 install -m 0644 "$repo_root/AGENTS.md" "$fixture/AGENTS.md"
 
-bash "$repo_root/scripts/ci/text-register-policy.sh" "$fixture" >/dev/null
+expect_success bash "$repo_root/scripts/ci/text-register-policy.sh" "$fixture"
 
 find "$fixture/.agents/skills/caveman/SKILL.md" -delete
 if bash "$repo_root/scripts/ci/text-register-policy.sh" "$fixture" >/dev/null 2>&1; then

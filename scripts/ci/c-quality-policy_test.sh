@@ -92,9 +92,9 @@ chmod +x "$writer"
 expect_failure_matching 'eBPF object differs' env DOCKER_BIN="$writer" CILIUM_EBPF_HEADERS="$headers" \
 	bash "$parity_root/scripts/ci/c-quality.sh" --root "$parity_root"
 DOCKER_BIN="$writer" CILIUM_EBPF_HEADERS="$headers" \
-	bash "$parity_root/scripts/ci/c-quality.sh" --root "$parity_root" --write >/dev/null
+	expect_success bash "$parity_root/scripts/ci/c-quality.sh" --root "$parity_root" --write
 DOCKER_BIN="$writer" CILIUM_EBPF_HEADERS="$headers" \
-	bash "$parity_root/scripts/ci/c-quality.sh" --root "$parity_root" >/dev/null
+	expect_success bash "$parity_root/scripts/ci/c-quality.sh" --root "$parity_root"
 grep -Fq 'reproducible-object' "$parity_root/pkg/example/program.bpf.o"
 
 fake="$suite_root/docker"

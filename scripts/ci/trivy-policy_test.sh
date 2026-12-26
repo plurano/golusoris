@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 fixture_dir="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-trivy-policy.XXXXXX")"
 readonly fixture_dir
 trap 'rm -rf "$fixture_dir"' EXIT
@@ -120,7 +122,7 @@ JSON
 	mkdir -p "$tree/scripts/ci" "$tree/.trivy"
 	cp "$repo_root/scripts/ci/pillow-vex-exception.sh" "$tree/scripts/ci/"
 	cp "$pillow_vex" "$tree/.trivy/openvex.json"
-	bash "$tree/scripts/ci/pillow-vex-exception.sh" >/dev/null
+	expect_success bash "$tree/scripts/ci/pillow-vex-exception.sh"
 	git -C "$tree" add example.py
 	refusal_status=1 expect_refusal 'GHSA-fixture exception is stale: example.py' bash "$tree/scripts/ci/pillow-vex-exception.sh"
 	refusal_status=1 expect_refusal 'GHSA-fixture exception is stale: example.py' check_pillow_exception "$pillow_vex" "$tree"

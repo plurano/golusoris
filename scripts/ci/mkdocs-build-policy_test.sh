@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-mkdocs-policy.XXXXXX")"
 readonly suite_root
 trap 'rm -rf "$suite_root"' EXIT
@@ -68,7 +70,7 @@ chmod +x "$fake_docker"
 clean_root="$(new_fixture fake-clean negative/clean-page.md)"
 fake_log="$suite_root/docker.log"
 FAKE_DOCKER_LOG="$fake_log" DOCKER_BIN="$fake_docker" \
-	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$clean_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$clean_root"
 for required in \
 	'--network none' \
 	'--read-only' \
@@ -97,7 +99,7 @@ expect_failure "contains a link 'missing.md'" \
 	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$positive_root"
 for shape in negative/clean-page.md gap/external-link.md; do
 	hiss_root="$(new_fixture "hiss-${shape%%/*}" "$shape")"
-	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$hiss_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$hiss_root"
 done
 
 printf 'MkDocs hermetic, strict, fail-closed policy and HISS fixtures passed\n'

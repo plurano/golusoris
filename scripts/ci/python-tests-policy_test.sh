@@ -12,6 +12,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-python-tests-policy.XXXXXX")"
 readonly suite_root
 trap 'find "$suite_root" -depth -delete' EXIT
@@ -74,7 +76,7 @@ write_suite "$clean_root/scripts/ci/docstring_coverage_policy_test.py" 'self.ass
 write_suite "$clean_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/python-tests.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/python-tests.sh" --root "$clean_root"
 
 failure_root="$(new_repo failure)"
 write_suite "$failure_root/.config/lefthook/scripts/test_checkpoint.py" 'self.assertTrue(False)'
@@ -263,7 +265,7 @@ expect_failure 'refuse symlink input' bash "$extra_root/scripts/ci/python-tests.
 	--suite scripts/ci/linked_test.py
 extra_args=()
 for ((index = 0; index < 65; index++)); do extra_args+=(--suite scripts/ci/pull_test_images_test.py); done
-bash "$extra_root/scripts/ci/python-tests.sh" --root "$extra_root" "${extra_args[@]:0:128}" >/dev/null
+expect_success bash "$extra_root/scripts/ci/python-tests.sh" --root "$extra_root" "${extra_args[@]:0:128}"
 expect_failure 'usage:' bash "$extra_root/scripts/ci/python-tests.sh" --root "$extra_root" "${extra_args[@]}"
 
 # Missing discovery must fail even without an explicit selection.

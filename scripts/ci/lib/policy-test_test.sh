@@ -56,4 +56,114 @@ if ! expect_failure bash -c 'exit 1'; then
 	exit 1
 fi
 
+# Positive: expect_success stays silent on both streams and forwards leading assignments in one run.
+ok_count="$suite_root/ok-count"
+ok_script="$suite_root/ok.sh"
+cat >"$ok_script" <<EOF
+#!/usr/bin/env bash
+[[ "\${SAMPLE_ENV:-}" == kept ]]
+printf 'tick\n' >>"$ok_count"
+printf 'out\n'
+printf 'err\n' >&2
+EOF
+ok_out="$suite_root/ok.out"
+ok_err="$suite_root/ok.err"
+if ! SAMPLE_ENV=kept expect_success bash "$ok_script" >"$ok_out" 2>"$ok_err"; then
+	printf 'expect_success rejected command exiting 0\n' >&2
+	exit 1
+fi
+if [[ -s "$ok_out" || -s "$ok_err" ]]; then
+	printf 'expect_success was not silent on exit 0 (out=%q err=%q)\n' \
+		"$(cat "$ok_out")" "$(cat "$ok_err")" >&2
+	exit 1
+fi
+if [[ "$(wc -l <"$ok_count")" -ne 1 ]]; then
+	printf 'expected passing expect_success command to run once\n' >&2
+	exit 1
+fi
+
+# Negative: expect_success returns 1 and prints exit code, stdout, and stderr to stderr.
+fail_script="$suite_root/fail.sh"
+cat >"$fail_script" <<'EOF'
+#!/usr/bin/env bash
+printf 'out\n'
+printf 'err\n' >&2
+exit 7
+EOF
+neg_out="$suite_root/neg.out"
+neg_err="$suite_root/neg.err"
+neg_status=0
+expect_success bash "$fail_script" >"$neg_out" 2>"$neg_err" || neg_status=$?
+if (( neg_status != 1 )); then
+	printf 'expected expect_success to return 1, got %d\n' "$neg_status" >&2
+	exit 1
+fi
+if [[ -s "$neg_out" ]]; then
+	printf 'expected expect_success failure to write nothing to stdout, got %q\n' \
+		"$(cat "$neg_out")" >&2
+	exit 1
+fi
+neg_message="$(cat "$neg_err")"
+for token in "expected success, got exit 7: bash $fail_script" 'out' 'err'; do
+	if [[ "$neg_message" != *"$token"* ]]; then
+		printf 'missing %q in expect_success stderr: %s\n' "$token" "$neg_message" >&2
+		exit 1
+	fi
+done
+
+# Boundary: silent failure still prints the diagnostic and runs the command once.
+silent_count="$suite_root/silent-count"
+silent_script="$suite_root/silent.sh"
+cat >"$silent_script" <<EOF
+#!/usr/bin/env bash
+printf 'tick\n' >>"$silent_count"
+exit 4
+EOF
+silent_err="$suite_root/silent.err"
+silent_status=0
+expect_success bash "$silent_script" 2>"$silent_err" || silent_status=$?
+if (( silent_status != 1 )); then
+	printf 'expected silent failure to return 1, got %d\n' "$silent_status" >&2
+	exit 1
+fi
+if [[ "$(cat "$silent_err")" != *"expected success, got exit 4: bash $silent_script"* ]]; then
+	printf 'missing diagnostic on silent failure: %s\n' "$(cat "$silent_err")" >&2
+	exit 1
+fi
+if [[ "$(wc -l <"$silent_count")" -ne 1 ]]; then
+	printf 'expected failing expect_success command to run once\n' >&2
+	exit 1
+fi
+
+# Rejects discarded bash stdout so checker findings remain visible when a policy test fails.
+check_no_discarded_bash_stdout() {
+	local matches="" grep_status=0
+	matches="$(grep -HnE '^[[:space:]]*bash .*>/dev/null$' "$@")" || grep_status=$?
+	if (( grep_status == 0 )); then
+		printf '%s\n' "$matches" >&2
+		return 1
+	fi
+	if (( grep_status > 1 )); then
+		if [[ -n "$matches" ]]; then
+			printf '%s\n' "$matches" >&2
+		fi
+		printf 'grep failed with status %d\n' "$grep_status" >&2
+		return 1
+	fi
+}
+
+# Planted fixture proves the guard reports file and line and fails closed on grep errors.
+planted_suite="$suite_root/planted_test.sh"
+printf '%s\n' '#!/usr/bin/env bash' '	bash check.sh >/dev/null' >"$planted_suite"
+if ! expect_failure_matching "$planted_suite:2:" check_no_discarded_bash_stdout "$planted_suite"; then
+	printf 'discarded-stdout guard missed planted line\n' >&2
+	exit 1
+fi
+if ! expect_failure_matching 'grep failed with status 2' \
+	check_no_discarded_bash_stdout "$suite_root/missing_test.sh"; then
+	printf 'discarded-stdout guard accepted grep failure\n' >&2
+	exit 1
+fi
+check_no_discarded_bash_stdout "$repo_root"/scripts/ci/*_test.sh
+
 printf 'policy-test library tests passed\n'
