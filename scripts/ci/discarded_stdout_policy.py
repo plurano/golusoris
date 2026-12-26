@@ -1,21 +1,25 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Report shell test statements that run bash, sh or python3 with stdout sent to /dev/null.
+"""Report shell test statements that discard or obscure bash, sh or python3 stdout.
 
 Without CLI arguments, scans every regular *_test.sh file at any depth below scripts/ in
-sorted order. Covers statements whose ordered redirects and descriptor copies (>, >>, >|,
-<>, <, &>, &>>, >&, <&) leave descriptor 1 at /dev/null and that run bash, sh or python3
-directly, by path basename, through env (splitting plain static -S and --split-string
-values on blanks, and failing closed on dynamic values, \\, quotes, $, # or nested -S), or
-inside a redirected subshell, { } block, && or || chain, loop, if or case whose stdout is
-not redirected again or piped. Excludes conditions of if, elif, while and until, negated
-(!) statements, and the left side of || whose right side is a single NAME=$? or NAME="$?"
-assignment. Shell functions, exec, command and coproc in front of the interpreter, other
-wrapper programs (timeout, xargs), command words taken from a variable, a command name
-after a dynamic env argument, a copy from a descriptor that only a surrounding block sends
-to /dev/null, as in { bash a >&2; } 2>/dev/null, and a call behind time inside a { }
-block, as in { time bash a; } >/dev/null, are outside its reach.
+sorted order. Decides each statement's redirections by a fixed allow-list: <, <<, <<- and
+<<< on fd 0, >, >> and >| on fd 2, 2>&1, and 2>&- leave stdout untouched; >, >> and >| on
+fd 1 plus unnumbered &>, &>> and >&word to a target that is not /dev/null send stdout to a
+file; >&2 and 1>&2 pass when the same statement sends fd 2 nowhere to /dev/null; any
+/dev/null output target and every other form, >&- and 1>&- included, are reported on calls
+that run bash, sh or python3 directly, by path basename, through env (accepting only known
+coreutils env options, splitting plain static -S and --split-string values on blanks, and
+failing closed on unknown long options, dynamic values, \\, quotes, $, # or nested -S),
+or inside a redirected subshell, { } block, && or || chain, loop, if or case whose inner
+statement does not send stdout to a file or pipe it. Excludes conditions of if, elif,
+while and until, negated (!) statements, and the left side of || whose right side is a
+single NAME=$? or NAME="$?" assignment. Outside its reach: shell functions, exec,
+command, coproc, other wrapper programs, command words from a variable or with a $'...'
+escape, a target that reaches /dev/null through a variable or another spelling such as
+/dev/stderr, a call behind time inside a redirected construct (block, subshell or if), and
+a block or subshell whose fd 2 alone goes to /dev/null around a call that writes to it.
 """
 
 from __future__ import annotations
@@ -33,17 +37,40 @@ from docstring_coverage_policy import ShellParserUnavailable, parse_shell
 MAX_AST_NODES = 500_000
 MAX_WALK_ENTRIES = 50_000
 INTERPRETERS = frozenset({"bash", "sh", "python3"})
-INPUT_REDIR_OPS = frozenset({"<", "<>", "<&"})
-FILE_REDIR_OPS = frozenset({">", ">>", ">|", "<>", "<"})
-BOTH_REDIR_OPS = frozenset({"&>", "&>>"})
-DUP_REDIR_OPS = frozenset({">&", "<&"})
-REDIR_OPS = FILE_REDIR_OPS | BOTH_REDIR_OPS | DUP_REDIR_OPS
+UNTOUCHED_INPUT_REDIRS = frozenset(
+    (op, fd) for op in ("<", "<<", "<<-", "<<<") for fd in (None, "0")
+)
+STDERR_OUT_REDIRS = frozenset((op, "2") for op in (">", ">>", ">|"))
+STDOUT_FILE_REDIRS = frozenset(
+    {("&>", None), ("&>>", None)}
+    | {(op, fd) for op in (">", ">>", ">|") for fd in (None, "1")}
+)
+DUP_FD_RE = re.compile(r"[0-9]+-?")
 DBL_QUOTE_ESCAPES = frozenset({"$", "`", '"', "\\"})
 ENV_SHORT_VALUE_CHARS = frozenset({"u", "C", "a"})
-ENV_LONG_VALUE_OPTS = frozenset({"--unset", "--chdir", "--argv0"})
+ENV_LONG_VALUE_OPTS = frozenset({"--argv0", "--chdir", "--env0-from", "--unset"})
+ENV_LONG_SIGNAL_OPTS = frozenset({"--block-signal", "--default-signal", "--ignore-signal"})
+ENV_LONG_FLAG_OPTS = frozenset(
+    {
+        "--debug", "--help", "--ignore-environment",
+        "--list-signal-handling", "--null", "--version",
+    }
+)
+ENV_LONG_EQ_OPTS = ENV_LONG_VALUE_OPTS | ENV_LONG_SIGNAL_OPTS
+ENV_LONG_BARE_OPTS = ENV_LONG_SIGNAL_OPTS | ENV_LONG_FLAG_OPTS
 ENV_SPLIT_UNSAFE_CHARS = frozenset({"\\", "'", '"', "$", "#"})
 ASCII_BLANKS_RE = re.compile(r"[^ \t\n\r\f\v]+")
+COMPOUND_STMTS_KEY = {
+    "Subshell": "Stmts",
+    "Block": "Stmts",
+    "WhileClause": "Do",
+    "ForClause": "Do",
+}
 FINDING_MESSAGE = "interpreter stdout discarded to /dev/null; use expect_success"
+UNSUPPORTED_REDIR_MESSAGE = (
+    "unsupported redirection on an interpreter call; use expect_success or a plain form"
+)
+REFUSED_MESSAGES = frozenset({FINDING_MESSAGE, UNSUPPORTED_REDIR_MESSAGE})
 
 
 class PolicyError(RuntimeError):
@@ -51,10 +78,11 @@ class PolicyError(RuntimeError):
 
 
 class Finding(NamedTuple):
-    """One discarded-stdout finding at a 1-based line in a shell test file."""
+    """One discarded-stdout or unsupported-redirection finding at a 1-based line."""
 
     path: str
     line: int
+    message: str = FINDING_MESSAGE
 
 
 class _Budget:
@@ -88,24 +116,17 @@ def _unescape_lit(raw: str, in_dbl: bool) -> str:
             idx += 1
             continue
         nxt = raw[idx + 1]
-        if nxt == "\n":
-            idx += 2
-        elif not in_dbl or nxt in DBL_QUOTE_ESCAPES:
-            out.append(nxt)
-            idx += 2
-        else:
+        if in_dbl and nxt not in DBL_QUOTE_ESCAPES:
             out.append("\\")
-            out.append(nxt)
-            idx += 2
+        out.append(nxt)
+        idx += 2
     return "".join(out)
 
 
 def _word_value(word: dict[str, Any], budget: _Budget) -> tuple[str, str | None]:
     """Extract (static_prefix, full_static_value_or_None) from a shfmt Word dict."""
     chunks: list[str] = []
-    stack: list[tuple[dict[str, Any], bool]] = [
-        (part, False) for part in reversed(word.get("Parts", ()))
-    ]
+    stack = [(part, False) for part in reversed(word.get("Parts", ()))]
     for _ in range(MAX_AST_NODES + 1):
         if not stack:
             break
@@ -117,8 +138,7 @@ def _word_value(word: dict[str, Any], budget: _Budget) -> tuple[str, str | None]
         elif kind == "SglQuoted":
             raw = str(part.get("Value", ""))
             if part.get("Dollar") and "\\" in raw:
-                chunks.append(raw.partition("\\")[0])
-                return "".join(chunks), None
+                return "".join([*chunks, raw.partition("\\")[0]]), None
             chunks.append(raw)
         elif kind == "DblQuoted":
             stack.extend((sub, True) for sub in reversed(part.get("Parts", ())))
@@ -128,72 +148,46 @@ def _word_value(word: dict[str, Any], budget: _Budget) -> tuple[str, str | None]
     return text, text
 
 
-def _ascii_fd(text: str) -> int | None:
-    """Parse a non-negative ASCII descriptor number, or return None."""
-    return int(text) if text.isascii() and text.isdigit() else None
+def _classify_dup_redir(raw_fd: str | None, target: str | None) -> str:
+    """Classify one >& redirection into a state tag or finding message."""
+    if raw_fd == "2" and target in {"1", "-"}:
+        return "untouched"
+    if raw_fd not in {None, "1"} or target is None:
+        return UNSUPPORTED_REDIR_MESSAGE
+    if target == "2":
+        return "copy_fd2"
+    if raw_fd is None and target != "-" and not DUP_FD_RE.fullmatch(target):
+        return FINDING_MESSAGE if target == "/dev/null" else "elsewhere"
+    return UNSUPPORTED_REDIR_MESSAGE
 
 
-def _dest_for_path(target: str | None) -> str:
-    """Return 'null' when target is /dev/null, otherwise 'other'."""
-    return "null" if target == "/dev/null" else "other"
+def _classify_redir(redir: dict[str, Any], budget: _Budget) -> str:
+    """Classify one shfmt Redir node into a state tag or finding message."""
+    key = (str(redir.get("Op", "")), redir.get("N", {}).get("Value"))
+    if key in UNTOUCHED_INPUT_REDIRS:
+        return "untouched"
+    _prefix, target = _word_value(redir["Word"], budget)
+    if key in STDERR_OUT_REDIRS:
+        return "fd2_null" if target == "/dev/null" else "untouched"
+    if key in STDOUT_FILE_REDIRS:
+        return FINDING_MESSAGE if target == "/dev/null" else "elsewhere"
+    if key[0] == ">&":
+        return _classify_dup_redir(key[1], target)
+    return UNSUPPORTED_REDIR_MESSAGE
 
 
-def _apply_dup_redir(
-    fds: dict[int, int | str],
-    op: str,
-    explicit_fd: bool,
-    dst_fd: int,
-    target: str | None,
-) -> None:
-    """Update descriptor destinations in fds for one >& or <& redirection."""
-    if target is None or target == "-":
-        fds[dst_fd] = "other"
-        return
-    move = target.endswith("-")
-    src_fd = _ascii_fd(target[:-1] if move else target)
-    if src_fd is not None:
-        fds[dst_fd] = fds.get(src_fd, src_fd)
-        if move and src_fd != dst_fd:
-            fds[src_fd] = "other"
-        return
-    if op == ">&" and not explicit_fd:
-        dest = _dest_for_path(target)
-        fds[1] = dest
-        fds[2] = dest
-        return
-    fds[dst_fd] = "other"
-
-
-def _stdout_redirect(
-    redirs: list[dict[str, Any]], budget: _Budget
-) -> bool | None:
-    """Return True if fd 1 ends at /dev/null, False if elsewhere, None if untouched."""
-    fds: dict[int, int | str] = {}
+def _stdout_redirect(redirs: list[dict[str, Any]], budget: _Budget) -> str | bool | None:
+    """Return a finding message if refused, False if stdout goes to a file, or None."""
+    tags: set[str] = set()
     for redir in redirs[: MAX_AST_NODES + 1]:
         budget.step()
-        op = str(redir.get("Op", ""))
-        if op not in REDIR_OPS:
-            continue
-        fd_node = redir.get("N")
-        dst_fd = 0 if op in INPUT_REDIR_OPS else 1
-        if fd_node is not None:
-            parsed_fd = _ascii_fd(str(fd_node.get("Value", "")))
-            if parsed_fd is None:
-                continue
-            dst_fd = parsed_fd
-        _prefix, target = _word_value(redir["Word"], budget)
-        if op in BOTH_REDIR_OPS:
-            dest = _dest_for_path(target)
-            fds[1] = dest
-            fds[2] = dest
-        elif op in FILE_REDIR_OPS:
-            fds[dst_fd] = _dest_for_path(target)
-        else:
-            _apply_dup_redir(fds, op, fd_node is not None, dst_fd, target)
-    final = fds.get(1, 1)
-    if final == 1:
-        return None
-    return final == "null"
+        tag = _classify_redir(redir, budget)
+        if tag in REFUSED_MESSAGES:
+            return tag
+        tags.add(tag)
+    if "copy_fd2" in tags:
+        return FINDING_MESSAGE if "fd2_null" in tags else None  # an outer redirect may own fd 2
+    return False if "elsewhere" in tags else None
 
 
 def _command_name(exact: str | None) -> str:
@@ -203,20 +197,25 @@ def _command_name(exact: str | None) -> str:
 
 def _step_long_env_option(
     prefix: str, exact: str | None
-) -> tuple[int, bool, str | None]:
-    """Return (extra_words, is_split, inline_split) for a --long env option."""
+) -> tuple[int | None, bool, str | None]:
+    """Return (extra_words_or_None, is_split, inline_split) for a --long env option."""
     if exact == "--split-string":
         return 1, True, None
     if prefix.startswith("--split-string="):
         val = None if exact is None else exact.removeprefix("--split-string=")
         return 0, True, val
-    return int(exact in ENV_LONG_VALUE_OPTS), False, None
+    if "=" in prefix:
+        ok = prefix.partition("=")[0] in ENV_LONG_EQ_OPTS
+        return (0 if ok else None), False, None
+    if exact in ENV_LONG_VALUE_OPTS:
+        return 1, False, None
+    return (0 if exact in ENV_LONG_BARE_OPTS else None), False, None
 
 
 def _step_env_option(
     prefix: str, exact: str | None
-) -> tuple[int, bool, str | None]:
-    """Return (extra_words, is_split, inline_split) for one env option word."""
+) -> tuple[int | None, bool, str | None]:
+    """Return (extra_words_or_None, is_split, inline_split) for one env option word."""
     if prefix.startswith("--"):
         return _step_long_env_option(prefix, exact)
     for pos, ch in enumerate(prefix[1 : MAX_AST_NODES + 1], start=1):
@@ -240,8 +239,7 @@ def _pop_env_word(
     if isinstance(raw, str):
         budget.step()
         return raw, raw, from_split
-    prefix, exact = _word_value(raw, budget)
-    return prefix, exact, from_split
+    return (*_word_value(raw, budget), from_split)
 
 
 def _push_split_words(
@@ -274,6 +272,8 @@ def _consume_env_option(
     if exact in {"--", "-"}:
         return False, False
     extra, is_split, inline_split = _step_env_option(prefix, exact)
+    if extra is None:
+        return True, True
     if is_split:
         if from_split:
             return True, True
@@ -285,19 +285,15 @@ def _consume_env_option(
 
 
 def _env_runs_interpreter(args: list[dict[str, Any]], budget: _Budget) -> bool:
-    """Return whether arguments after env invoke bash, sh, python3, or unsafe -S."""
-    pending: list[tuple[dict[str, Any] | str, bool]] = [
-        (arg, False) for arg in reversed(args)
-    ]
+    """Return whether arguments after env invoke bash, sh, python3, or unsafe options."""
+    pending: list[tuple[dict[str, Any] | str, bool]] = [(arg, False) for arg in reversed(args)]
     in_opts = True
     for _ in range(MAX_AST_NODES + 1):
         if not pending:
             break
         prefix, exact, from_split = _pop_env_word(pending, budget)
         if in_opts and prefix.startswith("-"):
-            in_opts, report = _consume_env_option(
-                prefix, exact, from_split, pending, budget
-            )
+            in_opts, report = _consume_env_option(prefix, exact, from_split, pending, budget)
             if report:
                 return True
             continue
@@ -353,16 +349,14 @@ def _expand_compound_cmd(
     budget: _Budget,
 ) -> None:
     """Push child statements of a compound command that inherit its stdout."""
-    kind = cmd.get("Type")
-    if kind in {"Subshell", "Block"}:
-        _push_inner_stmts(stack, cmd.get("Stmts", ()))
+    kind = str(cmd.get("Type", ""))
+    if kind in COMPOUND_STMTS_KEY:
+        _push_inner_stmts(stack, cmd.get(COMPOUND_STMTS_KEY[kind], ()))
     elif kind == "BinaryCmd":
         op = cmd.get("Op")
         stack.append(("stmt", cmd["Y"]))
         if op == "&&" or (op == "||" and not _is_status_assign(cmd["Y"], budget)):
             stack.append(("stmt", cmd["X"]))
-    elif kind in {"WhileClause", "ForClause"}:
-        _push_inner_stmts(stack, cmd.get("Do", ()))
     elif kind == "CaseClause":
         for item in reversed(cmd.get("Items", ())):
             _push_inner_stmts(stack, item.get("Stmts", ()))
@@ -424,12 +418,10 @@ def scan_tree(path: str, tree: dict[str, Any]) -> list[Finding]:
         node, exempt = stack.pop()
         if node.get("Negated"):
             exempt = True
-        if (
-            not exempt
-            and _stdout_redirect(node.get("Redirs", ()), budget) is True
-            and _cmd_runs_interpreter(node.get("Cmd", {}), budget)
-        ):
-            findings.append(Finding(path, int(node["Position"]["Line"])))
+        if not exempt:
+            msg = _stdout_redirect(node.get("Redirs", ()), budget)
+            if isinstance(msg, str) and _cmd_runs_interpreter(node.get("Cmd", {}), budget):
+                findings.append(Finding(path, int(node["Position"]["Line"]), msg))
         _push_ast_children(node, exempt, stack, budget)
     findings.sort(key=lambda item: item.line)
     return findings
@@ -456,10 +448,7 @@ def check_paths(paths: list[str]) -> list[Finding]:
     """Check every path in paths, failing closed when no files are given."""
     if not paths:
         raise PolicyError("no test files supplied")
-    findings: list[Finding] = []
-    for raw_path in paths:
-        findings.extend(check_file(raw_path))
-    return findings
+    return [finding for raw_path in paths for finding in check_file(raw_path)]
 
 
 def repository_root() -> Path:
@@ -473,9 +462,7 @@ def _raise_walk_error(err: OSError) -> NoReturn:
     raise PolicyError(f"unreadable directory {target}: {err}") from err
 
 
-def _collect_dir_tests(
-    dirpath: str, filenames: list[str], budget: _Budget
-) -> list[str]:
+def _collect_dir_tests(dirpath: str, filenames: list[str], budget: _Budget) -> list[str]:
     """Return regular non-symlink *_test.sh paths in dirpath within budget."""
     base = Path(dirpath)
     matched: list[str] = []
@@ -484,7 +471,11 @@ def _collect_dir_tests(
         if not name.endswith("_test.sh"):
             continue
         path = base / name
-        if path.is_file() and not path.is_symlink():
+        try:
+            mode = path.lstat().st_mode
+        except OSError as err:
+            raise PolicyError(f"unreadable test file {path}: {err}") from err
+        if stat.S_ISREG(mode):
             matched.append(str(path))
     return matched
 
@@ -493,23 +484,19 @@ def default_test_files(root: Path) -> list[str]:
     """List sorted regular *_test.sh paths at any depth below root/scripts."""
     scripts_dir = root / "scripts"
     try:
-        st = scripts_dir.lstat()
+        if stat.S_ISLNK(scripts_dir.lstat().st_mode):
+            return []
     except FileNotFoundError:
         return []
     except OSError as err:
         _raise_walk_error(err)
-    if stat.S_ISLNK(st.st_mode):
-        return []
-    walk_budget = _Budget(
-        MAX_WALK_ENTRIES, f"scripts tree exceeds {MAX_WALK_ENTRIES} entries"
-    )
+    walk_budget = _Budget(MAX_WALK_ENTRIES, f"scripts tree exceeds {MAX_WALK_ENTRIES} entries")
     found: list[str] = []
     walker = os.walk(scripts_dir, onerror=_raise_walk_error, followlinks=False)
     for dirpath, _dirnames, filenames in itertools.islice(walker, MAX_WALK_ENTRIES + 1):
         walk_budget.step()
         found.extend(_collect_dir_tests(dirpath, filenames, walk_budget))
-    found.sort()
-    return found
+    return sorted(found)
 
 
 def main() -> int:
@@ -521,7 +508,7 @@ def main() -> int:
         print(f"discarded-stdout-policy: {err}", file=sys.stderr)
         return 3
     for finding in findings:
-        print(f"{finding.path}:{finding.line}: {FINDING_MESSAGE}")
+        print(f"{finding.path}:{finding.line}: {finding.message}")
     return 1 if findings else 0
 
 

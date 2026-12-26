@@ -128,7 +128,7 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("accept", 0, "subshell-pipe-into-grep", "#!/usr/bin/env bash\n(bash a | grep x) >/dev/null"),
     ("accept", 0, "file-redir-then-grep", '#!/usr/bin/env bash\nbash a >"$o"; grep x "$o" >/dev/null'),
     ("accept", 0, "saved-status-then-echo", "#!/usr/bin/env bash\nbash a >/dev/null || status=$?; echo x"),
-    ("accept", 0, "redir-overridden-to-file", "#!/usr/bin/env bash\nbash a >/dev/null >file"),
+    ("report", 2, "redir-overridden-to-file", "#!/usr/bin/env bash\nbash a >/dev/null >file"),
     ("accept", 0, "dynamic-devnull-suffix", '#!/usr/bin/env bash\nbash a >/dev/null"$ext"'),
     ("accept", 0, "env-no-command", "#!/usr/bin/env bash\nenv -u X >/dev/null"),
     ("accept", 0, "env-post-assign-dash", "#!/usr/bin/env bash\nenv FOO=1 -S >/dev/null"),
@@ -143,45 +143,46 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("accept", 0, "heredoc-unquoted-text", "#!/usr/bin/env bash\ncat <<EOF\nbash a >/dev/null\nEOF"),
     ("accept", 0, "heredoc-unquoted-cmdsubst", "#!/usr/bin/env bash\ncat <<EOF\n$(bash a >/dev/null)\nEOF"),
     ("report", 2, "dup-1to1-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&1"),
-    ("accept", 0, "dup-1to1-alone", "#!/usr/bin/env bash\nbash a 1>&1"),
+    ("report", 2, "dup-1to1-alone", "#!/usr/bin/env bash\nbash a 1>&1"),
     ("report", 2, "block-inner-1to1-inherits-null", "#!/usr/bin/env bash\n{ bash a 1>&1; } >/dev/null"),
     ("report", 2, "dup-stdout-from-null-stderr", "#!/usr/bin/env bash\nbash a 2>/dev/null >&2"),
     ("accept", 0, "dup-1to2-alone", "#!/usr/bin/env bash\nbash a 1>&2"),
-    ("accept", 0, "dup-1to2-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&2"),
-    ("accept", 0, "block-inner-1to2-escapes-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null"),
-    ("accept", 0, "dup-roundtrip-3-alone", "#!/usr/bin/env bash\nbash a 3>&1 1>&3"),
+    ("report", 2, "dup-1to2-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&2"),
+    ("report", 2, "block-inner-1to2-in-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null"),
+    ("report", 2, "block-inner-1to2-both-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null 2>&1"),
+    ("report", 2, "dup-roundtrip-3-alone", "#!/usr/bin/env bash\nbash a 3>&1 1>&3"),
     ("report", 2, "block-inner-roundtrip-3-inherits-null", "#!/usr/bin/env bash\n{ bash a 3>&1 1>&3; } >/dev/null"),
-    ("accept", 0, "dup-saved-stdout-restored", "#!/usr/bin/env bash\nbash a 3>&1 >/dev/null 1>&3"),
+    ("report", 2, "dup-saved-stdout-restored", "#!/usr/bin/env bash\nbash a 3>&1 >/dev/null 1>&3"),
     ("report", 2, "dup-from-fd3-null", "#!/usr/bin/env bash\nbash a 3>/dev/null 1>&3"),
     ("report", 2, "amp-redir-sets-fd2-null", "#!/usr/bin/env bash\nbash a &>/dev/null 1>&2"),
-    ("accept", 0, "amp-redir-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null &>file 1>&2"),
+    ("report", 2, "amp-redir-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null &>file 1>&2"),
     ("report", 2, "amp-append-sets-fd2-null", "#!/usr/bin/env bash\nbash a &>>/dev/null 1>&2"),
-    ("accept", 0, "amp-append-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null &>>file 1>&2"),
+    ("report", 2, "amp-append-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null &>>file 1>&2"),
     ("report", 2, "dup-word-sets-fd2-null", "#!/usr/bin/env bash\nbash a >&/dev/null 1>&2"),
-    ("accept", 0, "dup-word-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null >&file 1>&2"),
+    ("report", 2, "dup-word-sets-fd2-file", "#!/usr/bin/env bash\nbash a 2>/dev/null >&file 1>&2"),
     ("report", 2, "append-fd2-null-copied", "#!/usr/bin/env bash\nbash a 2>>/dev/null 1>&2"),
-    ("accept", 0, "append-overrides-null", "#!/usr/bin/env bash\nbash a >/dev/null >>file"),
+    ("report", 2, "append-overrides-null", "#!/usr/bin/env bash\nbash a >/dev/null >>file"),
     ("report", 2, "clobber-fd2-null-copied", "#!/usr/bin/env bash\nbash a 2>|/dev/null 1>&2"),
-    ("accept", 0, "clobber-overrides-null", "#!/usr/bin/env bash\nbash a >/dev/null >|file"),
+    ("report", 2, "clobber-overrides-null", "#!/usr/bin/env bash\nbash a >/dev/null >|file"),
     ("report", 2, "rw-explicit-fd1-null", "#!/usr/bin/env bash\nbash a 1<>/dev/null"),
-    ("accept", 0, "rw-default-fd0-null", "#!/usr/bin/env bash\nbash a <>/dev/null"),
+    ("report", 2, "rw-default-fd0-null", "#!/usr/bin/env bash\nbash a <>/dev/null"),
     ("report", 2, "in-explicit-fd1-null", "#!/usr/bin/env bash\nbash a 1</dev/null"),
-    ("accept", 0, "in-explicit-fd1-file", "#!/usr/bin/env bash\nbash a >/dev/null 1<file"),
+    ("report", 2, "in-explicit-fd1-file", "#!/usr/bin/env bash\nbash a >/dev/null 1<file"),
     ("report", 2, "indup-fd1-from-null-stdin", "#!/usr/bin/env bash\nbash a </dev/null 1<&0"),
-    ("accept", 0, "indup-fd1-from-inherited-stdin", "#!/usr/bin/env bash\nbash a >/dev/null 1<&0"),
+    ("report", 2, "indup-fd1-from-inherited-stdin", "#!/usr/bin/env bash\nbash a >/dev/null 1<&0"),
     ("report", 2, "indup-default-fd0-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null <&0"),
     ("report", 2, "move-fd3-null-to-stdout", "#!/usr/bin/env bash\nbash a 3>/dev/null >&3-"),
-    ("accept", 0, "move-fd3-saved-stdout-restored", "#!/usr/bin/env bash\nbash a 3>&1 >/dev/null 1>&3-"),
-    ("accept", 0, "move-closes-source-fd3", "#!/usr/bin/env bash\nbash a 3>/dev/null 2>&3- 1>&3"),
+    ("report", 2, "move-fd3-saved-stdout-restored", "#!/usr/bin/env bash\nbash a 3>&1 >/dev/null 1>&3-"),
+    ("report", 2, "move-closes-source-fd3", "#!/usr/bin/env bash\nbash a 3>/dev/null 2>&3- 1>&3"),
     ("report", 2, "inmove-fd3-null-to-stdout", "#!/usr/bin/env bash\nbash a 3>/dev/null 1<&3-"),
-    ("accept", 0, "close-stdout-after-null", "#!/usr/bin/env bash\nbash a >/dev/null >&-"),
+    ("report", 2, "close-stdout-after-null", "#!/usr/bin/env bash\nbash a >/dev/null >&-"),
     ("report", 2, "close-stderr-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null 2>&-"),
-    ("accept", 0, "inclose-fd1-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1<&-"),
+    ("report", 2, "inclose-fd1-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1<&-"),
     ("report", 2, "inclose-stdin-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null <&-"),
-    ("accept", 0, "dup-dynamic-source-after-null", '#!/usr/bin/env bash\nbash a >/dev/null 1>&"$fd"'),
-    ("accept", 0, "dup-unknown-source-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&unknown"),
+    ("report", 2, "dup-dynamic-source-after-null", '#!/usr/bin/env bash\nbash a >/dev/null 1>&"$fd"'),
+    ("report", 2, "dup-unknown-source-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&unknown"),
     ("report", 2, "dup-dynamic-stderr-then-null", '#!/usr/bin/env bash\nbash a 2>&"$fd" >/dev/null'),
-    ("accept", 0, "named-fd-to-null", "#!/usr/bin/env bash\nbash a {fd}>/dev/null"),
+    ("report", 2, "named-fd-to-null", "#!/usr/bin/env bash\nbash a {fd}>/dev/null"),
     ("report", 2, "named-fd-keeps-null-stdout", "#!/usr/bin/env bash\nbash a >/dev/null {fd}>file"),
     ("report", 2, "unquoted-escaped-cmd", "#!/usr/bin/env bash\n\\bash a >/dev/null"),
     ("report", 2, "unquoted-escaped-devnull", "#!/usr/bin/env bash\nbash a >/dev/nu\\ll"),
@@ -236,6 +237,74 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("report", 2, "env-split-nested-long-sep", "#!/usr/bin/env bash\nenv -S '--split-string true' >/dev/null"),
     ("report", 2, "env-split-nested-long-eq", "#!/usr/bin/env bash\nenv -S '--split-string=true' >/dev/null"),
     ("accept", 0, "env-split-post-cmd-dash-s", "#!/usr/bin/env bash\nenv -S 'true -S bash' >/dev/null"),
+    ("report", 2, "refuse-1-dup-devnull", "#!/usr/bin/env bash\nbash a 1>&/dev/null"),
+    ("report", 2, "refuse-1-dup-quoted-devnull", '#!/usr/bin/env bash\nbash a 1>&"/dev/null"'),
+    ("report", 2, "refuse-2-dup-devnull", "#!/usr/bin/env bash\nbash a 2>&/dev/null"),
+    ("report", 2, "refuse-file-then-1-dup-devnull", "#!/usr/bin/env bash\nbash a >f 1>&/dev/null"),
+    ("report", 2, "refuse-block-dup1-outer-1-dup-devnull", "#!/usr/bin/env bash\n{ bash a >&1; } 1>&/dev/null"),
+    ("report", 2, "refuse-fd3-out-file", "#!/usr/bin/env bash\nbash a 3>f"),
+    ("report", 2, "refuse-fd3-dup-2", "#!/usr/bin/env bash\nbash a 3>&2"),
+    ("report", 2, "refuse-fd1-dup-file", "#!/usr/bin/env bash\nbash a 1>&f"),
+    ("report", 2, "refuse-dyn-dup-unnumbered", '#!/usr/bin/env bash\nbash a >&"$fd"'),
+    ("report", 2, "refuse-dyn-dup-fd1", '#!/usr/bin/env bash\nbash a 1>&"$fd"'),
+    ("report", 2, "refuse-move-unnumbered", "#!/usr/bin/env bash\nbash a >&3-"),
+    ("accept", 0, "non-interp-unsupported-redir", "#!/usr/bin/env bash\ntrue 1>&/dev/null"),
+    ("accept", 0, "allow-in-implicit", "#!/usr/bin/env bash\nbash a <f"),
+    ("accept", 0, "allow-in-fd0", "#!/usr/bin/env bash\nbash a 0</dev/null"),
+    ("accept", 0, "allow-hdoc-implicit", "#!/usr/bin/env bash\nbash a <<'EOF'\nx\nEOF"),
+    ("accept", 0, "allow-hdoc-fd0", "#!/usr/bin/env bash\nbash a 0<<'EOF'\nx\nEOF"),
+    ("accept", 0, "allow-hdoc-dash-implicit", "#!/usr/bin/env bash\nbash a <<-'EOF'\n\tx\n\tEOF"),
+    ("accept", 0, "allow-hdoc-dash-fd0", "#!/usr/bin/env bash\nbash a 0<<-'EOF'\n\tx\n\tEOF"),
+    ("accept", 0, "allow-hstr-implicit", "#!/usr/bin/env bash\nbash a <<<word"),
+    ("accept", 0, "allow-hstr-fd0", "#!/usr/bin/env bash\nbash a 0<<<word"),
+    ("accept", 0, "allow-fd2-out", "#!/usr/bin/env bash\nbash a 2>f"),
+    ("accept", 0, "allow-fd2-append", "#!/usr/bin/env bash\nbash a 2>>/dev/null"),
+    ("accept", 0, "allow-fd2-clobber", "#!/usr/bin/env bash\nbash a 2>|/dev/null"),
+    ("accept", 0, "allow-2to1", "#!/usr/bin/env bash\nbash a 2>&1"),
+    ("accept", 0, "allow-2close", "#!/usr/bin/env bash\nbash a 2>&-"),
+    ("report", 2, "untouched-inherits-outer-null", "#!/usr/bin/env bash\n{ bash a 0<f 2>/dev/null 2>&1 2>&-; } >/dev/null"),
+    ("accept", 0, "allow-out-implicit", "#!/usr/bin/env bash\n{ bash a >f; } >/dev/null"),
+    ("accept", 0, "allow-out-dynamic", '#!/usr/bin/env bash\n{ bash a >"$out"; } >/dev/null'),
+    ("accept", 0, "allow-out-fd1", "#!/usr/bin/env bash\n{ bash a 1>f; } >/dev/null"),
+    ("accept", 0, "allow-append-implicit", "#!/usr/bin/env bash\n{ bash a >>f; } >/dev/null"),
+    ("accept", 0, "allow-append-fd1", "#!/usr/bin/env bash\n{ bash a 1>>f; } >/dev/null"),
+    ("accept", 0, "allow-clobber-implicit", "#!/usr/bin/env bash\n{ bash a >|f; } >/dev/null"),
+    ("accept", 0, "allow-clobber-fd1", "#!/usr/bin/env bash\n{ bash a 1>|f; } >/dev/null"),
+    ("accept", 0, "allow-amp-out", "#!/usr/bin/env bash\n{ bash a &>f; } >/dev/null"),
+    ("accept", 0, "allow-amp-append", "#!/usr/bin/env bash\n{ bash a &>>f; } >/dev/null"),
+    ("accept", 0, "allow-dup-word-leading-digit", "#!/usr/bin/env bash\n{ bash a >&1out; } >/dev/null"),
+    ("accept", 0, "allow-dup-word-trailing-digit", "#!/usr/bin/env bash\n{ bash a >&out1; } >/dev/null"),
+    ("accept", 0, "allow-dup-2", "#!/usr/bin/env bash\nbash a 2>f >&2"),
+    ("report", 2, "refuse-close-implicit", "#!/usr/bin/env bash\nbash a >&-"),
+    ("report", 2, "refuse-close-fd1", "#!/usr/bin/env bash\nbash a 1>&-"),
+    ("report", 2, "refuse-block-close", "#!/usr/bin/env bash\n{ bash a; } >&-"),
+    ("report", 2, "env-unknown-split-abbrev", "#!/usr/bin/env bash\nenv --split 'true' >/dev/null"),
+    ("report", 2, "env-unknown-chd-abbrev", "#!/usr/bin/env bash\nenv --chd /x true >/dev/null"),
+    ("report", 2, "env-unknown-something", "#!/usr/bin/env bash\nenv --something true >/dev/null"),
+    ("report", 2, "env-unknown-something-eq", "#!/usr/bin/env bash\nenv --something=1 true >/dev/null"),
+    ("report", 2, "env-unknown-flag-with-eq", "#!/usr/bin/env bash\nenv --ignore-environment=1 true >/dev/null"),
+    ("report", 2, "env-dynamic-long-opt", '#!/usr/bin/env bash\nenv --"$opt" true >/dev/null'),
+    ("accept", 0, "env-known-unset-sep-consumes-bash", "#!/usr/bin/env bash\nenv --unset bash true >/dev/null"),
+    ("accept", 0, "env-known-unset-eq", "#!/usr/bin/env bash\nenv --unset=bash true >/dev/null"),
+    ("accept", 0, "env-known-chdir-sep-consumes-bash", "#!/usr/bin/env bash\nenv --chdir bash true >/dev/null"),
+    ("accept", 0, "env-known-chdir-eq", "#!/usr/bin/env bash\nenv --chdir=/x true >/dev/null"),
+    ("accept", 0, "env-known-argv0-sep-consumes-bash", "#!/usr/bin/env bash\nenv --argv0 bash true >/dev/null"),
+    ("accept", 0, "env-known-argv0-eq", "#!/usr/bin/env bash\nenv --argv0=bash true >/dev/null"),
+    ("accept", 0, "env-known-env0-sep-consumes-bash", "#!/usr/bin/env bash\nenv --env0-from bash true >/dev/null"),
+    ("accept", 0, "env-known-env0-eq", "#!/usr/bin/env bash\nenv --env0-from=/dev/null true >/dev/null"),
+    ("report", 2, "env-known-env0-sep-reports-interp", "#!/usr/bin/env bash\nenv --env0-from /dev/null bash a >/dev/null"),
+    ("accept", 0, "env-known-block-signal", "#!/usr/bin/env bash\nenv --block-signal true >/dev/null"),
+    ("accept", 0, "env-known-block-signal-eq", "#!/usr/bin/env bash\nenv --block-signal=PIPE true >/dev/null"),
+    ("accept", 0, "env-known-default-signal", "#!/usr/bin/env bash\nenv --default-signal true >/dev/null"),
+    ("accept", 0, "env-known-default-signal-eq", "#!/usr/bin/env bash\nenv --default-signal=PIPE true >/dev/null"),
+    ("accept", 0, "env-known-ignore-signal", "#!/usr/bin/env bash\nenv --ignore-signal true >/dev/null"),
+    ("accept", 0, "env-known-ignore-signal-eq", "#!/usr/bin/env bash\nenv --ignore-signal=PIPE true >/dev/null"),
+    ("accept", 0, "env-known-ignore-env", "#!/usr/bin/env bash\nenv --ignore-environment true >/dev/null"),
+    ("accept", 0, "env-known-null", "#!/usr/bin/env bash\nenv --null true >/dev/null"),
+    ("accept", 0, "env-known-list-signals", "#!/usr/bin/env bash\nenv --list-signal-handling true >/dev/null"),
+    ("accept", 0, "env-known-debug", "#!/usr/bin/env bash\nenv --debug true >/dev/null"),
+    ("accept", 0, "env-known-help", "#!/usr/bin/env bash\nenv --help true >/dev/null"),
+    ("accept", 0, "env-known-version", "#!/usr/bin/env bash\nenv --version true >/dev/null"),
 )
 
 
@@ -382,6 +451,35 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
             ],
         )
 
+    def test_finding_messages_distinguish_null_and_unsupported(self) -> None:
+        """Emit the /dev/null message for /dev/null targets and unsupported message for other refused forms."""
+        planted = self.write_script(
+            "messages_test.sh",
+            "\n".join(
+                [
+                    "#!/usr/bin/env bash",
+                    "bash a >/dev/null >f",
+                    "bash a 2>/dev/null >&2",
+                    "bash a 1>&/dev/null",
+                    "{ bash a; } 3>&1",
+                ]
+            ),
+        )
+        code, out, err = self.run_main([str(planted)])
+        self.assertEqual(code, 1, f"stdout={out!r} stderr={err!r}")
+        self.assertEqual(err, "")
+        null_msg = "interpreter stdout discarded to /dev/null; use expect_success"
+        unsup_msg = "unsupported redirection on an interpreter call; use expect_success or a plain form"
+        self.assertEqual(
+            out.splitlines(),
+            [
+                f"{planted}:2: {null_msg}",
+                f"{planted}:3: {null_msg}",
+                f"{planted}:4: {unsup_msg}",
+                f"{planted}:5: {unsup_msg}",
+            ],
+        )
+
     def test_unreadable_directory_fails_closed(self) -> None:
         """An unreadable directory below scripts/ exits 3 naming unreadable directory."""
         if not hasattr(os, "geteuid") or os.geteuid() == 0:
@@ -399,6 +497,27 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertEqual(out, "")
         self.assertIn("unreadable directory", err)
+
+    def test_unsearchable_directory_fails_closed(self) -> None:
+        """A listable but unsearchable (mode 0444) directory below scripts/ exits 3."""
+        if not hasattr(os, "geteuid") or os.geteuid() == 0:
+            self.skipTest("chmod 0444 does not block root")
+        self.write_script(
+            "scripts/ci/clean_test.sh",
+            "#!/usr/bin/env bash\nexpect_success bash check.sh",
+        )
+        hidden = self.write_script(
+            "scripts/unsearchable/hidden_test.sh",
+            "#!/usr/bin/env bash\nbash check.sh >/dev/null",
+        )
+        locked = hidden.parent
+        locked.chmod(0o444)
+        self.addCleanup(locked.chmod, 0o700)
+        with patch.object(policy, "repository_root", return_value=self.root):
+            code, out, err = self.run_main([])
+        self.assertEqual(code, 3, f"stdout={out!r} stderr={err!r}")
+        self.assertEqual(out, "")
+        self.assertIn("hidden_test.sh", err)
 
     def test_symlinked_test_file_not_reported(self) -> None:
         """Default discovery skips symlinked *_test.sh files and symlinked directories."""
