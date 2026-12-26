@@ -68,7 +68,12 @@ if [[ -n "${FAKE_RUN_COUNT_FILE:-}" ]]; then
 	runs=$((runs + 1))
 	printf '%d\n' "$runs" >"$FAKE_RUN_COUNT_FILE"
 	if ((runs <= ${FAKE_DOWNLOAD_FAILS:-0})); then
-		printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: failed downloading schema: HTTP 503\n' >&2
+		# kubeconform v0.8.0 words a connection failure and an HTTP status differently.
+		if ((runs == 2)); then
+			printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: error while downloading schema at https://example.invalid - received HTTP status 403\n' >&2
+		else
+			printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: failed downloading schema at https://example.invalid: timeout\n' >&2
+		fi
 		exit "${FAKE_EXIT_STATUS:-1}"
 	fi
 fi

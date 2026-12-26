@@ -3,82 +3,94 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-# pre-push: run the strict MkDocs build when pushed paths touch mkdocs.yml or docs/.
-# lefthook leaves deleted files out of {push_files}: only the hosted job checks a push that just deletes pages.
+# pre-push: run the strict MkDocs build on every pushed commit whose mkdocs.yml or docs/ differs from origin/main.
+# Reads Git's ref lines on stdin: lefthook's {push_files} leaves out renamed and deleted pages.
 
 set -euo pipefail
 
-readonly max_paths=4096
+readonly max_refs=4096
+export_root=""
 
 # shellcheck source=scripts/hooks/lib.sh
 . "$(dirname "$0")/lib.sh"
 
-# has_docs_path reports whether any path argument equals mkdocs.yml or lies below docs/.
-has_docs_path() {
-	local arg normalized
-	local path_count=0
-	for arg in "$@"; do
-		((path_count += 1))
-		if (( path_count > max_paths )); then
-			break
+# remove_export deletes the exported copy of the pushed documentation.
+remove_export() {
+	if [[ -n "$export_root" ]]; then
+		rm -rf "$export_root"
+	fi
+}
+
+# docs_changed reports whether mkdocs.yml or docs/ differs between origin/main's merge base and the commit.
+docs_changed() {
+	local oid="$1" base diff_status=0
+	base="$(git merge-base origin/main "$oid" </dev/null)" || fail "git merge-base failed for $oid"
+	git diff --quiet "$base" "$oid" -- mkdocs.yml docs </dev/null || diff_status=$?
+	if ((diff_status > 1)); then
+		fail "git diff failed with exit code $diff_status for $oid"
+	fi
+	((diff_status == 1))
+}
+
+# pushed_docs_commits prints the pushed commits from stdin that change the documentation.
+pushed_docs_commits() {
+	local line oid ref_count=0
+	local -a fields=()
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		((ref_count += 1))
+		if ((ref_count > max_refs)); then
+			fail "pre-push ref count exceeds $max_refs"
 		fi
-		# Windows Git passes backslash-separated paths in hook arguments.
-		normalized="${arg//\\//}"
-		case "$normalized" in
-			mkdocs.yml | docs/*)
-				return 0
-				;;
-		esac
+		IFS=$' \t' read -r -a fields <<<"${line%$'\r'}"
+		if ((${#fields[@]} != 4)); then
+			fail "malformed pre-push line (expected 4 fields, got ${#fields[@]})"
+		fi
+		oid="${fields[1]}"
+		if [[ ! "$oid" =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]]; then
+			fail "invalid local oid: $oid"
+		fi
+		if [[ ! "$oid" =~ ^0+$ ]] && docs_changed "$oid"; then
+			printf '%s\n' "$oid"
+		fi
 	done
-	return 1
 }
 
-# check_clean_docs fails when mkdocs.yml or docs/ differs from HEAD or holds untracked files.
-check_clean_docs() {
-	local root="$1"
-	local diff_status=0
-	git -C "$root" diff --quiet HEAD -- mkdocs.yml docs || diff_status=$?
-	if (( diff_status == 1 )); then
-		fail "docs/ or mkdocs.yml differs from HEAD; commit or stash changes before pushing"
-	elif (( diff_status != 0 )); then
-		fail "git diff HEAD failed with exit code $diff_status"
-	fi
-	local untracked=''
-	untracked="$(git -C "$root" ls-files --others --exclude-standard -- docs mkdocs.yml)" ||
-		fail "git ls-files failed"
-	if [[ -n "$untracked" ]]; then
-		local first_untracked="${untracked%%$'\n'*}"
-		if [[ "$first_untracked" == mkdocs.yml ]]; then
-			fail "mkdocs.yml is untracked (differs from HEAD)"
-		fi
-		fail "docs/ holds untracked file(s) not in HEAD: $first_untracked"
-	fi
+# build_commit runs the strict MkDocs build on the documentation stored in one commit.
+build_commit() {
+	local oid="$1" build_script="$2" tree="$export_root/$1"
+	mkdir -p "$tree"
+	git archive --format=tar "$oid" -- mkdocs.yml docs </dev/null | tar -xf - -C "$tree" ||
+		fail "cannot export mkdocs.yml and docs/ from $oid"
+	bash "$build_script" --root "$tree" </dev/null || fail "strict MkDocs build failed for $oid"
 }
 
-# main validates pushed paths and runs the strict MkDocs build when docs changed.
+# main selects the pushed commits that change the documentation and builds each one once.
 main() {
-	if [[ "${1:-}" != "--pushed" ]]; then
-		fail "usage: ${0##*/} --pushed [PATH...]"
+	if (($# != 0)); then
+		fail "usage: ${0##*/} < pre-push ref lines"
 	fi
-	shift
-
-	local root
-	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" ||
-		fail "cannot resolve repository root"
-
-	if (( $# > max_paths )); then
-		note "pushed path count exceeds $max_paths ($#); building docs anyway"
-	else
-		has_docs_path "$@" || skip "no changed docs files"
+	local script_dir commits oid
+	script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || fail "cannot resolve script directory"
+	if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+		skip "origin/main not found; hosted MkDocs job stays authoritative"
 	fi
-
-	check_clean_docs "$root"
-
+	commits="$(pushed_docs_commits)" || exit 1
+	if [[ -z "$commits" ]]; then
+		skip "no pushed commit changes the docs"
+	fi
 	if ! docker_available; then
 		skip "docker is not available; hosted MkDocs job stays authoritative"
 	fi
-
-	bash "$root/scripts/ci/mkdocs-build.sh" --root "$root"
+	if [[ -n "${DOCKER_BIN:-}" ]]; then
+		# mkdocs-build.sh needs a path, docker_available also accepts a bare name.
+		DOCKER_BIN="$(command -v "$DOCKER_BIN")" || fail "cannot resolve DOCKER_BIN"
+		export DOCKER_BIN
+	fi
+	trap remove_export EXIT
+	export_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-mkdocs-push.XXXXXX")" || fail "cannot create a temporary directory"
+	while IFS= read -r oid; do
+		build_commit "$oid" "$script_dir/../ci/mkdocs-build.sh"
+	done < <(sort -u <<<"$commits")
 }
 
 main "$@"

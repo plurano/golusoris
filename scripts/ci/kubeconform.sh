@@ -150,7 +150,7 @@ run_validator() {
 		if [[ -s "$attempt_log" && -n "$(tail -c 1 "$attempt_log")" ]]; then
 			printf '\n' >&2
 		fi
-		if ((attempt < max_attempts)) && grep -Fq 'failed downloading schema' "$attempt_log"; then
+		if ((attempt < max_attempts)) && grep -Eq '(failed|error while) downloading schema' "$attempt_log"; then
 			printf '::warning::kubeconform attempt %d/%d failed downloading schema (exit %d); retrying in %ds\n' \
 				"$attempt" "$max_attempts" "$status" "$delay" >&2
 			if ((delay > 0)); then

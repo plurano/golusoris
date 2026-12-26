@@ -36,16 +36,20 @@ case "${1:-}" in
 			printf 'synthetic MkDocs build failure\n' >&2
 			exit 9
 		fi
-		site_mount=""
+		site_mount="" docs_mount=""
 		previous=""
 		for arg in "$@"; do
 			if [[ "$previous" == -v && "$arg" == *:/site ]]; then
 				site_mount="${arg%:/site}"
-				break
+			elif [[ "$previous" == -v && "$arg" == *:/docs:ro ]]; then
+				docs_mount="${arg%:/docs:ro}"
 			fi
 			previous="$arg"
 		done
-		[[ -n "$site_mount" ]]
+		[[ -n "$site_mount" && -n "$docs_mount" ]]
+		if [[ -n "${FAKE_DOCKER_COPY:-}" ]]; then
+			cp -R "$docs_mount/docs" "$FAKE_DOCKER_COPY"
+		fi
 		printf '<html></html>\n' >"$site_mount/index.html"
 		exit 0
 		;;
@@ -67,62 +71,55 @@ commit_all() {
 		commit -q -m "$message"
 }
 
-# new_repo initializes a clean git repository fixture with MkDocs config, docs, and hook.
+# new_repo initializes a fixture repository with the hook, its build script and a known origin/main.
 new_repo() {
-	local name="$1"
-	local root="$suite_root/$name"
+	local root="$suite_root/$1"
 	mkdir -p "$root/scripts/ci" "$root/scripts/hooks" "$root/tools" "$root/docs"
-	install -m 0755 "$repo_root/scripts/ci/mkdocs-build.sh" \
-		"$root/scripts/ci/mkdocs-build.sh"
-	install -m 0755 "$repo_root/scripts/hooks/mkdocs.sh" \
-		"$root/scripts/hooks/mkdocs.sh"
-	install -m 0644 "$repo_root/scripts/hooks/lib.sh" \
-		"$root/scripts/hooks/lib.sh"
-	install -m 0644 "$repo_root/tools/tool-versions.env" \
-		"$root/tools/tool-versions.env"
-	cat >"$root/mkdocs.yml" <<'EOF'
-site_name: Hook fixture
-theme:
-  name: material
-nav:
-  - Home: index.md
-EOF
+	install -m 0755 "$repo_root/scripts/ci/mkdocs-build.sh" "$root/scripts/ci/mkdocs-build.sh"
+	install -m 0755 "$repo_root/scripts/hooks/mkdocs.sh" "$root/scripts/hooks/mkdocs.sh"
+	install -m 0644 "$repo_root/scripts/hooks/lib.sh" "$root/scripts/hooks/lib.sh"
+	install -m 0644 "$repo_root/tools/tool-versions.env" "$root/tools/tool-versions.env"
+	printf 'site_name: Hook fixture\nnav:\n  - Home: index.md\n' >"$root/mkdocs.yml"
 	printf '# Home\n' >"$root/docs/index.md"
+	printf '# Guide\n\nA page long enough for Git to see a move as a rename.\n' >"$root/docs/guide.md"
 	printf 'package main\n' >"$root/main.go"
-	printf '%s\n' '.workingdir/' '*.ignored' >"$root/.gitignore"
-	git -C "$root" init -q --template=
+	git -C "$root" init -q --template= -b main
 	commit_all "$root" "initial fixture"
+	git -C "$root" update-ref refs/remotes/origin/main HEAD
 	printf '%s\n' "$root"
 }
 
-# run_hook invokes scripts/hooks/mkdocs.sh inside a fixture repository.
-run_hook() {
-	local target_root="$1"
-	shift
-	(
-		cd "$target_root"
-		bash scripts/hooks/mkdocs.sh "$@"
-	)
+readonly zero_oid=0000000000000000000000000000000000000000
+
+# ref_line prints the line Git gives a pre-push hook for one pushed branch.
+ref_line() {
+	printf 'refs/heads/%s %s refs/heads/%s %s\n' "$1" "$(git -C "$work" rev-parse "$1")" "$1" "$zero_oid"
 }
 
-# assert_single_build checks that fake docker ran info once and mkdocs strict build once.
-assert_single_build() {
-	local log_file="$1"
-	local label="$2"
-	if [[ ! -f "$log_file" ]]; then
-		printf '%s: expected docker calls in %s, found none\n' "$label" "$log_file" >&2
+# run_hook feeds text as the pre-push ref lines to the hook inside the fixture.
+run_hook() {
+	local input="$1"
+	shift
+	(cd "$work" && printf '%s' "$input" | bash scripts/hooks/mkdocs.sh "$@")
+}
+
+# hook_expecting runs the hook on ref lines and checks its status, its output and the number of docs builds.
+hook_expecting() {
+	local label="$1" want_status="$2" want_text="$3" want_builds="$4" input="$5"
+	local status=0 out builds=0
+	rm -f "$fake_log"
+	out="$(run_hook "$input" 2>&1)" || status=$?
+	if [[ -f "$fake_log" ]]; then
+		builds="$(awk '/^run / { n++ } END { print n + 0 }' "$fake_log")"
+	fi
+	if [[ "$status" != "$want_status" || "$builds" != "$want_builds" || "$out" != *"$want_text"* ]]; then
+		printf '%s: want status %s, %s build(s) and %q; got status %s, %s build(s): %s\n' \
+			"$label" "$want_status" "$want_builds" "$want_text" "$status" "$builds" "$out" >&2
 		exit 1
 	fi
-	local total_calls run_calls
-	total_calls="$(wc -l <"$log_file" | tr -d '[:space:]')"
-	run_calls="$(grep -c '^run ' "$log_file")"
-	if [[ "$total_calls" != "2" || "$run_calls" != "1" ]]; then
-		printf '%s: expected 1 info and 1 run call (got total=%s, run=%s): %s\n' \
-			"$label" "$total_calls" "$run_calls" "$(cat "$log_file")" >&2
-		exit 1
-	fi
-	if ! grep -Fq 'build --strict --config-file /docs/mkdocs.yml --site-dir /site' "$log_file"; then
-		printf '%s: missing strict MkDocs build command in: %s\n' "$label" "$(cat "$log_file")" >&2
+	if ((builds > 0)) &&
+		! grep -Fq 'build --strict --config-file /docs/mkdocs.yml --site-dir /site' "$fake_log"; then
+		printf '%s: missing strict MkDocs build command in: %s\n' "$label" "$(cat "$fake_log")" >&2
 		exit 1
 	fi
 }
@@ -132,228 +129,114 @@ write_fake_docker "$fake_docker"
 fake_log="$suite_root/docker.log"
 export FAKE_DOCKER_LOG="$fake_log"
 export DOCKER_BIN="$fake_docker"
+readonly passed='strict build passed' failed='strict MkDocs build failed'
+work="$(new_repo work)"
 
-# 1. No docs path skips without a docker call.
-skip_root="$(new_repo no-docs)"
-rm -f "$fake_log"
-status=0
-out="$(run_hook "$skip_root" --pushed main.go README.md docs-other/note.md 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'skip:'* ]]; then
-	printf 'expected skip on non-docs paths (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-if [[ -e "$fake_log" ]]; then
-	printf 'expected zero docker calls when skipping non-docs paths, got: %s\n' "$(cat "$fake_log")" >&2
-	exit 1
-fi
+# 1. A push without a docs change skips.
+git -C "$work" checkout -q -b code origin/main
+printf '// more\n' >>"$work/main.go"
+commit_all "$work" "code"
+hook_expecting "code only" 0 'skip: no pushed commit changes the docs' 0 "$(ref_line code)"
 
-status=0
-out="$(run_hook "$skip_root" --pushed 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'skip:'* ]] || [[ -e "$fake_log" ]]; then
-	printf 'expected skip with zero paths and zero docker calls (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-
-# 2. Docs path builds (both docs/* and mkdocs.yml).
-build_root="$(new_repo docs-build)"
-rm -f "$fake_log"
-status=0
-out="$(run_hook "$build_root" --pushed docs/index.md 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'strict build passed'* ]]; then
-	printf 'expected docs/index.md push to build cleanly (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-assert_single_build "$fake_log" "docs/index.md"
-
-rm -f "$fake_log"
-status=0
-out="$(run_hook "$build_root" --pushed mkdocs.yml 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'strict build passed'* ]]; then
-	printf 'expected mkdocs.yml push to build cleanly (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-assert_single_build "$fake_log" "mkdocs.yml"
-
-# 3. Failing build fails.
-rm -f "$fake_log"
-expect_failure_matching 'synthetic MkDocs build failure' \
-	env FAKE_DOCKER_FAIL=true bash "$build_root/scripts/hooks/mkdocs.sh" --pushed docs/index.md
-
-# 4. Uncommitted docs change fails (unstaged docs/, staged docs/, and uncommitted mkdocs.yml).
-dirty_docs_root="$(new_repo uncommitted-docs)"
-printf '\nextra line\n' >>"$dirty_docs_root/docs/index.md"
-rm -f "$fake_log"
-expect_failure_matching 'differs from HEAD' \
-	run_hook "$dirty_docs_root" --pushed docs/index.md
-if [[ -e "$fake_log" ]]; then
-	printf 'dirty docs/ should fail before calling docker\n' >&2
-	exit 1
-fi
-
-git -C "$dirty_docs_root" add docs/index.md
-expect_failure_matching 'differs from HEAD' \
-	run_hook "$dirty_docs_root" --pushed docs/index.md
-if [[ -e "$fake_log" ]]; then
-	printf 'staged uncommitted docs/ should fail before calling docker\n' >&2
-	exit 1
-fi
-
-dirty_cfg_root="$(new_repo uncommitted-mkdocs-yml)"
-printf '# uncommitted comment\n' >>"$dirty_cfg_root/mkdocs.yml"
-rm -f "$fake_log"
-expect_failure_matching 'differs from HEAD' \
-	run_hook "$dirty_cfg_root" --pushed docs/index.md
-if [[ -e "$fake_log" ]]; then
-	printf 'dirty mkdocs.yml should fail before calling docker\n' >&2
-	exit 1
-fi
-
-# 5. Untracked docs file fails; ignored file under docs/ does not fail.
-untracked_root="$(new_repo untracked-docs)"
-printf 'ignored\n' >"$untracked_root/docs/scratch.ignored"
-rm -f "$fake_log"
-status=0
-out="$(run_hook "$untracked_root" --pushed docs/index.md 2>&1)" || status=$?
-if (( status != 0 )); then
-	printf 'ignored file in docs/ should not fail hook (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-assert_single_build "$fake_log" "ignored-docs-file"
-
-printf '# Untracked\n' >"$untracked_root/docs/untracked.md"
-rm -f "$fake_log"
-expect_failure_matching 'untracked' \
-	run_hook "$untracked_root" --pushed docs/index.md
-if [[ -e "$fake_log" ]]; then
-	printf 'untracked docs file should fail before calling docker\n' >&2
-	exit 1
-fi
-
-# 6. Backslash path is selected.
-backslash_root="$(new_repo backslash-path)"
-mkdir -p "$backslash_root/docs/sub"
-printf '# Subpage\n' >"$backslash_root/docs/sub/page.md"
-commit_all "$backslash_root" "add subpage"
-rm -f "$fake_log"
-status=0
-out="$(run_hook "$backslash_root" --pushed 'docs\sub\page.md' 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'strict build passed'* ]]; then
-	printf 'expected backslash docs path to be selected and built (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-assert_single_build "$fake_log" "backslash-path"
-
-# 7. Docker missing or docker info failing skips with the authoritative hosted job message.
-rm -f "$fake_log"
-status=0
-out="$(DOCKER_BIN="$suite_root/missing-docker" run_hook "$build_root" --pushed docs/index.md 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'skip:'* ]] || [[ "$out" != *'hosted MkDocs job stays authoritative'* ]]; then
-	printf 'expected skip message when DOCKER_BIN is missing (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-if [[ -e "$fake_log" ]]; then
-	printf 'missing DOCKER_BIN must not invoke fake docker\n' >&2
-	exit 1
-fi
-
-tool_bin="$suite_root/no-docker-bin"
-mkdir -p "$tool_bin"
-for cmd in bash git dirname basename; do
-	ln -s "$(command -v "$cmd")" "$tool_bin/$cmd"
+# 2. Every kind of docs change builds, and a failing build stops the push.
+for change in edit config rename rename-in rename-with-code delete blank earlier-commit; do
+	git -C "$work" checkout -q -b "$change" origin/main
+	case "$change" in
+		edit) printf 'more\n' >>"$work/docs/index.md" ;;
+		config) printf '# comment\n' >>"$work/mkdocs.yml" ;;
+		rename) git -C "$work" mv docs/guide.md docs/guide-new.md ;;
+		rename-in) git -C "$work" mv main.go docs/main.md ;;
+		rename-with-code)
+			git -C "$work" mv docs/guide.md docs/guide-new.md
+			printf '// code\n' >>"$work/main.go"
+			;;
+		delete) git -C "$work" rm -q docs/guide.md ;;
+		blank) printf '# Blank\n' >"$work/docs/a page.md" ;;
+		earlier-commit)
+			printf 'more\n' >>"$work/docs/index.md"
+			commit_all "$work" "docs"
+			printf '// later\n' >>"$work/main.go"
+			;;
+	esac
+	commit_all "$work" "$change"
+	FAKE_DOCKER_FAIL=true hook_expecting "$change, failing build" 1 "$failed" 1 "$(ref_line "$change")"
+	hook_expecting "$change" 0 "$passed" 1 "$(ref_line "$change")"
 done
-status=0
-out="$(
-	unset DOCKER_BIN
-	PATH="$tool_bin" run_hook "$build_root" --pushed docs/index.md 2>&1
-)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'skip:'* ]] || [[ "$out" != *'hosted MkDocs job stays authoritative'* ]]; then
-	printf 'expected skip message when docker is absent from PATH (exit %d): %s\n' "$status" "$out" >&2
+
+# 3. Several refs: one build per commit, a deleted ref adds none, CRLF line ends are accepted.
+two_refs="$(ref_line edit)"$'\n'"$(ref_line config)"
+hook_expecting "two commits" 0 "$passed" 2 "$two_refs"
+hook_expecting "one commit twice" 0 "$passed" 1 "$(ref_line edit)"$'\n'"$(ref_line edit)"
+hook_expecting "docs commit after a code commit" 0 "$passed" 1 "$(ref_line code)"$'\n'"$(ref_line edit)"
+hook_expecting "deleted ref" 0 'skip:' 0 "(delete) $zero_oid refs/heads/edit $zero_oid"
+hook_expecting "CRLF" 0 "$passed" 1 "$(ref_line edit)"$'\r\n'
+hook_expecting "no refs" 0 'skip:' 0 ''
+
+# 4. The build reads the pushed commit, not the working tree.
+git -C "$work" checkout -q -b pushed-content origin/main
+printf 'PUSHED CONTENT\n' >>"$work/docs/index.md"
+commit_all "$work" "docs"
+printf 'NOT COMMITTED\n' >>"$work/docs/index.md"
+printf '# Untracked\n' >"$work/docs/untracked.md"
+FAKE_DOCKER_COPY="$suite_root/seen" \
+	hook_expecting "pushed content" 0 "$passed" 1 "$(ref_line pushed-content)"
+if ! grep -q 'PUSHED CONTENT' "$suite_root/seen/index.md" ||
+	grep -q 'NOT COMMITTED' "$suite_root/seen/index.md" || [[ -e "$suite_root/seen/untracked.md" ]]; then
+	printf 'the build must see the pushed commit, not the working tree\n' >&2
 	exit 1
 fi
 
-rm -f "$fake_log"
-status=0
-out="$(FAKE_DOCKER_INFO_FAIL=true run_hook "$build_root" --pushed docs/index.md 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'skip:'* ]] || [[ "$out" != *'hosted MkDocs job stays authoritative'* ]]; then
-	printf 'expected skip message when docker info fails (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-if grep -q '^run ' "$fake_log"; then
-	printf 'docker run must not execute when docker info fails: %s\n' "$(cat "$fake_log")" >&2
+# 5. The exported copy is deleted after a passing and a failing build.
+mkdir "$suite_root/tmp"
+TMPDIR="$suite_root/tmp" hook_expecting "cleanup" 0 "$passed" 1 "$(ref_line edit)"
+FAKE_DOCKER_FAIL=true TMPDIR="$suite_root/tmp" \
+	hook_expecting "cleanup, failing build" 1 "$failed" 1 "$(ref_line edit)"
+if [[ -n "$(ls -A "$suite_root/tmp")" ]]; then
+	printf 'the hook left files behind: %s\n' "$(ls -A "$suite_root/tmp")" >&2
 	exit 1
 fi
 
-# Mode validation and >4096 path bound.
-expect_failure_matching 'usage:' run_hook "$build_root"
-expect_failure_matching 'usage:' run_hook "$build_root" --staged docs/index.md
+# 6. Without a usable Docker the hook skips with a reason; a bare command name works like a path.
+readonly hosted='hosted MkDocs job stays authoritative'
+DOCKER_BIN="$suite_root/missing-docker" hook_expecting "missing docker" 0 "$hosted" 0 "$(ref_line edit)"
+FAKE_DOCKER_INFO_FAIL=true hook_expecting "docker info fails" 0 "$hosted" 0 "$(ref_line edit)"
+PATH="$suite_root:$PATH" DOCKER_BIN=docker \
+	hook_expecting "bare docker name" 0 "$passed" 1 "$(ref_line edit)"
 
-declare -a over_paths=()
-for ((i = 1; i <= 4097; i++)); do
-	over_paths+=("dummy$i.go")
-done
-rm -f "$fake_log"
-status=0
-out="$(run_hook "$build_root" --pushed "${over_paths[@]}" 2>&1)" || status=$?
-if (( status != 0 )) || [[ "$out" != *'strict build passed'* ]]; then
-	printf 'expected >4096 paths to build anyway (exit %d): %s\n' "$status" "$out" >&2
-	exit 1
-fi
-assert_single_build "$fake_log" "over-4096-paths"
+# 7. Malformed input fails; without origin/main the hook skips.
+expect_failure_matching 'usage:' run_hook '' --pushed docs/index.md
+expect_failure_matching 'malformed pre-push line' run_hook 'refs/heads/x abc'
+expect_failure_matching 'invalid local oid' run_hook 'refs/heads/x abc refs/heads/x def'
+missing_oid="$(printf '1%.0s' {1..40})"
+expect_failure_matching 'git merge-base failed' \
+	run_hook "refs/heads/x $missing_oid refs/heads/x $zero_oid"
+edit_line="$(ref_line edit)"
+git -C "$work" update-ref -d refs/remotes/origin/main
+hook_expecting "no origin/main" 0 'origin/main not found' 0 "$edit_line"
 
-# check_lefthook_wiring verifies mkdocs pre-push registration after shellcheck without a glob filter.
+# check_lefthook_wiring verifies that the pre-push job mkdocs always runs and gets Git's ref lines.
 check_lefthook_wiring() {
-	local file="$1"
-	awk '
-		BEGIN {
-			section = ""
-			job = ""
-			prev_job = ""
-			pre_push_ok = 0
-			after_shellcheck = 0
-			has_error = 0
-		}
-		/^[a-zA-Z0-9_-]+:/ {
-			section = $1
-			job = ""
-			prev_job = ""
-			next
-		}
-		section == "pre-push:" && /^    [a-zA-Z0-9_-]+:/ {
-			prev_job = job
-			job = $1
-			if (job == "mkdocs:" && prev_job == "shellcheck:") {
-				after_shellcheck = 1
-			}
-			next
-		}
-		section == "pre-push:" && job == "mkdocs:" {
-			if (/^[ ]+glob:/) {
-				has_error = 1
-			}
-			if ($0 ~ /^[ ]+run:[ ]+bash scripts\/hooks\/mkdocs\.sh --pushed \{push_files\}$/) {
-				pre_push_ok = 1
-			}
-		}
-		END {
-			if (has_error || !pre_push_ok || !after_shellcheck) {
-				exit 1
-			}
-		}
-	' "$file"
+	local block
+	block="$(awk '
+		/^[a-zA-Z0-9_-]+:/ { section = $1; job = "" }
+		section == "pre-push:" && /^    [a-zA-Z0-9_-]+:/ { job = $1; next }
+		section == "pre-push:" && job == "mkdocs:" && !/^ *#/ { print }
+	' "$1")"
+	# lefthook skips a job when its own push list is empty, unless {files} names a file.
+	[[ "$block" == "      files: git ls-files mkdocs.yml
+      run: ': {files}; bash scripts/hooks/mkdocs.sh'
+      use_stdin: true" ]]
 }
 
 if ! check_lefthook_wiring "$repo_root/lefthook.yml"; then
-	printf 'lefthook.yml must run mkdocs after shellcheck in pre-push with --pushed {push_files} and no glob\n' >&2
+	printf 'lefthook.yml must run mkdocs.sh on every push and hand it the ref lines\n' >&2
 	exit 1
 fi
-
-wiring_no_job="$suite_root/lefthook-no-mkdocs.yml"
-grep -v 'mkdocs' "$repo_root/lefthook.yml" >"$wiring_no_job"
-expect_failure check_lefthook_wiring "$wiring_no_job"
-
-wiring_glob="$suite_root/lefthook-mkdocs-glob.yml"
-awk '/bash scripts\/hooks\/mkdocs\.sh --pushed/ { print "      glob: \"docs/**\"" } { print }' \
-	"$repo_root/lefthook.yml" >"$wiring_glob"
-expect_failure check_lefthook_wiring "$wiring_glob"
+wiring_bad="$suite_root/lefthook-bad.yml"
+for edit in '/hooks\/mkdocs.sh/d' "s|: {files}; bash scripts/hooks/mkdocs.sh|bash scripts/hooks/mkdocs.sh|" \
+	's|hooks/mkdocs.sh|hooks/mkdocs.sh {push_files}|' '/files: git ls-files mkdocs.yml/d'; do
+	sed "$edit" "$repo_root/lefthook.yml" >"$wiring_bad"
+	expect_failure check_lefthook_wiring "$wiring_bad"
+done
 
 printf 'MkDocs hook policy tests passed\n'
