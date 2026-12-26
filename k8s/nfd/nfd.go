@@ -52,7 +52,8 @@ const maxNameLen = 200
 // fileMode lets nfd-worker read the file whatever user it runs as.
 const fileMode os.FileMode = 0o644
 
-// defaultTimeout bounds one write; a blocked Windows rename retries for 2s.
+// defaultTimeout bounds the rename and its retries (2s on Windows); it cannot
+// interrupt a blocked sync of the temporary file.
 const defaultTimeout = 10 * time.Second
 
 // Label namespaces NFD accepts inside the denied kubernetes.io namespace.
@@ -79,7 +80,8 @@ func WriteFeatureFile(dir, name string, labels map[string]string) error {
 // WriteFeatureFileUntil atomically writes labels to dir/name with a
 // `# +expiry-time` directive set to expiry; a zero expiry omits it. The file
 // is written to a dot-prefixed temporary in dir and renamed into place, so
-// nfd-worker never reads a partial file.
+// nfd-worker never reads a partial file. The rename gives up after 10 seconds;
+// a slow write or sync of the temporary file is not interrupted.
 func WriteFeatureFileUntil(dir, name string, labels map[string]string, expiry time.Time) error {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
 	defer cancel()

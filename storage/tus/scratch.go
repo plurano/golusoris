@@ -625,6 +625,8 @@ func (s *localScratch) hasCompletion(id string) (bool, error) {
 	return false, nil
 }
 
+// lastActivity falls back to the .info time without a data file, so the sweep
+// also retires what an interrupted removal left behind.
 func (s *localScratch) lastActivity(ctx context.Context, id string) (time.Time, error) {
 	infoPath, err := s.infoPath(id)
 	if err != nil {
@@ -635,6 +637,9 @@ func (s *localScratch) lastActivity(ctx context.Context, id string) (time.Time, 
 		return time.Time{}, err
 	}
 	binStat, err := s.statBin(ctx, id)
+	if errors.Is(err, tusd.ErrNotFound) {
+		return infoActivity, nil
+	}
 	if err != nil {
 		return time.Time{}, err
 	}

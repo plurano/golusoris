@@ -844,3 +844,53 @@ func TestRemoveScratchUploadFiles_KeepsInfoWhenDataStays(t *testing.T) {
 	require.NoFileExists(t, info)
 	require.NoDirExists(t, data)
 }
+
+// TestSweepExpired_RemovesInfoWithoutData verifies the sweep retires an .info
+// file whose data file is gone, but only after the upload expiry.
+func TestSweepExpired_RemovesInfoWithoutData(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scratch, err := newLocalScratch(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, scratch.Close()) })
+	_, err = scratch.Create(ctx, tusd.FileInfo{ID: "lone", Size: 1})
+	require.NoError(t, err)
+	data, err := scratch.binPath("lone")
+	require.NoError(t, err)
+	info, err := scratch.infoPath("lone")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(data))
+
+	expired, err := scratch.IsExpired(ctx, "lone", time.Now(), time.Hour)
+	require.NoError(t, err)
+	require.False(t, expired)
+
+	ids, err := scratch.Expired(ctx, time.Now().Add(2*time.Hour), time.Hour)
+	require.NoError(t, err)
+	require.Equal(t, []string{"lone"}, ids)
+	require.NoError(t, scratch.RemoveUpload(ctx, "lone"))
+	require.NoFileExists(t, info)
+}
+
+// TestRemoveUpload_RemovesDataBeforeInfo verifies RemoveUpload deletes the data
+// file first, so a failure in between leaves the .info file for the sweep.
+func TestRemoveUpload_RemovesDataBeforeInfo(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	scratch, err := newLocalScratch(t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, scratch.Close()) })
+	_, err = scratch.Create(ctx, tusd.FileInfo{ID: "order", Size: 1})
+	require.NoError(t, err)
+	data, err := scratch.binPath("order")
+	require.NoError(t, err)
+	info, err := scratch.infoPath("order")
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(info))
+	require.NoError(t, os.Mkdir(info, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(info, "blocker"), nil, 0o600))
+
+	require.Error(t, scratch.RemoveUpload(ctx, "order"))
+	require.NoFileExists(t, data)
+	require.DirExists(t, info)
+}

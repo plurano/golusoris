@@ -1344,20 +1344,27 @@ func TestLocalOperationLock_AcquireHeldLockContextDone(t *testing.T) {
 	}
 }
 
-// TestLocalOperationLock_AcquireReportsLockError reports the lock's own error without retry package text.
+// TestLocalOperationLock_AcquireReportsLockError reports the lock's own error
+// at once, without a retry and without retry package text.
 func TestLocalOperationLock_AcquireReportsLockError(t *testing.T) {
 	t.Parallel()
 	_, waiter := newHeldLocalLock(t)
 	if err := waiter.file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	err := waiter.acquire(context.Background(), "test")
-	if err == nil || !strings.HasPrefix(err.Error(), "storage: acquire local test lock: ") {
-		t.Fatalf("acquire error = %v; want lock error", err)
-	}
-	if strings.Contains(err.Error(), "retry:") {
-		t.Fatalf("acquire error = %v; want no retry package text", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := waiter.acquire(context.Background(), "test")
+		if err == nil || !strings.HasPrefix(err.Error(), "storage: acquire local test lock: ") {
+			t.Fatalf("acquire error = %v; want lock error", err)
+		}
+		if strings.Contains(err.Error(), "retry:") {
+			t.Fatalf("acquire error = %v; want no retry package text", err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Fatalf("acquire waited %s; want no retry", waited)
+		}
+	})
 }
 
 // TestLocalOperationLock_AcquireStopsAtRetryLimit pins the attempt limit, the
