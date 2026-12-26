@@ -57,6 +57,30 @@ if [[ "${1:-}" == -v ]]; then
 	exit 0
 fi
 printf '%s\n' "$*" >"${FAKE_LOG:?}"
+if [[ -n "${FAKE_CALLS_LOG:-}" ]]; then
+	printf '%s\n' "$*" >>"$FAKE_CALLS_LOG"
+fi
+if [[ -n "${FAKE_RUN_COUNT_FILE:-}" ]]; then
+	runs=0
+	if [[ -f "$FAKE_RUN_COUNT_FILE" ]]; then
+		runs="$(<"$FAKE_RUN_COUNT_FILE")"
+	fi
+	runs=$((runs + 1))
+	printf '%d\n' "$runs" >"$FAKE_RUN_COUNT_FILE"
+	if ((runs <= ${FAKE_DOWNLOAD_FAILS:-0})); then
+		# kubeconform v0.8.0 words a connection failure and an HTTP status differently.
+		if ((runs == 2)); then
+			printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: error while downloading schema at https://example.invalid - received HTTP status 403\n' >&2
+		else
+			printf 'deploy/static.yaml - ConfigMap chart-fixture failed validation: failed downloading schema at https://example.invalid: timeout\n' >&2
+		fi
+		exit "${FAKE_EXIT_STATUS:-1}"
+	fi
+fi
+if [[ "${FAKE_INVALID_MANIFEST:-false}" == true ]]; then
+	printf "deploy/static.yaml - ConfigMap chart-fixture is invalid: additional properties 'unknownField' not allowed\n" >&2
+	exit "${FAKE_EXIT_STATUS:-5}"
+fi
 if [[ "${FAKE_FAIL:-false}" == true ]]; then
 	printf 'synthetic kubeconform failure\n' >&2
 	exit 9
@@ -95,6 +119,123 @@ ln -s static.yaml "$symlink_root/deploy/alias.yaml"
 expect_failure 'kubeconform refuses symlink input' \
 	env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
 	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$symlink_root"
+
+# Schema download retry and delay validation policy block.
+retry_count_file="$suite_root/retry.count"
+retry_calls_file="$suite_root/retry.calls"
+
+retry_transient_root="$(new_fixture retry-transient negative/clean-configmap.yaml)"
+rm -f "$retry_count_file" "$retry_calls_file"
+retry_rc=0
+retry_out="$(
+	FAKE_LOG="$fake_log" \
+		FAKE_RUN_COUNT_FILE="$retry_count_file" \
+		FAKE_CALLS_LOG="$retry_calls_file" \
+		FAKE_DOWNLOAD_FAILS=2 \
+		KUBECONFORM_RETRY_DELAY_SECONDS=0 \
+		KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$retry_transient_root" 2>&1
+)" || retry_rc=$?
+if ((retry_rc != 0)); then
+	printf 'expected transient download failure x2 then success to exit 0, got %d: %s\n' \
+		"$retry_rc" "$retry_out" >&2
+	exit 1
+fi
+if [[ ! -f "$retry_count_file" || "$(<"$retry_count_file")" != "3" ]]; then
+	printf 'expected exactly 3 runs for transient download recovery, got %s\n' \
+		"$(cat "$retry_count_file" 2>/dev/null || printf missing)" >&2
+	exit 1
+fi
+if [[ "$retry_out" != *'failed downloading schema'* || "$retry_out" != *'::warning::kubeconform attempt 1/4'* || "$retry_out" != *'::warning::kubeconform attempt 2/4'* ]]; then
+	printf 'missing visible attempt output or retry warnings: %s\n' "$retry_out" >&2
+	exit 1
+fi
+unique_caches="$(awk '{for (i = 1; i < NF; i++) if ($i == "-cache") seen[$(i + 1)] = 1} END {n = 0; for (k in seen) n++; print n}' "$retry_calls_file")"
+if [[ "$unique_caches" != "1" ]]; then
+	printf 'expected 1 shared cache directory across retries, got %s\n' "$unique_caches" >&2
+	exit 1
+fi
+
+retry_permanent_root="$(new_fixture retry-permanent negative/clean-configmap.yaml)"
+rm -f "$retry_count_file" "$retry_calls_file"
+retry_rc=0
+retry_out="$(
+	FAKE_LOG="$fake_log" \
+		FAKE_RUN_COUNT_FILE="$retry_count_file" \
+		FAKE_CALLS_LOG="$retry_calls_file" \
+		FAKE_DOWNLOAD_FAILS=9 \
+		FAKE_EXIT_STATUS=7 \
+		KUBECONFORM_RETRY_DELAY_SECONDS=0 \
+		KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$retry_permanent_root" 2>&1
+)" || retry_rc=$?
+if ((retry_rc != 7)); then
+	printf 'expected permanent download failure to propagate exit 7, got %d: %s\n' \
+		"$retry_rc" "$retry_out" >&2
+	exit 1
+fi
+if [[ ! -f "$retry_count_file" || "$(<"$retry_count_file")" != "4" ]]; then
+	printf 'expected exactly 4 runs for permanent download failure, got %s\n' \
+		"$(cat "$retry_count_file" 2>/dev/null || printf missing)" >&2
+	exit 1
+fi
+if [[ "$retry_out" != *'::warning::kubeconform attempt 3/4'* || "$retry_out" == *'::warning::kubeconform attempt 4/4'* ]]; then
+	printf 'expected retry warnings on attempts 1..3 only: %s\n' "$retry_out" >&2
+	exit 1
+fi
+
+retry_invalid_root="$(new_fixture retry-invalid negative/clean-configmap.yaml)"
+rm -f "$retry_count_file"
+retry_rc=0
+retry_out="$(
+	FAKE_LOG="$fake_log" \
+		FAKE_RUN_COUNT_FILE="$retry_count_file" \
+		FAKE_INVALID_MANIFEST=true \
+		FAKE_EXIT_STATUS=5 \
+		KUBECONFORM_RETRY_DELAY_SECONDS=0 \
+		KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$retry_invalid_root" 2>&1
+)" || retry_rc=$?
+if ((retry_rc != 5)); then
+	printf 'expected invalid manifest to fail at once with exit 5, got %d: %s\n' \
+		"$retry_rc" "$retry_out" >&2
+	exit 1
+fi
+if [[ ! -f "$retry_count_file" || "$(<"$retry_count_file")" != "1" ]]; then
+	printf 'expected exactly 1 run for invalid manifest, got %s\n' \
+		"$(cat "$retry_count_file" 2>/dev/null || printf missing)" >&2
+	exit 1
+fi
+if [[ "$retry_out" == *'::warning::'* ]]; then
+	printf 'unexpected retry warning on invalid manifest failure: %s\n' "$retry_out" >&2
+	exit 1
+fi
+
+for bad_delay in 61 x; do
+	rm -f "$retry_count_file"
+	bad_rc=0
+	bad_out="$(
+		FAKE_LOG="$fake_log" \
+			FAKE_RUN_COUNT_FILE="$retry_count_file" \
+			KUBECONFORM_RETRY_DELAY_SECONDS="$bad_delay" \
+			KUBECONFORM_BIN="$fake" \
+			bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root" 2>&1
+	)" || bad_rc=$?
+	if ((bad_rc != 2)); then
+		printf 'expected exit 2 for KUBECONFORM_RETRY_DELAY_SECONDS=%s, got %d: %s\n' \
+			"$bad_delay" "$bad_rc" "$bad_out" >&2
+		exit 1
+	fi
+	if [[ "$bad_out" != *'KUBECONFORM_RETRY_DELAY_SECONDS'* ]]; then
+		printf 'missing KUBECONFORM_RETRY_DELAY_SECONDS diagnostic for %s: %s\n' \
+			"$bad_delay" "$bad_out" >&2
+		exit 1
+	fi
+	if [[ -e "$retry_count_file" ]]; then
+		printf 'validator must not run on invalid delay %s\n' "$bad_delay" >&2
+		exit 1
+	fi
+done
 
 positive_root="$(new_fixture hiss-positive positive/unknown-field.yaml)"
 expect_failure "additional properties 'unknownField' not allowed" \

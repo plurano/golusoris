@@ -150,6 +150,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/stop-on-draft-policy_test.sh
 	@bash scripts/ci/terraform-policy_test.sh
 	@bash scripts/ci/mkdocs-build-policy_test.sh
+	@bash scripts/ci/mkdocs-hook_test.sh
 	@bash scripts/ci/allocation-budget-policy_test.sh
 	@bash scripts/ci/core-skew-policy_test.sh
 	@bash scripts/ci/fault-recovery-policy_test.sh
