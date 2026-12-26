@@ -1,15 +1,15 @@
 # Depth evidence for v0.23.0: one row per user-visible first-parent commit.
 # base: v0.22.9
 # Proof against untagged main 92a2f98b; module target v0.22.10-0.20261226054225-92a2f98b3c06 from proxy.golang.org; go1.27.5.
-# CI rows: run 51908819916 on main 92a2f98b (push runs test every module).
-8670f57	1687	go test -count=1 -v . (e2e-robotics consumer module, robotics from the proxy)	PASS
-ebaef96	1726	policy tests at release head: tiny-litert-sidecar-publish, tiny-trainer-locks, trivy-policy (rc 0)	PASS
-76aecd0	1711	policy tests at release head: bash32_compat_test.py, scripts/hooks/python-tests_test.sh (rc 0)	PASS
+# CI rows: run 51908819916 on main 92a2f98b (the module race job tests root and core, the sweep every nested module).
+8670f57	1687	go test -race -count=1 -v -run '^TestE2E_1687' . (e2e-robotics consumer module, robotics from the proxy)	PASS
+ebaef96	1726	policy tests at main 92a2f98b: tiny-litert-sidecar-publish, tiny-trainer-locks, trivy-policy (rc 0)	PASS
+76aecd0	1711	policy tests at main 92a2f98b: bash32_compat_test.py, scripts/hooks/python-tests_test.sh (rc 0)	PASS
 12a068d	1727	CI run 51908819916 on main: Module sweep, udev module tests	PASS
-f85ecd6	1728	go test -count=1 -v . (e2e-core consumer module, core from the proxy)	PASS
-d10bd1a	1731	CI run 51908819916 on main: Module sweep, goenvoy modules	PASS
-b8fe7dc	1733	policy tests at release head: test_sidecar.py and the 12 Python suites the refactor changed (rc 0)	PASS
-8e52f50	1738	policy tests at release head: tiny-litert-sidecar-publish, tiny-trainer-locks, trivy-policy (rc 0)	PASS
+f85ecd6	1728	go test -race -count=1 -v -run '^TestE2E_(YAMLv4|RetryHooks)$' . (e2e-core consumer module, core from the proxy)	PASS
+d10bd1a	1731	go test -race -count=1 -v github.com/golusoris/golusoris/integrations/goenvoy (root module from the proxy, rc 0); also CI run 51908819916 job Test (race + coverage) (module)	PASS
+b8fe7dc	1733	policy tests at main 92a2f98b: test_sidecar.py and the 12 Python suites the refactor changed (rc 0)	PASS
+8e52f50	1738	policy tests at main 92a2f98b: tiny-litert-sidecar-publish, tiny-trainer-locks, trivy-policy (rc 0)	PASS
 453a443	1723	CI run 51908819916 on main: pdf module tests	PASS
-3e9b8f2	1691	CI run 51908819916 on main: Module sweep, every module with an update	PASS
-92a2f98	1746	go test -count=1 -v . (e2e-core consumer module, core from the proxy)	PASS
+3e9b8f2	1691	CI run 51908819916 on main: Test (race + coverage) (module) for root and core, Module sweep for the nested modules	PASS
+92a2f98	1746	go test -race -count=1 -v -run '^TestE2E_(YAMLv4|RetryHooks)$' . (e2e-core consumer module, core from the proxy)	PASS
