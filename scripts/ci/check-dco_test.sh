@@ -8,6 +8,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly CHECK="$SCRIPT_DIR/check-dco.sh"
+# shellcheck source=scripts/ci/lib/policy-test.sh
+source "$SCRIPT_DIR/lib/policy-test.sh"
 repo="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-dco.XXXXXX")"
 readonly repo
 trap 'rm -rf "$repo"' EXIT
@@ -32,10 +34,10 @@ expect_failure() {
 git_in init -q
 base="$(commit_as base base@example.invalid 'base')"
 signed="$(commit_as Dev dev@example.invalid "$(printf 'feat: x\n\nSigned-off-by: Dev <dev@example.invalid>')")"
-(cd "$repo" && bash "$CHECK" "$base" "$signed") >/dev/null
+(cd "$repo" && expect_success bash "$CHECK" "$base" "$signed")
 
 bot="$(commit_as 'github-actions[bot]' '41898282+github-actions[bot]@users.noreply.github.com' 'chore: release main')"
-(cd "$repo" && bash "$CHECK" "$base" "$bot") >/dev/null
+(cd "$repo" && expect_success bash "$CHECK" "$base" "$bot")
 
 human="$(commit_as Dev dev@example.invalid 'fix: y')"
 expect_failure "$base" "$human"

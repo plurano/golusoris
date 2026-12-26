@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+source "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-allocation-budget.XXXXXX")"
 readonly suite_root
 trap 'find "$suite_root" -depth -delete' EXIT
@@ -42,14 +44,14 @@ run_fixture() {
 
 fixture_root="$repo_root/.config/hiss/testdata/HISS-03/go"
 run_fixture "$fixture_root/negative/within-budget_test.go" under
-bash "$repo_root/scripts/ci/allocation-budget.sh" \
+expect_success bash "$repo_root/scripts/ci/allocation-budget.sh" \
 	--check-output "$suite_root/under/benchmark.txt" \
-	--budgets "$suite_root/under/budgets.tsv" >/dev/null
+	--budgets "$suite_root/under/budgets.tsv"
 
 run_fixture "$fixture_root/negative/at-budget_test.go" boundary
-bash "$repo_root/scripts/ci/allocation-budget.sh" \
+expect_success bash "$repo_root/scripts/ci/allocation-budget.sh" \
 	--check-output "$suite_root/boundary/benchmark.txt" \
-	--budgets "$suite_root/boundary/budgets.tsv" >/dev/null
+	--budgets "$suite_root/boundary/budgets.tsv"
 
 run_fixture "$fixture_root/positive/over-budget_test.go" over
 expect_failure 'exceeds byte budget' \

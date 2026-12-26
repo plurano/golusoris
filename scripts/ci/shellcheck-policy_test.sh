@@ -46,7 +46,7 @@ EOF
 clean_root="$(new_repo clean)"
 write_clean_script "$clean_root/clean.sh"
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/shellcheck.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/shellcheck.sh" --root "$clean_root"
 
 bare_suppression_root="$(new_repo bare-suppression)"
 install -m 0755 \
@@ -72,8 +72,8 @@ name='two words'
 printf '%s\n' $name
 EOF
 git -C "$explained_suppression_root" add .
-bash "$explained_suppression_root/scripts/ci/shellcheck.sh" \
-	--root "$explained_suppression_root" >/dev/null
+expect_success bash "$explained_suppression_root/scripts/ci/shellcheck.sh" \
+	--root "$explained_suppression_root"
 
 workflow_suppression_root="$(new_repo workflow-suppression)"
 write_clean_script "$workflow_suppression_root/clean.sh"
@@ -100,7 +100,7 @@ write_clean_script "$fixture_root/clean.sh"
 mkdir -p "$fixture_root/.config/hiss/testdata/HISS-10/shell/positive"
 write_bad_script "$fixture_root/.config/hiss/testdata/HISS-10/shell/positive/bad.sh"
 git -C "$fixture_root" add .
-bash "$fixture_root/scripts/ci/shellcheck.sh" --root "$fixture_root" >/dev/null
+expect_success bash "$fixture_root/scripts/ci/shellcheck.sh" --root "$fixture_root"
 
 binary_root="$(new_repo binary)"
 write_clean_script "$binary_root/clean.sh"

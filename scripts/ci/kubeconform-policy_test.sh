@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-kubeconform-policy.XXXXXX")"
 readonly suite_root
 trap 'rm -rf "$suite_root"' EXIT
@@ -67,7 +69,7 @@ chmod +x "$fake"
 clean_root="$(new_fixture fake-clean negative/clean-configmap.yaml)"
 fake_log="$suite_root/fake.log"
 FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/kubeconform.sh" --root "$clean_root"
 for required in \
 	'-strict' \
 	"-kubernetes-version ${KUBERNETES_SCHEMA_VERSION#v}" \
@@ -101,7 +103,7 @@ expect_failure "additional properties 'unknownField' not allowed" \
 	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$positive_root"
 for shape in negative/clean-configmap.yaml gap/local-appstack.yaml; do
 	hiss_root="$(new_fixture "hiss-${shape%%/*}" "$shape")"
-	bash "$repo_root/scripts/ci/kubeconform.sh" --root "$hiss_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/kubeconform.sh" --root "$hiss_root"
 done
 
 printf 'kubeconform pin, schema, selection, failure, and HISS policy tests passed\n'

@@ -8,6 +8,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+source "$repo_root/scripts/ci/lib/policy-test.sh"
 readonly policy="$repo_root/scripts/ci/sarif-upload-policy.py"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-sarif-policy.XXXXXX")"
 readonly suite_root
@@ -41,9 +43,9 @@ fixture() {
 	printf '%s\n' "$dir"
 }
 
-python3 -B "$policy" "$(fixture plain '')" >/dev/null
-python3 -B "$policy" "$(fixture private 'continue-on-error: ${{ github.event.repository.private }}')" >/dev/null
-python3 -B "$policy" "$(fixture off 'continue-on-error: false')" >/dev/null
+expect_success python3 -B "$policy" "$(fixture plain '')"
+expect_success python3 -B "$policy" "$(fixture private 'continue-on-error: ${{ github.event.repository.private }}')"
+expect_success python3 -B "$policy" "$(fixture off 'continue-on-error: false')"
 expect_failure 'SARIF upload has continue-on-error true' \
 	python3 -B "$policy" "$(fixture open 'continue-on-error: true   # reason')"
 expect_failure 'SARIF upload has continue-on-error ${{ always() }}' \
@@ -53,6 +55,6 @@ expect_failure 'no workflow files' python3 -B "$policy" "$suite_root/empty"
 mkdir -p "$suite_root/none"
 printf '%s\n' 'jobs: {}' >"$suite_root/none/ci.yml"
 expect_failure 'no upload-sarif step' python3 -B "$policy" "$suite_root/none"
-python3 -B "$policy" "$repo_root/.github/workflows" >/dev/null
+expect_success python3 -B "$policy" "$repo_root/.github/workflows"
 
 printf 'sarif upload policy: ok\n'

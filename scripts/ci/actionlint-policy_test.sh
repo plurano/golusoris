@@ -579,7 +579,7 @@ clean_root="$(new_repo clean)"
 write_clean_workflow "$clean_root/.github/workflows/clean.yml"
 write_clean_workflow "$clean_root/.gitea/workflows/clean.yml"
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/actionlint.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/actionlint.sh" --root "$clean_root"
 
 github_root="$(new_repo github-negative)"
 write_bad_workflow "$github_root/.github/workflows/bad.yml"

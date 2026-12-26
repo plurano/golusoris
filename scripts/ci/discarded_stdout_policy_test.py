@@ -1,0 +1,338 @@
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+"""Unit tests for shfmt-backed discarded interpreter stdout policy."""
+
+from __future__ import annotations
+
+import io
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import discarded_stdout_policy as policy
+import docstring_coverage_policy
+
+# Migrated CASES rows plus shfmt-AST cases; shfmt places cont-leading-backslash at token line 3.
+GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
+    ("report", 2, "cmd-bash", "#!/usr/bin/env bash\nbash check.sh >/dev/null"),
+    ("report", 2, "cmd-sh", "#!/usr/bin/env bash\nsh check.sh >/dev/null"),
+    ("report", 2, "cmd-python3", "#!/usr/bin/env bash\npython3 check.py >/dev/null"),
+    ("report", 2, "spell-spaced", "#!/usr/bin/env bash\nbash check.sh > /dev/null"),
+    ("report", 2, "spell-fd1", "#!/usr/bin/env bash\nbash check.sh 1>/dev/null"),
+    ("report", 2, "spell-amp", "#!/usr/bin/env bash\nbash check.sh &>/dev/null"),
+    ("report", 2, "spell-2to1", "#!/usr/bin/env bash\nbash check.sh >/dev/null 2>&1"),
+    ("report", 2, "spell-before-cmd", "#!/usr/bin/env bash\n>/dev/null bash check.sh"),
+    ("report", 2, "spell-before-2to1", "#!/usr/bin/env bash\n>/dev/null 2>&1 bash check.sh"),
+    ("report", 2, "spell-middle", "#!/usr/bin/env bash\nbash >/dev/null check.sh --flag"),
+    ("report", 2, "spell-trailing-comment", "#!/usr/bin/env bash\nbash check.sh >/dev/null # quiet"),
+    ("report", 2, "prefix-blanks", "#!/usr/bin/env bash\n\t  bash check.sh >/dev/null"),
+    ("report", 2, "prefix-subshell-cd", '#!/usr/bin/env bash\n(cd "$repo" && bash "$check" "$a") >/dev/null'),
+    ("report", 2, "prefix-assign-plain", "#!/usr/bin/env bash\nFOO=1 BAR=two sh check.sh >/dev/null"),
+    ("report", 2, "prefix-assign-dquote-blanks", '#!/usr/bin/env bash\nFOO="two words" bash check.sh >/dev/null'),
+    ("report", 2, "prefix-assign-multiline-quote", '#!/usr/bin/env bash\nFOO="line one\nline two" bash check.sh >/dev/null'),
+    ("report", 2, "prefix-assign-squote-blanks", "#!/usr/bin/env bash\nFOO='two words' bash check.sh >/dev/null"),
+    ("report", 2, "prefix-assign-escaped-dquote", '#!/usr/bin/env bash\nFOO="a \\" b" bash check.sh >/dev/null'),
+    ("report", 2, "prefix-assign-squote-backslash", "#!/usr/bin/env bash\nFOO='a\\' bash check.sh >/dev/null"),
+    ("report", 2, "prefix-assign-ansi-c", "#!/usr/bin/env bash\nFOO=$'don\\'t skip' bash check.sh >/dev/null"),
+    ("report", 2, "prefix-assign-escaped-blank", "#!/usr/bin/env bash\nFOO=two\\ words bash check.sh >/dev/null"),
+    ("report", 2, "prefix-env-flag", "#!/usr/bin/env bash\nenv -i bash check.sh >/dev/null"),
+    ("report", 2, "prefix-env-unset", "#!/usr/bin/env bash\nenv -u TERRAFORM_BIN bash check.sh >/dev/null"),
+    ("report", 2, "prefix-env-long-unset", "#!/usr/bin/env bash\nenv --unset=TERRAFORM_BIN python3 check.py >/dev/null"),
+    ("report", 2, "prefix-env-assign-redir", '#!/usr/bin/env bash\nenv FOO="a b" >/dev/null 2>&1 bash check.sh'),
+    ("report", 2, "prefix-combined", '#!/usr/bin/env bash\n(cd "$repo" && A="1 2" env -i -u B C=3 python3 check.py) >/dev/null'),
+    ("report", 3, "cont-first-line", '#!/usr/bin/env bash\n\nFOO=1 bash check.sh \\\n\t--root "$root" \\\n\t>/dev/null'),
+    ("report", 3, "cont-leading-backslash", "#!/usr/bin/env bash\n\\\nbash check.sh >/dev/null"),
+    ("report", 3, "comment-trailing-backslash", "#!/usr/bin/env bash\n# comment ending in backslash \\\nbash check.sh >/dev/null"),
+    ("report", 2, "hash-in-word", "#!/usr/bin/env bash\nbash check#1.sh >/dev/null"),
+    ("report", 3, "herestring-not-heredoc", "#!/usr/bin/env bash\ncat <<<EOF\nbash check.sh >/dev/null"),
+    ("report", 5, "heredoc-after-end", "#!/usr/bin/env bash\ncat <<'EOF'\nok\nEOF\nbash check.sh >/dev/null"),
+    ("report", 5, "heredoc-spaced-after-end", '#!/usr/bin/env bash\ncat << "EOF"\nok\nEOF\nbash check.sh >/dev/null'),
+    ("report", 5, "heredoc-dashed-after-end", "#!/usr/bin/env bash\ncat <<-'EOF'\n\tok\n\tEOF\nbash check.sh >/dev/null"),
+    ("accept", 0, "not-if", "#!/usr/bin/env bash\nif bash check.sh >/dev/null; then :; fi"),
+    ("accept", 0, "not-elif", "#!/usr/bin/env bash\nif false; then :;\nelif bash check.sh >/dev/null; then :; fi"),
+    ("accept", 0, "not-while", "#!/usr/bin/env bash\nwhile bash check.sh >/dev/null; do break; done"),
+    ("accept", 0, "not-until", "#!/usr/bin/env bash\nuntil bash check.sh >/dev/null; do break; done"),
+    ("accept", 0, "not-bang", "#!/usr/bin/env bash\n! bash check.sh >/dev/null"),
+    ("accept", 0, "not-saved-status", "#!/usr/bin/env bash\nbash check.sh >/dev/null || status=$?"),
+    ("accept", 0, "not-saved-status-quoted", '#!/usr/bin/env bash\n(cd "$repo" && bash check.sh) >/dev/null 2>&1 || status="$?"'),
+    ("accept", 0, "not-comment-col1", "#!/usr/bin/env bash\n# bash check.sh >/dev/null"),
+    ("accept", 0, "not-comment-indented", "#!/usr/bin/env bash\n\t# bash check.sh >/dev/null"),
+    ("accept", 0, "not-comment-redirect", "#!/usr/bin/env bash\nbash check.sh # >/dev/null"),
+    ("accept", 0, "not-heredoc-quoted", "#!/usr/bin/env bash\ncat <<'EOF'\nbash check.sh >/dev/null\nEOF"),
+    ("accept", 0, "not-heredoc-spaced", '#!/usr/bin/env bash\ncat << "EOF"\nsh check.sh >/dev/null\nEOF'),
+    ("accept", 0, "not-heredoc-dashed", "#!/usr/bin/env bash\ncat <<-'EOF'\n\tpython3 check.py >/dev/null\n\tEOF"),
+    ("accept", 0, "not-printf-single", "#!/usr/bin/env bash\nprintf '%s\\n' 'bash check.sh >/dev/null'"),
+    ("accept", 0, "not-printf-multiline", "#!/usr/bin/env bash\nprintf '%s\\n' '\nbash check.sh >/dev/null\n'"),
+    ("accept", 0, "not-stderr-only", "#!/usr/bin/env bash\nbash check.sh 2>/dev/null"),
+    ("accept", 0, "not-expect-failure", "#!/usr/bin/env bash\nexpect_failure bash check.sh >/dev/null"),
+    ("accept", 0, "not-expect-failure-matching", "#!/usr/bin/env bash\nexpect_failure_matching 'boom' bash check.sh >/dev/null"),
+    ("accept", 0, "not-wrapper-function", "#!/usr/bin/env bash\nrun_policy >/dev/null\nrun_installer >/dev/null"),
+    ("accept", 0, "not-sh-prefix-command", "#!/usr/bin/env bash\nshellcheck check.sh >/dev/null"),
+    ("accept", 0, "not-devnull-prefix-path", "#!/usr/bin/env bash\nbash check.sh >/dev/null.log"),
+    ("accept", 0, "not-stdin-devnull", "#!/usr/bin/env bash\npython3 check.py </dev/null"),
+    ("report", 2, "semicolon-trailing-assign", "#!/usr/bin/env bash\nbash a >/dev/null; x=1"),
+    ("report", 2, "inner-subshell-redir", "#!/usr/bin/env bash\n(cd x && bash a >/dev/null)"),
+    ("report", 2, "env-short-chdir", "#!/usr/bin/env bash\nenv -C /x bash a >/dev/null"),
+    ("report", 2, "env-short-argv0", "#!/usr/bin/env bash\nenv -a zero bash a >/dev/null"),
+    ("report", 2, "env-short-unset-attached", "#!/usr/bin/env bash\nenv -uX bash a >/dev/null"),
+    ("report", 2, "env-short-unset-dyn", '#!/usr/bin/env bash\nenv -u"$x" bash a >/dev/null'),
+    ("report", 2, "env-long-unset-sep", "#!/usr/bin/env bash\nenv --unset X bash a >/dev/null"),
+    ("report", 2, "env-long-chdir-sep", "#!/usr/bin/env bash\nenv --chdir /x bash a >/dev/null"),
+    ("report", 2, "env-long-argv0-sep", "#!/usr/bin/env bash\nenv --argv0 zero bash a >/dev/null"),
+    ("report", 2, "env-short-split", '#!/usr/bin/env bash\nenv -S "bash a" >/dev/null'),
+    ("report", 2, "env-long-split-sep", '#!/usr/bin/env bash\nenv --split-string "bash a" >/dev/null'),
+    ("report", 2, "env-long-split-eq", '#!/usr/bin/env bash\nenv --split-string="bash a" >/dev/null'),
+    ("report", 2, "env-dynamic-assign", '#!/usr/bin/env bash\nenv FOO="$x" bash a >/dev/null'),
+    ("report", 2, "path-bin-bash", "#!/usr/bin/env bash\n/bin/bash a >/dev/null"),
+    ("report", 2, "compound-block", "#!/usr/bin/env bash\n{ bash a; } >/dev/null"),
+    ("report", 2, "redir-append", "#!/usr/bin/env bash\nbash a >>/dev/null"),
+    ("report", 2, "redir-clobber", "#!/usr/bin/env bash\nbash a >|/dev/null"),
+    ("report", 2, "redir-dup-devnull", "#!/usr/bin/env bash\nbash a >&/dev/null"),
+    ("report", 2, "redir-amp-append", "#!/usr/bin/env bash\nbash a &>>/dev/null"),
+    ("report", 2, "redir-file-then-devnull", "#!/usr/bin/env bash\nbash a >file >/dev/null"),
+    ("report", 2, "quote-sgl-devnull", "#!/usr/bin/env bash\nbash a >'/dev/null'"),
+    ("report", 2, "quote-dbl-devnull", '#!/usr/bin/env bash\nbash a >"/dev/null"'),
+    ("report", 2, "redir-tight-arg", "#!/usr/bin/env bash\nbash a>/dev/null"),
+    ("report", 2, "leading-stderr-redir", "#!/usr/bin/env bash\n2>/dev/null bash a >/dev/null"),
+    ("report", 2, "assign-cmdsubst-space", "#!/usr/bin/env bash\nA=$(foo bar) bash a >/dev/null"),
+    ("report", 2, "one-line-function", "#!/usr/bin/env bash\nf() { bash a >/dev/null; }"),
+    ("report", 2, "one-line-for-loop", "#!/usr/bin/env bash\nfor x in 1 2; do bash a >/dev/null; done"),
+    ("report", 3, "arithm-shift-before-report", "#!/usr/bin/env bash\nx=$(( 1 << 2 ))\nbash a >/dev/null"),
+    ("report", 2, "subshell-and-left", "#!/usr/bin/env bash\n(bash a && echo ok) >/dev/null"),
+    ("report", 2, "subshell-or-left", "#!/usr/bin/env bash\n(bash a || echo fallback) >/dev/null"),
+    ("report", 2, "subshell-pipe-into-bash", "#!/usr/bin/env bash\n(grep x | bash a) >/dev/null"),
+    ("report", 3, "block-nested-devnull-once", "#!/usr/bin/env bash\n{\n\tbash a >/dev/null\n} >/dev/null"),
+    ("report", 2, "compound-while-redir", "#!/usr/bin/env bash\nwhile cond; do bash a; break; done >/dev/null"),
+    ("report", 2, "compound-for-redir", "#!/usr/bin/env bash\nfor x in 1; do bash a; done >/dev/null"),
+    ("report", 2, "compound-case-redir", "#!/usr/bin/env bash\ncase $x in *) bash a ;; esac >/dev/null"),
+    ("report", 2, "compound-if-then-redir", "#!/usr/bin/env bash\nif cond; then bash a; fi >/dev/null"),
+    ("report", 2, "compound-if-else-redir", "#!/usr/bin/env bash\nif cond; then :; else bash a; fi >/dev/null"),
+    ("report", 2, "and-status-not-exempt", "#!/usr/bin/env bash\nbash a >/dev/null && status=$?"),
+    ("report", 2, "or-cmd-not-exempt", "#!/usr/bin/env bash\nbash a >/dev/null || echo fallback"),
+    ("report", 2, "or-subshell-status", "#!/usr/bin/env bash\nbash a >/dev/null || (status=$?)"),
+    ("report", 2, "or-assign-with-cmd", "#!/usr/bin/env bash\nbash a >/dev/null || status=$? echo hi"),
+    ("report", 2, "or-two-assigns", "#!/usr/bin/env bash\nbash a >/dev/null || status=$? a=1"),
+    ("report", 2, "or-quoted-status-suffix", '#!/usr/bin/env bash\nbash a >/dev/null || status="$?"x'),
+    ("report", 2, "or-quoted-multi-parts", '#!/usr/bin/env bash\nbash a >/dev/null || status="$?x"'),
+    ("report", 2, "or-literal-assign", "#!/usr/bin/env bash\nbash a >/dev/null || status=0"),
+    ("report", 2, "or-braced-status", "#!/usr/bin/env bash\nbash a >/dev/null || status=${?}"),
+    ("report", 2, "or-other-param", "#!/usr/bin/env bash\nbash a >/dev/null || status=$other"),
+    ("accept", 0, "pipe-into-grep", "#!/usr/bin/env bash\nbash a | grep x >/dev/null"),
+    ("accept", 0, "subshell-pipe-into-grep", "#!/usr/bin/env bash\n(bash a | grep x) >/dev/null"),
+    ("accept", 0, "file-redir-then-grep", '#!/usr/bin/env bash\nbash a >"$o"; grep x "$o" >/dev/null'),
+    ("accept", 0, "saved-status-then-echo", "#!/usr/bin/env bash\nbash a >/dev/null || status=$?; echo x"),
+    ("accept", 0, "redir-overridden-to-file", "#!/usr/bin/env bash\nbash a >/dev/null >file"),
+    ("accept", 0, "dynamic-devnull-suffix", '#!/usr/bin/env bash\nbash a >/dev/null"$ext"'),
+    ("accept", 0, "env-no-command", "#!/usr/bin/env bash\nenv -u X >/dev/null"),
+    ("accept", 0, "env-post-assign-dash", "#!/usr/bin/env bash\nenv FOO=1 -S >/dev/null"),
+    ("accept", 0, "env-double-dash", "#!/usr/bin/env bash\nenv -- -S >/dev/null"),
+    ("accept", 0, "env-dynamic-cmd", '#!/usr/bin/env bash\nenv "$cmd" a >/dev/null'),
+    ("accept", 0, "bare-assign-redir", "#!/usr/bin/env bash\nFOO=1 >/dev/null"),
+    ("accept", 0, "dynamic-cmd", '#!/usr/bin/env bash\n"$cmd" a >/dev/null'),
+    ("accept", 0, "block-saved-status", "#!/usr/bin/env bash\n{ bash a || status=$?; } >/dev/null"),
+    ("accept", 0, "block-inner-bang", "#!/usr/bin/env bash\n{ ! bash a; } >/dev/null"),
+    ("accept", 0, "subshell-inner-file-redir", "#!/usr/bin/env bash\n(cd x && bash a >file) >/dev/null"),
+    ("accept", 0, "if-compound-cond", "#!/usr/bin/env bash\nif a && bash b >/dev/null; then :; fi"),
+    ("accept", 0, "heredoc-unquoted-text", "#!/usr/bin/env bash\ncat <<EOF\nbash a >/dev/null\nEOF"),
+    ("accept", 0, "heredoc-unquoted-cmdsubst", "#!/usr/bin/env bash\ncat <<EOF\n$(bash a >/dev/null)\nEOF"),
+)
+
+
+class DiscardedStdoutPolicyTest(unittest.TestCase):
+    """Exercise statement cases, quote/heredoc regressions, repository scan, and operational refusals."""
+
+    def setUp(self) -> None:
+        """Create an isolated temporary directory for planted test scripts."""
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="golusoris-discarded-stdout-")
+        self.root = Path(self._tmpdir.name).resolve()
+        self.addCleanup(self._tmpdir.cleanup)
+
+    def write_script(self, name: str, content: str) -> Path:
+        """Write UTF-8 shell script content into the temporary directory."""
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{content}\n", encoding="utf-8")
+        return path
+
+    def run_main(self, argv: list[str]) -> tuple[int, str, str]:
+        """Run policy.main() with argv and capture (exit_code, stdout, stderr)."""
+        out = io.StringIO()
+        err = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["discarded_stdout_policy.py", *argv]),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            code = policy.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_single_report(self, path: Path, line: int) -> None:
+        """Assert that scanning path reports one finding at line naming expect_success."""
+        code, out, err = self.run_main([str(path)])
+        self.assertEqual(code, 1, f"stdout={out!r} stderr={err!r}")
+        self.assertEqual(err, "")
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 1, f"unexpected findings: {lines!r}")
+        self.assertTrue(lines[0].startswith(f"{path}:{line}: "), lines[0])
+        self.assertIn("expect_success", lines[0])
+
+    def test_table_cases(self) -> None:
+        """Verify every migrated CASES row and AST boundary case produces its expected verdict and line."""
+        for verdict, want_line, slug, content in GUARD_CASES:
+            with self.subTest(case=slug):
+                planted = self.write_script(f"guard-{slug}.sh", content)
+                if verdict == "report":
+                    self.assert_single_report(planted, want_line)
+                else:
+                    code, out, err = self.run_main([str(planted)])
+                    self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_regression_sed_nested_quotes_in_command_substitution(self) -> None:
+        """Report a discarded interpreter call after v=\"$(sed -n 's/x\"\\([^\"]*\\)\".*/\\1/p' \"$f\")\"."""
+        suite = "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                "set -euo pipefail",
+                'suite_root="$(mktemp -d)"',
+                "trap 'rm -rf \"$suite_root\"' EXIT",
+                'f="$suite_root/sample.go"',
+                'printf \'x"ok"\\n\' >"$f"',
+                'v="$(sed -n \'s/x"\\([^"]*\\)".*/\\1/p\' "$f")"',
+                '[[ "$v" == "ok" ]]',
+                'bash "$suite_root/check.sh" >/dev/null',
+            ]
+        )
+        planted = self.write_script("sed_quote_trap_test.sh", suite)
+        self.assert_single_report(planted, 9)
+
+    def test_regression_python_heredoc_odd_quotes_in_command_substitution(self) -> None:
+        """Report a discarded interpreter call after a \"$(python3 - <<'PY' ... PY)\" block with odd quotes."""
+        suite = "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                "set -euo pipefail",
+                'suite_root="$(mktemp -d)"',
+                "trap 'rm -rf \"$suite_root\"' EXIT",
+                "out=\"$(python3 - <<'PY'",
+                "print('it\\'s uneven: \"')",
+                "PY",
+                ')"',
+                '[[ -n "$out" ]]',
+                'python3 "$suite_root/check.py" >/dev/null',
+            ]
+        )
+        planted = self.write_script("py_heredoc_quote_trap_test.sh", suite)
+        self.assert_single_report(planted, 10)
+
+    def test_heredoc_body_never_reported(self) -> None:
+        """Never report interpreter calls written inside quoted, indented, or unquoted here-documents."""
+        suite = "\n".join(
+            [
+                "#!/usr/bin/env bash",
+                "cat <<'EOF'",
+                "bash check.sh >/dev/null",
+                "env -S 'bash check.sh' >/dev/null",
+                "EOF",
+                "cat <<EOF",
+                "python3 check.py >/dev/null",
+                "$(sh check.sh >/dev/null)",
+                "EOF",
+            ]
+        )
+        planted = self.write_script("heredoc_only_test.sh", suite)
+        code, out, err = self.run_main([str(planted)])
+        self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_repository_without_arguments(self) -> None:
+        """Scanning this repository with no CLI arguments exits 0."""
+        code, out, err = self.run_main([])
+        self.assertEqual(code, 0, f"stdout={out!r} stderr={err!r}")
+        self.assertEqual((out, err), ("", ""))
+
+    def test_zero_files_fails_closed(self) -> None:
+        """Zero discovered test files write an error to stderr and exit non-zero."""
+        with patch.object(policy, "repository_root", return_value=self.root):
+            code, out, err = self.run_main([])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("no test files", err)
+
+    def test_missing_and_unreadable_files_fail_closed(self) -> None:
+        """Missing, unreadable, or invalid-UTF-8 files and directories write to stderr and exit non-zero."""
+        missing = self.root / "missing_test.sh"
+        code, out, err = self.run_main([str(missing)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("unreadable test file", err)
+
+        directory = self.root / "directory_test.sh"
+        directory.mkdir()
+        code, out, err = self.run_main([str(directory)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("unreadable test file", err)
+
+        bad_utf8 = self.root / "bad_utf8_test.sh"
+        bad_utf8.write_bytes(b"#!/usr/bin/env bash\n\xff\xfe\n")
+        code, out, err = self.run_main([str(bad_utf8)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("unreadable test file", err)
+
+        if hasattr(os, "geteuid") and os.geteuid() != 0:
+            unreadable = self.write_script("unreadable_test.sh", "#!/usr/bin/env bash")
+            unreadable.chmod(0)
+            self.addCleanup(unreadable.chmod, 0o600)
+            code, out, err = self.run_main([str(unreadable)])
+            self.assertNotEqual(code, 0)
+            self.assertEqual(out, "")
+            self.assertIn("unreadable test file", err)
+
+    def test_parse_error_fails_closed(self) -> None:
+        """Shell syntax errors write a diagnostic to stderr and exit non-zero."""
+        broken = self.write_script("broken_test.sh", "#!/usr/bin/env bash\nif then")
+        code, out, err = self.run_main([str(broken)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn(str(broken), err)
+
+    def test_shfmt_not_found_fails_closed(self) -> None:
+        """Missing SHFMT_BIN writes an error to stderr and exits non-zero."""
+        valid = self.write_script("valid_test.sh", "#!/usr/bin/env bash\necho ok")
+        absent = str(self.root / "no-such-shfmt")
+        with patch.dict(os.environ, {"SHFMT_BIN": absent}):
+            code, out, err = self.run_main([str(valid)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("no-such-shfmt", err)
+
+    def test_node_limit_reached_fails_closed(self) -> None:
+        """Exceeding MAX_AST_NODES writes an error to stderr and exits non-zero."""
+        valid = self.write_script("limit_test.sh", "#!/usr/bin/env bash\necho a\necho b")
+        with patch.object(policy, "MAX_AST_NODES", 3):
+            code, out, err = self.run_main([str(valid)])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertIn("exceeds", err)
+
+    def test_wiring_and_docstring_self_check(self) -> None:
+        """python-tests.sh registers this suite and both modules pass docstring coverage."""
+        repo = Path(__file__).resolve().parents[2]
+        runner = (repo / "scripts/ci/python-tests.sh").read_text(encoding="utf-8")
+        self.assertIn("scripts/ci/discarded_stdout_policy_test.py", runner)
+        here = Path(__file__).resolve().parent
+        for name in ("discarded_stdout_policy.py", "discarded_stdout_policy_test.py"):
+            target = here / name
+            text = target.read_text(encoding="utf-8")
+            self.assertEqual(docstring_coverage_policy.check_source(str(target), text), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
