@@ -24,8 +24,8 @@ import (
 	"github.com/golusoris/golusoris/core/clock"
 )
 
-// Policy configures [Do]. MaxAttempts is always required; without Delay so are
-// Initial, Max and Multiplier.
+// Policy configures [Do]. MaxAttempts is always required. Initial, Max and
+// Multiplier are required and Jitter applies only while Delay is nil.
 type Policy struct {
 	// Initial is the delay after the first failure; must be positive.
 	Initial time.Duration
@@ -45,7 +45,8 @@ type Policy struct {
 	// Delay, when set, gives the wait after failed calls (first = 1) and
 	// replaces Initial, Max, Multiplier and Jitter; zero or less skips it.
 	Delay func(failed int) time.Duration
-	// OnRetry, when set, runs before each retry's wait with that exact wait.
+	// OnRetry, when set, runs before each wait with that exact wait. A context
+	// that is done by then still ends Do without the retry.
 	OnRetry func(attempt int, err error, delay time.Duration)
 }
 

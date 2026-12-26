@@ -28,8 +28,8 @@ err := retry.Do(ctx, func(ctx context.Context) error {
 | `Multiplier` | >= 1; growth saturates at `Max`, never overflows |
 | `Jitter` | [0, 1]; delay drawn from `[d*(1-Jitter), d]` via `crypto/rand` |
 | `Retryable` | nil = retry all errors |
-| `Delay` | nil = backoff above; set: wait after failure n (from 1), replaces `Initial`/`Max`/`Multiplier`/`Jitter`; <= 0 = no wait |
-| `OnRetry` | nil = none; before each retry wait: attempt, error, exact wait |
+| `Delay` | nil = backoff above; set: four backoff rows not checked, not used; wait after failure n (from 1); <= 0 = no wait |
+| `OnRetry` | nil = none; before each wait: attempt, error, exact wait; done ctx still ends `Do` without retry |
 
 `DefaultPolicy()` = 5 attempts, 100ms x2 -> 10s, 20% jitter.
 

@@ -199,14 +199,14 @@ func TestPolicyValidate(t *testing.T) {
 	}
 }
 
-// timerCounter counts the timers Do starts.
-type timerCounter struct {
+// timerRecorder keeps the wait of every timer Do starts; read it after Do returns.
+type timerRecorder struct {
 	clock.Clock
-	timers atomic.Int32
+	waits []time.Duration
 }
 
-func (c *timerCounter) NewTimer(d time.Duration) clockwork.Timer {
-	c.timers.Add(1)
+func (c *timerRecorder) NewTimer(d time.Duration) clockwork.Timer {
+	c.waits = append(c.waits, d)
 	return c.Clock.NewTimer(d)
 }
 
@@ -243,7 +243,7 @@ func TestDoNonPositiveDelayNeverWaits(t *testing.T) {
 	for _, d := range []time.Duration{0, -1} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		clk := &timerCounter{Clock: clock.NewFake()}
+		clk := &timerRecorder{Clock: clock.NewFake()}
 		var reported []time.Duration
 		p := retry.Policy{
 			MaxAttempts: 3,
@@ -252,8 +252,8 @@ func TestDoNonPositiveDelayNeverWaits(t *testing.T) {
 		}
 		var calls int
 		err := retry.Do(ctx, func(context.Context) error { calls++; return errFlaky }, p, clk)
-		if !errors.Is(err, retry.ErrExhausted) || calls != 3 || clk.timers.Load() != 0 {
-			t.Errorf("delay %v: Do = %v, calls = %d, timers = %d", d, err, calls, clk.timers.Load())
+		if !errors.Is(err, retry.ErrExhausted) || calls != 3 || len(clk.waits) != 0 {
+			t.Errorf("delay %v: Do = %v, calls = %d, timers = %v", d, err, calls, clk.waits)
 		}
 		if !slices.Equal(reported, []time.Duration{0, 0}) {
 			t.Errorf("delay %v: OnRetry waits = %v, want two zero waits", d, reported)
@@ -313,12 +313,14 @@ func TestDoOnRetryGetsJitteredWait(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	fc := clock.NewFake()
+	clk := &timerRecorder{Clock: fc}
 	waits := make(chan time.Duration, 2)
+	reported := make([]time.Duration, 0, 2)
 	p := exactPolicy(3)
 	p.Jitter = 0.5
 	p.OnRetry = func(_ int, _ error, d time.Duration) { waits <- d }
 	var calls atomic.Int32
-	done := runAsync(ctx, func(context.Context) error { calls.Add(1); return errFlaky }, p, fc)
+	done := runAsync(ctx, func(context.Context) error { calls.Add(1); return errFlaky }, p, clk)
 	for i, base := range []time.Duration{100 * time.Millisecond, 200 * time.Millisecond} {
 		var d time.Duration
 		select {
@@ -329,10 +331,14 @@ func TestDoOnRetryGetsJitteredWait(t *testing.T) {
 		if d < base/2 || d > base {
 			t.Fatalf("OnRetry delay = %v, want within [%v, %v]", d, base/2, base)
 		}
+		reported = append(reported, d)
 		advanceExactly(ctx, t, fc, &calls, int32(i+1), d)
 	}
 	if err := <-done; !errors.Is(err, retry.ErrExhausted) || len(waits) != 0 {
 		t.Fatalf("Do = %v with %d extra OnRetry calls", err, len(waits))
+	}
+	if !slices.Equal(reported, clk.waits) {
+		t.Fatalf("OnRetry waits = %v, timers started = %v", reported, clk.waits)
 	}
 }
 
