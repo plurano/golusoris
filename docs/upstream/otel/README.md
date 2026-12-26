@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# go.opentelemetry.io/otel — v1.47.0 snapshot
+# go.opentelemetry.io/otel — v1.48.0 snapshot
 
-Pinned: **v1.47.0** (semconv API: **v1.26.0**)
-Source: [tagged source](https://github.com/open-telemetry/opentelemetry-go/tree/v1.47.0)
+Pinned: **v1.48.0** (semconv API: **v1.26.0**)
+Source: [tagged source](https://github.com/open-telemetry/opentelemetry-go/tree/v1.48.0)
 
 ## Tracer
 
@@ -118,4 +118,4 @@ ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(req.Hea
 
 - [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/)
 - [Semantic conventions](https://opentelemetry.io/docs/specs/semconv/)
-- [Changelog](https://github.com/open-telemetry/opentelemetry-go/blob/v1.47.0/CHANGELOG.md)
+- [Changelog](https://github.com/open-telemetry/opentelemetry-go/blob/v1.48.0/CHANGELOG.md)
