@@ -8,6 +8,12 @@ set -euo pipefail
 readonly core_schema_repo='https://github.com/yannh/kubernetes-json-schema'
 readonly crd_schema_repo='https://github.com/datreeio/CRDs-catalog'
 work_root=""
+schema_stage=""
+
+# Removes per-run temporary directories and any unpublished private schema staging tree on exit.
+cleanup_work_dirs() {
+	rm -rf -- ${work_root:+"$work_root"} ${schema_stage:+"$schema_stage"}
+}
 
 # Parses optional --root PATH so policy tests can run against isolated fixture repositories.
 resolve_scan_root() {
@@ -108,9 +114,8 @@ collect_crd_groups() {
 			/^[[:blank:]]*apiVersion:[[:blank:]]*/ {
 				val = $0
 				sub(/^[[:blank:]]*apiVersion:[[:blank:]]*/, "", val)
-				sub(/[[:blank:]]*$/, "", val)
-				if ((val ~ /^".*"$/) || (val ~ /^'\''.*'\''$/)) {
-					val = substr(val, 2, length(val) - 2)
+				if (match(val, /^"[^"]*"/) || match(val, /^'\''[^'\'']*'\''/)) {
+					val = substr(val, 2, RLENGTH - 2)
 				}
 				slash = index(val, "/")
 				if (slash > 0) {
@@ -134,21 +139,28 @@ collect_crd_groups() {
 	done
 }
 
-# Rejects a reused schema tree whose commit or working tree drifted from the repository pin.
+# Rejects a reused schema tree whose commit, index, or working tree drifted from the repository pin.
 verify_schema_tree() {
 	local tree="$1"
 	local commit="$2"
-	local head dirty
-	head="$(git --git-dir="$tree/.git" --work-tree="$tree" rev-parse HEAD)"
-	dirty="$(git --git-dir="$tree/.git" --work-tree="$tree" status --porcelain)"
-	if [[ "$head" != "$commit" || -n "$dirty" ]]; then
+	local -a git_cmd=(git -C "$tree" --git-dir="$tree/.git" --work-tree="$tree")
+	local head others
+	if ! head="$(GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" rev-parse --verify HEAD 2>/dev/null)"; then
+		head=none
+	fi
+	if [[ "$head" != "$commit" ]] ||
+		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" update-index -q --refresh >/dev/null 2>&1 ||
+		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" diff-files --quiet >/dev/null 2>&1 ||
+		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" diff-index --cached --quiet HEAD >/dev/null 2>&1 ||
+		! others="$(GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" ls-files -o 2>/dev/null)" ||
+		[[ -n "$others" ]]; then
 		printf 'cached schema tree %s must be clean at %s (HEAD=%s)\n' \
 			"$tree" "$commit" "$head" >&2
 		return 1
 	fi
 }
 
-# Reuses a verified tree in KUBECONFORM_SCHEMA_DIR or populates it when absent.
+# Reuses a verified tree in KUBECONFORM_SCHEMA_DIR or atomically publishes a private checkout.
 ensure_schema_tree() {
 	local tree="$1"
 	local url="$2"
@@ -156,9 +168,30 @@ ensure_schema_tree() {
 	shift 3
 	if [[ -e "$tree" ]]; then
 		verify_schema_tree "$tree" "$commit"
-	else
-		fetch_pinned_tree "$url" "$commit" "$tree" "$@"
+		return
 	fi
+	mkdir -p -- "$(dirname "$tree")"
+	trap cleanup_work_dirs EXIT
+	schema_stage="$(mktemp -d "${tree%/}.tmp.XXXXXX")"
+	fetch_pinned_tree "$url" "$commit" "$schema_stage" "$@"
+	local rename_err=""
+	if ! rename_err="$(
+		python3 -c 'import os, sys
+try:
+	os.rename(sys.argv[1], sys.argv[2])
+except OSError as err:
+	sys.exit(str(err))' "$schema_stage" "$tree" 2>&1
+	)"; then
+		rm -rf -- "$schema_stage"
+		schema_stage=""
+		if [[ -e "$tree" ]]; then
+			verify_schema_tree "$tree" "$commit"
+			return
+		fi
+		printf 'failed to publish schema tree %s: %s\n' "$tree" "$rename_err" >&2
+		return 1
+	fi
+	schema_stage=""
 }
 
 # Populates schema_dir from KUBECONFORM_SCHEMA_DIR or per-run sparse checkouts.
@@ -293,7 +326,7 @@ main() {
 	resolve_kubeconform_bin
 
 	work_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-kubeconform.XXXXXX")"
-	trap 'rm -rf "$work_root"' EXIT
+	trap cleanup_work_dirs EXIT
 	local stage="$work_root/manifests"
 	stage_manifests "$scan_root" "$stage"
 	prepare_schemas "$core_schema_repo" "$crd_schema_repo"

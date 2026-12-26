@@ -50,6 +50,23 @@ forbid_path() {
 	fi
 }
 
+# Lists direct entry names in a directory sorted and comma-joined, including hidden files.
+dir_entries() {
+	(
+		cd "$1"
+		shopt -s dotglob nullglob
+		local -a items=(*)
+		if ((${#items[@]} > 0)); then
+			printf '%s\n' "${items[@]}" | LC_ALL=C sort | tr '\n' ','
+		fi
+	)
+}
+
+# Prints the filesystem inode identifier of a path across POSIX and Windows platforms.
+path_inode() {
+	python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$1" 2>/dev/null
+}
+
 # Keeps passing live steps silent while printing combined output whenever a step fails.
 run_quiet() {
 	local output status=0
@@ -172,7 +189,51 @@ EOF
 	chmod +x "$fake_bin/sleep"
 }
 
-# Writes a PATH-prepended Git wrapper that injects controlled fetch and checkout failures.
+# Appends fault-injection and race-publication branches to the fake Git wrapper script.
+append_fake_git_modes() {
+	cat >>"$fake_bin/git" <<'EOF'
+if [[ -n "${FAKE_GIT_RACE_SRC:-}" && "$subcmd" == fetch && -d "$FAKE_GIT_RACE_SRC" && ! -e "${FAKE_GIT_RACE_DST:-}" ]]; then
+	mv "$FAKE_GIT_RACE_SRC" "$FAKE_GIT_RACE_DST"
+fi
+if [[ -n "${FAKE_GIT_FAIL_SUBCMD:-}" && "$subcmd" == "$FAKE_GIT_FAIL_SUBCMD" ]]; then
+	printf 'fatal: synthetic git %s failure\n' "$subcmd" >&2
+	exit 128
+fi
+if [[ "${FAKE_GIT_MODE:-}" == fetch_then_checkout ]]; then
+	step=0
+	[[ -f "$FAKE_GIT_STATE" ]] && step="$(<"$FAKE_GIT_STATE")"
+	if [[ "$subcmd" == fetch ]] && ((step == 0)); then
+		printf '1\n' >"$FAKE_GIT_STATE"
+		printf '1\n' >>"$FAKE_GIT_ATTEMPTS"
+		printf 'fatal: transient fetch failure\n' >&2
+		exit 128
+	fi
+	if [[ "$subcmd" == checkout ]] && ((step == 1)); then
+		printf '2\n' >"$FAKE_GIT_STATE"
+		printf '2\n' >>"$FAKE_GIT_ATTEMPTS"
+		: >"$target_dir/stale-from-attempt-2"
+		printf 'fatal: transient promisor checkout failure\n' >&2
+		exit 128
+	fi
+	if [[ "$subcmd" == fetch ]] && ((step == 2)); then
+		printf '3\n' >"$FAKE_GIT_STATE"
+		printf '3\n' >>"$FAKE_GIT_ATTEMPTS"
+	fi
+elif [[ "${FAKE_GIT_MODE:-}" == always_fail_fetch && "$subcmd" == fetch ]]; then
+	printf 'x\n' >>"$FAKE_GIT_ATTEMPTS"
+	printf 'fatal: synthetic permanent git fetch error\n' >&2
+	exit "${FAKE_GIT_EXIT:-128}"
+elif [[ "${FAKE_GIT_MODE:-}" == drop_stage_after_rev_parse && "$subcmd" == rev-parse ]]; then
+	sha="$("$real_git" "$@")"
+	rm -rf -- "$target_dir"
+	printf '%s\n' "$sha"
+	exit 0
+fi
+exec "$real_git" "$@"
+EOF
+}
+
+# Writes a PATH-prepended Git wrapper that injects controlled fetch, checkout, and race states.
 write_fake_git() {
 	local real_git
 	real_git="$(command -v git)"
@@ -181,7 +242,7 @@ write_fake_git() {
 set -euo pipefail
 real_git='$real_git'
 if [[ -n "\${FAKE_GIT_LOG:-}" ]]; then
-	printf 'prompt=%s args=%s\n' "\${GIT_TERMINAL_PROMPT-unset}" "\$*" >>"\$FAKE_GIT_LOG"
+	printf 'proto=%s prompt=%s args=%s\n' "\${GIT_ALLOW_PROTOCOL-unset}" "\${GIT_TERMINAL_PROMPT-unset}" "\$*" >>"\$FAKE_GIT_LOG"
 fi
 target_dir=""
 if [[ "\${1:-}" == -C ]]; then
@@ -190,39 +251,14 @@ fi
 subcmd=""
 for tok in "\$@"; do
 	case "\$tok" in
-	init | config | sparse-checkout | fetch | checkout | rev-parse | status)
+	init | config | sparse-checkout | fetch | checkout | rev-parse | status | update-index | diff-files | diff-index | ls-files)
 		subcmd="\$tok"
 		break
 		;;
 	esac
 done
-if [[ "\${FAKE_GIT_MODE:-}" == fetch_then_checkout ]]; then
-	step=0
-	[[ -f "\$FAKE_GIT_STATE" ]] && step="\$(<"\$FAKE_GIT_STATE")"
-	if [[ "\$subcmd" == fetch ]] && ((step == 0)); then
-		printf '1\n' >"\$FAKE_GIT_STATE"
-		printf '1\n' >>"\$FAKE_GIT_ATTEMPTS"
-		printf 'fatal: transient fetch failure\n' >&2
-		exit 128
-	fi
-	if [[ "\$subcmd" == checkout ]] && ((step == 1)); then
-		printf '2\n' >"\$FAKE_GIT_STATE"
-		printf '2\n' >>"\$FAKE_GIT_ATTEMPTS"
-		: >"\$target_dir/stale-from-attempt-2"
-		printf 'fatal: transient promisor checkout failure\n' >&2
-		exit 128
-	fi
-	if [[ "\$subcmd" == fetch ]] && ((step == 2)); then
-		printf '3\n' >"\$FAKE_GIT_STATE"
-		printf '3\n' >>"\$FAKE_GIT_ATTEMPTS"
-	fi
-elif [[ "\${FAKE_GIT_MODE:-}" == always_fail_fetch && "\$subcmd" == fetch ]]; then
-	printf 'x\n' >>"\$FAKE_GIT_ATTEMPTS"
-	printf 'fatal: synthetic permanent git fetch error\n' >&2
-	exit "\${FAKE_GIT_EXIT:-128}"
-fi
-exec "\$real_git" "\$@"
 EOF
+	append_fake_git_modes
 	chmod +x "$fake_bin/git"
 }
 
@@ -323,7 +359,7 @@ test_fetch_retries() {
 	assert_eq "$(tr '\n' ',' <"$sleep_log")" '10,20,40,' 'exponential backoff seconds'
 }
 
-# Verifies CRD group extraction across indentation, quotes, character allow-list, and 1..64 bounds.
+# Verifies CRD group extraction across indentation, quotes, trailing comments, character allow-list, and 1..64 bounds.
 test_crd_group_extraction() {
 	local grp_dir="$suite_root/groups"
 	mkdir -p "$grp_dir"
@@ -333,6 +369,9 @@ apiVersion: v1
 ---
 apiVersion: "v1"
 ---
+apiVersion: "v1" # "quoted.comment.io/v1"
+apiVersion: 'v1' # 'single.comment.io/v1'
+---
 apiVersion: "alpha-1.example.io/v1"
 ---
   apiVersion: 'beta.example.io/v1alpha1'
@@ -340,10 +379,16 @@ apiVersion: "alpha-1.example.io/v1"
       apiVersion: gamma.example.io/v2
 ---
 apiVersion: alpha-1.example.io/v1beta1
+---
+apiVersion: "delta.example.io/v1alpha1" # double-quoted note
+  apiVersion: 'epsilon.example.io/v1alpha1' # 'single-quoted' note
+apiVersion: zeta.example.io/v2 # unquoted note
 EOF
 	local got
 	got="$("$call" collect_crd_groups "$grp_dir/sample.yaml" | tr '\n' ',')"
-	assert_eq "$got" '/alpha-1.example.io/,/beta.example.io/,/gamma.example.io/,' 'extracted CRD patterns'
+	assert_eq "$got" \
+		'/alpha-1.example.io/,/beta.example.io/,/delta.example.io/,/epsilon.example.io/,/gamma.example.io/,/zeta.example.io/,' \
+		'extracted CRD patterns'
 
 	printf 'apiVersion: v1\nkind: ConfigMap\n' >"$grp_dir/core-only.yaml"
 	expect_exit 1 'CRD API group count outside bound 1..64: 0' \
@@ -375,6 +420,7 @@ init_stub_schema_pair() {
 	core_stub="$suite_root/core-stub"
 	crd_stub="$suite_root/crd-stub"
 	mkdir -p "$core_stub/${KUBERNETES_SCHEMA_VERSION}-standalone-strict" "$core_stub/v1.0.0-standalone"
+	printf '*.ignored\n' >"$core_stub/.gitignore"
 	printf '{}\n' >"$core_stub/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json"
 	printf '{}\n' >"$core_stub/v1.0.0-standalone/old.json"
 	git -C "$core_stub" init -q --template= -b main
@@ -395,7 +441,7 @@ init_stub_schema_pair() {
 	crd_stub_sha="$(git -C "$crd_stub" rev-parse HEAD)"
 }
 
-# Verifies per-run sparse schema fetch and KUBECONFORM_SCHEMA_DIR reuse plus drift rejection.
+# Verifies per-run sparse schema fetch and offline KUBECONFORM_SCHEMA_DIR reuse with uncheckouted root .gitignore.
 test_schema_preparation() {
 	init_stub_schema_pair
 	local per_run_work="$suite_root/per-run-work" manifest="$suite_root/per-run.yaml"
@@ -408,22 +454,163 @@ test_schema_preparation() {
 	require_file "$per_run_work/schemas/core/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json" \
 		'per-run core folder'
 	forbid_path "$per_run_work/schemas/core/v1.0.0-standalone" 'per-run unselected core version'
+	forbid_path "$per_run_work/schemas/core/.gitignore" 'per-run core root .gitignore outside sparse pattern'
 	require_file "$per_run_work/schemas/crds/argoproj.io/application_v1alpha1.json" 'per-run requested CRD group'
 	forbid_path "$per_run_work/schemas/crds/unrequested.io" 'per-run unrequested CRD group'
 
-	local cache_dir="$suite_root/cache-stub"
+	cache_dir="$suite_root/cache-stub"
 	local -a cached=(env SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$cache_dir"
 		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION")
 	local -a pins=(KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha")
 	run_quiet "${cached[@]}" "${pins[@]}" "$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
-	run_quiet "${cached[@]}" "${pins[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+	forbid_path "$cache_dir/core/.gitignore" 'shared core root .gitignore outside sparse pattern'
+	assert_eq "$(dir_entries "$cache_dir")" 'core,crds,' 'cold shared schema entries'
+	run_quiet "${cached[@]}" "${pins[@]}" GIT_ALLOW_PROTOCOL=none \
+		"$call" prepare_schemas file:///nonexistent file:///nonexistent
 	require_file "$cache_dir/crds/unrequested.io/other_v1.json" 'full CRD catalogue in KUBECONFORM_SCHEMA_DIR'
+
+	local warm_git_log="$suite_root/warm-verify.git.log"
+	touch -t 202001010000 "$cache_dir/core/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json"
+	run_quiet "${cached[@]}" "${pins[@]}" PATH="$fake_bin:$PATH" FAKE_GIT_LOG="$warm_git_log" \
+		"$call" prepare_schemas file:///nonexistent file:///nonexistent
+	if ! grep -Fq 'proto=none ' "$warm_git_log" || grep -Fq 'proto=unset ' "$warm_git_log"; then
+		fail_case "verify_schema_tree must enforce GIT_ALLOW_PROTOCOL=none: $(<"$warm_git_log")"
+	fi
 
 	expect_exit 1 "$cache_dir/core" "${cached[@]}" KUBERNETES_SCHEMA_COMMIT="$origin_commit" \
 		CRD_SCHEMA_COMMIT="$crd_stub_sha" "$call" prepare_schemas x y
+}
 
-	printf '{"tampered":true}\n' >"$cache_dir/crds/unrequested.io/other_v1.json"
-	expect_exit 1 "$cache_dir/crds" "${cached[@]}" "${pins[@]}" "$call" prepare_schemas x y
+# Verifies shared tree drift refusal across ignored, hidden-untracked, modified, deleted, and staged states.
+test_schema_tree_cleanliness() {
+	local -a cached=(env SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$cache_dir"
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION"
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha")
+	mkdir -p "$cache_dir/core/.git/info"
+	printf 'ignored.tmp\n' >"$cache_dir/core/.git/info/exclude"
+	: >"$cache_dir/core/ignored.tmp"
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	rm -f "$cache_dir/core/ignored.tmp" "$cache_dir/core/.git/info/exclude"
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	git -C "$cache_dir/core" config status.showUntrackedFiles no
+	: >"$cache_dir/core/untracked.tmp"
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	rm -f "$cache_dir/core/untracked.tmp"
+	git -C "$cache_dir/core" config --unset status.showUntrackedFiles
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	local tracked="$cache_dir/crds/unrequested.io/other_v1.json"
+	printf '{"tampered":true}\n' >"$tracked"
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	git -C "$cache_dir/crds" checkout -q -- .
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	rm -f "$tracked"
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	git -C "$cache_dir/crds" checkout -q -- .
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	printf '{"staged":true}\n' >"$tracked"
+	git -C "$cache_dir/crds" add unrequested.io/other_v1.json
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	git -C "$cache_dir/crds" reset -q HEAD -- .
+	git -C "$cache_dir/crds" checkout -q -- .
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+}
+
+# Verifies refusal on Git plumbing errors, unborn repositories without commits, and uninitialized nested folders.
+test_schema_tree_invalid_git() {
+	local -a pins=(SCHEMA_FETCH_DELAY_SECONDS=0 KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION"
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha")
+	local subcmd
+	for subcmd in update-index ls-files; do
+		expect_exit 1 'must be clean at' env KUBECONFORM_SCHEMA_DIR="$cache_dir" "${pins[@]}" \
+			PATH="$fake_bin:$PATH" FAKE_GIT_FAIL_SUBCMD="$subcmd" "$call" prepare_schemas x y
+	done
+
+	mkdir -p "$core_stub/nested-cache/core"
+	expect_exit 1 'HEAD=none' env KUBECONFORM_SCHEMA_DIR="$core_stub/nested-cache" "${pins[@]}" \
+		"$call" prepare_schemas x y
+	rm -rf "$core_stub/nested-cache"
+
+	local unborn_dir="$suite_root/unborn-schemas" unborn_out="" unborn_rc=0
+	mkdir -p "$unborn_dir/core"
+	git -C "$unborn_dir/core" init -q --template=
+	unborn_out="$(env LC_ALL=C KUBECONFORM_SCHEMA_DIR="$unborn_dir" "${pins[@]}" \
+		"$call" prepare_schemas x y 2>&1)" || unborn_rc=$?
+	assert_eq "$unborn_rc" '1' "unborn schema tree exit code ($unborn_out)"
+	if [[ "$unborn_out" != *'must be clean at'* || "$unborn_out" != *'HEAD=none'* ||
+		"$unborn_out" == *'ambiguous argument'* ]]; then
+		fail_case "unexpected unborn schema tree diagnostic: $unborn_out"
+	fi
+}
+
+# Verifies concurrent schema publication keeps the winning inode and rejects a bad winner without leaking staging folders.
+test_schema_publish_races() {
+	local winner_src="$suite_root/race-winner-core" race_dir="$suite_root/race-cache"
+	SCHEMA_FETCH_DELAY_SECONDS=0 run_quiet fetch_pinned_tree "file://$core_stub" "$core_stub_sha" \
+		"$winner_src" "/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/"
+	local winner_ino
+	winner_ino="$(path_inode "$winner_src")"
+	run_quiet env PATH="$fake_bin:$PATH" FAKE_GIT_RACE_SRC="$winner_src" \
+		FAKE_GIT_RACE_DST="$race_dir/core" SCHEMA_FETCH_DELAY_SECONDS=0 \
+		KUBECONFORM_SCHEMA_DIR="$race_dir" KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" \
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha" \
+		"$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	assert_eq "$(path_inode "$race_dir/core")" "$winner_ino" 'winning published tree inode'
+	assert_eq "$(dir_entries "$race_dir")" 'core,crds,' 'race cache has no leftover private folder'
+
+	local wrong_src="$suite_root/race-wrong-core" bad_race_dir="$suite_root/bad-race-cache"
+	SCHEMA_FETCH_DELAY_SECONDS=0 run_quiet fetch_pinned_tree "$origin_url" "$origin_commit" \
+		"$wrong_src" '/wanted/'
+	local wrong_ino
+	wrong_ino="$(path_inode "$wrong_src")"
+	expect_exit 1 'must be clean at' env PATH="$fake_bin:$PATH" FAKE_GIT_RACE_SRC="$wrong_src" \
+		FAKE_GIT_RACE_DST="$bad_race_dir/core" SCHEMA_FETCH_DELAY_SECONDS=0 \
+		KUBECONFORM_SCHEMA_DIR="$bad_race_dir" KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" \
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha" \
+		"$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	assert_eq "$(path_inode "$bad_race_dir/core")" "$wrong_ino" 'wrong published tree not deleted'
+	assert_eq "$(dir_entries "$bad_race_dir")" 'core,' 'failed race has no leftover private folder'
+}
+
+# Verifies recovery past leftover private staging folders, failed-fetch cleanup on exit, and rename-error diagnostics.
+test_schema_interrupted_fill() {
+	local partial_dir="$suite_root/partial-cache" leftover
+	mkdir -p "$partial_dir"
+	leftover="$(mktemp -d "$partial_dir/core.tmp.XXXXXX")"
+	git -C "$leftover" init -q --template=
+	: >"$leftover/half-written.json"
+	run_quiet env SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$partial_dir" \
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" \
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha" \
+		"$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	require_file "$partial_dir/core/${KUBERNETES_SCHEMA_VERSION}-standalone-strict/configmap-v1.json" \
+		'fetched core despite leftover private folder'
+	assert_eq "$(dir_entries "$partial_dir")" "core,$(basename "$leftover"),crds," \
+		'only pre-existing leftover plus published trees remain'
+
+	local fail_dir="$suite_root/fail-cache" fail_attempts="$suite_root/fail-cache.attempts"
+	expect_exit 128 'fatal: synthetic permanent git fetch error' \
+		env PATH="$fake_bin:$PATH" FAKE_GIT_MODE=always_fail_fetch FAKE_GIT_ATTEMPTS="$fail_attempts" \
+		SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$fail_dir" \
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" \
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha" \
+		"$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	assert_eq "$(wc -l <"$fail_attempts" | tr -d ' ')" '4' 'failed shared fetch attempt count'
+	forbid_path "$fail_dir/core" 'final path absent when all fetch attempts fail'
+	assert_eq "$(dir_entries "$fail_dir")" '' 'no private folder left after script exit'
+
+	local vanish_dir="$suite_root/vanish-cache"
+	expect_exit 1 'No such file or directory' \
+		env PATH="$fake_bin:$PATH" FAKE_GIT_MODE=drop_stage_after_rev_parse \
+		SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$vanish_dir" \
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION" \
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha" \
+		"$call" prepare_schemas "file://$core_stub" "file://$crd_stub"
+	forbid_path "$vanish_dir/core" 'final path absent when rename fails without winner'
+	assert_eq "$(dir_entries "$vanish_dir")" '' 'no private folder left on rename error'
 }
 
 # Verifies Docker --network none, /schemas read-only mount, and native local path templates.
@@ -536,6 +723,21 @@ test_shared_schema_contract() {
 	git --git-dir="$shared_schemas/core/.git" --work-tree="$shared_schemas/core" checkout -q -- .
 }
 
+# Verifies kubeconform.sh removes its unpublished private staging folder on entrypoint exit after failed fetches.
+test_shared_schema_failed_fetch_cleanup() {
+	local fail_root fail_dir="$suite_root/e2e-fail-schemas"
+	local fail_attempts="$suite_root/e2e-fail.attempts" fake_log="$suite_root/e2e-fake.log"
+	fail_root="$(new_fixture e2e-fail-fetch negative/clean-configmap.yaml)"
+	expect_exit 128 'fatal: synthetic permanent git fetch error' \
+		env PATH="$fake_bin:$PATH" FAKE_GIT_MODE=always_fail_fetch FAKE_GIT_ATTEMPTS="$fail_attempts" \
+		SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$fail_dir" \
+		FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$fail_root"
+	assert_eq "$(wc -l <"$fail_attempts" | tr -d ' ')" '4' 'entrypoint failed fetch attempt count'
+	forbid_path "$fail_dir/core" 'entrypoint final path absent after failed fetch'
+	assert_eq "$(dir_entries "$fail_dir")" '' 'entrypoint exit trap removed private folder'
+}
+
 # Runs live kubeconform checks for missing schemas and HISS positive, negative, and gap shapes.
 test_shared_schema_live_cases() {
 	local unknown_root
@@ -568,9 +770,14 @@ test_fetch_sparse_and_validation
 test_fetch_retries
 test_crd_group_extraction
 test_schema_preparation
+test_schema_tree_cleanliness
+test_schema_tree_invalid_git
+test_schema_publish_races
+test_schema_interrupted_fill
 test_validator_cmd
 test_cli_guards
 test_shared_schema_contract
+test_shared_schema_failed_fetch_cleanup
 test_shared_schema_live_cases
 
 printf 'kubeconform pin, schema, selection, failure, and HISS policy tests passed\n'
