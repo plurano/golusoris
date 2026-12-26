@@ -1,0 +1,208 @@
+2026-12-26T08:15:38+01:00 substitute: v0.23.0 -> v0.22.10-0.20261226054225-92a2f98b3c06 (commit 92a2f98b3c062c682f426332a5bb7f672217f7f2)
+2026-12-26T08:15:38+01:00 go version go1.27.5 linux/amd64
+2026-12-26T08:15:38+01:00 from: v0.22.9
+2026-12-26T08:15:38+01:00 to: v0.23.0
+2026-12-26T08:15:38+01:00 data: ledger rows in postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+2026-12-26T08:15:41+01:00 built golusoris and golusoris-mcp 0.22.9 from v0.22.9 (ec93cec17394acf6b03063bc158960404c13cf7a)
+2026-12-26T08:15:43+01:00 built golusoris and golusoris-mcp 0.23.0 from HEAD (92a2f98b3c062c682f426332a5bb7f672217f7f2)
+  created upgapp/REUSE.toml
+  created upgapp/go.mod
+  created upgapp/cmd/app/main.go
+  created upgapp/LICENSE
+
+App scaffolded in ./upgapp (EUPL-1.2, REUSE-ready)
+Next steps:
+  cd upgapp
+  go get github.com/golusoris/golusoris/core@latest
+  go mod tidy
+  go run ./cmd/app
+go: upgraded go 1.27.0 => 1.27.5
+go: added github.com/CAFxX/httpcompression v0.0.9
+go: added github.com/alexedwards/argon2id v1.0.0
+go: added github.com/andybalholm/brotli v1.2.8
+go: added github.com/aws/aws-sdk-go-v2 v1.49.1
+go: added github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.30
+go: added github.com/aws/aws-sdk-go-v2/config v1.33.29
+go: added github.com/aws/aws-sdk-go-v2/credentials v1.21.10
+go: added github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.13
+go: added github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.5
+go: added github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16
+go: added github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16
+go: added github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.16
+go: added github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.28
+go: added github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.17
+go: added github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.16
+go: added github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.16
+go: added github.com/aws/aws-sdk-go-v2/service/s3 v1.118.0
+go: added github.com/aws/aws-sdk-go-v2/service/signin v1.15.0
+go: added github.com/aws/aws-sdk-go-v2/service/sso v1.40.0
+go: added github.com/aws/aws-sdk-go-v2/service/ssooidc v1.45.0
+go: added github.com/aws/aws-sdk-go-v2/service/sts v1.56.0
+go: added github.com/aws/smithy-go v1.29.0
+go: added github.com/beorn7/perks v1.0.1
+go: added github.com/bmatcuk/doublestar/v4 v4.10.4
+go: added github.com/casbin/casbin/v3 v3.11.0
+go: added github.com/casbin/govaluate v1.10.0
+go: added github.com/cespare/xxhash/v2 v2.3.0
+go: added github.com/coreos/go-oidc/v3 v3.21.0
+go: added github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
+go: added github.com/emicklei/go-restful/v3 v3.13.0
+go: added github.com/evanphx/json-patch/v5 v5.9.11
+go: added github.com/fatih/color v1.19.0
+go: added github.com/felixge/httpsnoop v1.1.0
+go: added github.com/fsnotify/fsnotify v1.10.1
+go: added github.com/fxamacker/cbor/v2 v2.10.0
+go: added github.com/gabriel-vasile/mimetype v1.4.16
+go: added github.com/go-chi/chi/v5 v5.5.0
+go: added github.com/go-faster/errors v0.8.0
+go: added github.com/go-jose/go-jose/v4 v4.1.6
+go: added github.com/go-logr/logr v1.4.4
+go: added github.com/go-logr/stdr v1.2.2
+go: added github.com/go-openapi/jsonpointer v1.0.1
+go: added github.com/go-openapi/jsonreference v1.0.2
+go: added github.com/go-openapi/swag v0.29.2
+go: added github.com/go-openapi/swag/cmdutils v0.29.2
+go: added github.com/go-openapi/swag/conv v0.29.2
+go: added github.com/go-openapi/swag/fileutils v0.29.2
+go: added github.com/go-openapi/swag/jsonutils v0.29.2
+go: added github.com/go-openapi/swag/loading v0.29.2
+go: added github.com/go-openapi/swag/mangling v0.29.2
+go: added github.com/go-openapi/swag/netutils v0.29.2
+go: added github.com/go-openapi/swag/pools v0.29.2
+go: added github.com/go-openapi/swag/stringutils v0.29.2
+go: added github.com/go-openapi/swag/typeutils v0.29.2
+go: added github.com/go-openapi/swag/yamlutils v0.29.2
+go: added github.com/go-playground/locales v0.14.2
+go: added github.com/go-playground/universal-translator v0.18.2
+go: added github.com/go-playground/validator/v10 v10.30.6
+go: added github.com/go-viper/mapstructure/v2 v2.5.0
+go: added github.com/golang-migrate/migrate/v4 v4.20.1
+go: added github.com/golusoris/golusoris v0.22.9
+go: added github.com/golusoris/golusoris/core v0.12.1
+go: added github.com/google/gnostic-models v0.7.1
+go: added github.com/google/jsonschema-go v0.4.3
+go: added github.com/google/uuid v1.6.0
+go: added github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.4
+go: added github.com/hashicorp/go-cleanhttp v0.5.2
+go: added github.com/hashicorp/go-retryablehttp v0.7.8
+go: added github.com/jackc/pgerrcode v0.0.0-20250907135507-afb5586c32a6
+go: added github.com/jackc/pgpassfile v1.0.0
+go: added github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761
+go: added github.com/jackc/pgx/v5 v5.13.0
+go: added github.com/jackc/puddle/v2 v2.2.3
+go: added github.com/jinzhu/inflection v1.0.0
+go: added github.com/jonboulle/clockwork v0.5.0
+go: added github.com/json-iterator/go v1.1.12
+go: added github.com/klauspost/compress v1.20.5
+go: added github.com/knadh/koanf/maps v0.1.3
+go: added github.com/knadh/koanf/parsers/json v1.0.1
+go: added github.com/knadh/koanf/parsers/yaml v1.1.1
+go: added github.com/knadh/koanf/providers/env/v2 v2.0.2
+go: added github.com/knadh/koanf/providers/file v1.2.1
+go: added github.com/knadh/koanf/v2 v2.3.8
+go: added github.com/leodido/go-urn v1.5.0
+go: added github.com/lmittmann/tint v1.2.1
+go: added github.com/mattn/go-colorable v0.1.16
+go: added github.com/mattn/go-isatty v0.0.24
+go: added github.com/maypok86/otter/v2 v2.3.0
+go: added github.com/mitchellh/copystructure v1.2.0
+go: added github.com/mitchellh/reflectwalk v1.0.2
+go: added github.com/modelcontextprotocol/go-sdk v1.8.0
+go: added github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd
+go: added github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee
+go: added github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822
+go: added github.com/pgvector/pgvector-go v0.4.1
+go: added github.com/pgvector/pgvector-go/pgx v0.4.1
+go: added github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
+go: added github.com/prometheus/client_golang v1.25.0
+go: added github.com/prometheus/client_model v0.6.3
+go: added github.com/prometheus/common v0.72.1
+go: added github.com/prometheus/procfs v0.22.0
+go: added github.com/puzpuzpuz/xsync/v3 v3.5.1
+go: added github.com/redis/rueidis v1.0.80
+go: added github.com/riverqueue/river v0.49.0
+go: added github.com/riverqueue/river/riverdriver v0.49.0
+go: added github.com/riverqueue/river/riverdriver/riverpgxv5 v0.49.0
+go: added github.com/riverqueue/river/rivershared v0.49.0
+go: added github.com/riverqueue/river/rivertype v0.49.0
+go: added github.com/riverqueue/rivercontrib/otelriver v0.12.0
+go: added github.com/segmentio/asm v1.2.1
+go: added github.com/segmentio/encoding v0.5.4
+go: added github.com/segmentio/ksuid v1.0.4
+go: added github.com/sony/gobreaker/v2 v2.4.0
+go: added github.com/spf13/pflag v1.0.10
+go: added github.com/stretchr/testify v1.12.1
+go: added github.com/tidwall/gjson v1.21.3
+go: added github.com/tidwall/match v1.2.0
+go: added github.com/tidwall/pretty v1.3.1
+go: added github.com/tidwall/sjson v1.2.12
+go: added github.com/tmthrgd/go-hex v0.0.0-20190904060850-447a3041c3bc
+go: added github.com/uptrace/bun v1.3.0
+go: added github.com/uptrace/bun/dialect/pgdialect v1.3.0
+go: added github.com/uptrace/bun/extra/bundebug v1.3.0
+go: added github.com/vmihailenco/msgpack/v5 v5.4.1
+go: added github.com/vmihailenco/tagparser/v2 v2.0.0
+go: added github.com/wneessen/go-mail v0.8.2
+go: added github.com/x448/float16 v0.8.4
+go: added github.com/yosida95/uritemplate/v3 v3.0.2
+go: added go.opentelemetry.io/auto/sdk v1.2.1
+go: added go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0
+go: added go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
+go: added go.opentelemetry.io/otel v1.47.0
+go: added go.opentelemetry.io/otel/log v1.47.0
+go: added go.opentelemetry.io/otel/metric v1.47.0
+go: added go.opentelemetry.io/otel/trace v1.47.0
+go: added go.uber.org/dig v1.19.0
+go: added go.uber.org/fx v1.24.0
+go: added go.uber.org/multierr v1.11.0
+go: added go.uber.org/zap v1.28.0
+go: added go.yaml.in/yaml/v2 v2.4.4
+go: added go.yaml.in/yaml/v3 v3.0.6
+go: added golang.org/x/crypto v0.61.0
+go: added golang.org/x/net v0.65.0
+go: added golang.org/x/oauth2 v0.37.0
+go: added golang.org/x/sync v0.25.0
+go: added golang.org/x/sys v0.51.0
+go: added golang.org/x/term v0.49.0
+go: added golang.org/x/text v0.45.0
+go: added golang.org/x/time v0.16.0
+go: added gomodules.xyz/jsonpatch/v2 v2.5.0
+go: added google.golang.org/genproto/googleapis/rpc v0.0.0-20261012220534-4341edf3f941
+go: added google.golang.org/grpc v1.84.0
+go: added google.golang.org/protobuf v1.36.12
+go: added gopkg.in/evanphx/json-patch.v4 v4.13.0
+go: added gopkg.in/inf.v0 v0.9.1
+go: added k8s.io/api v0.37.2
+go: added k8s.io/apiextensions-apiserver v0.37.0
+go: added k8s.io/apimachinery v0.37.2
+go: added k8s.io/client-go v0.37.2
+go: added k8s.io/klog/v2 v2.140.0
+go: added k8s.io/kube-openapi v0.0.0-20260821135717-be32def86098
+go: added k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
+go: added sigs.k8s.io/controller-runtime v0.25.3
+go: added sigs.k8s.io/json v0.0.0-20260909141634-11ed52e25bc5
+go: added sigs.k8s.io/randfill v1.0.0
+go: added sigs.k8s.io/structured-merge-diff/v6 v6.4.2
+go: added sigs.k8s.io/yaml v1.6.0
+2026-12-26T08:15:45+01:00 modules before: github.com/golusoris/golusoris v0.22.9;github.com/golusoris/golusoris/core v0.12.1;
+row 1|refund|-5|USD rendered="-0.05 USD"
+row 2|fee|1234|KWD rendered="1.234 KWD"
+row 3|sale|120000|JPY rendered="120000 JPY"
+row 4|credit|-99|EUR rendered="-0.99 EUR"
+checksum: d3a7c3a99725cc8902ba37217ec063c4
+2026-12-26T08:17:20+01:00 seeded with v0.22.9: d01b5d14695931d2299cb00047cfce32
+2026-12-26T08:17:20+01:00 run: golusoris bump v0.22.10-0.20261226054225-92a2f98b3c06
+Running: go get github.com/golusoris/golusoris@v0.22.10-0.20261226054225-92a2f98b3c06
+Running: go mod tidy
+
+Bumped github.com/golusoris/golusoris to v0.22.10-0.20261226054225-92a2f98b3c06.
+Check docs/migrations/ in the framework repo for breaking-change notes.
+2026-12-26T08:17:22+01:00 modules after: github.com/golusoris/golusoris v0.22.10-0.20261226054225-92a2f98b3c06;github.com/golusoris/golusoris/core v0.12.1;
+row 1|refund|-5|USD rendered="-0.05 USD"
+row 2|fee|1234|KWD rendered="1.234 KWD"
+row 3|sale|120000|JPY rendered="120000 JPY"
+row 4|credit|-99|EUR rendered="-0.99 EUR"
+checksum: d3a7c3a99725cc8902ba37217ec063c4
+2026-12-26T08:17:33+01:00 check: rows, checksum and schema version unchanged after the upgrade; rc=0
+2026-12-26T08:17:34+01:00 negative case: planted row change detected
+2026-12-26T08:17:34+01:00 result: PASS
