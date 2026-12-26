@@ -21,16 +21,17 @@ env:
 permissions:
   contents: read
 
-# Superseding only makes sense per pull request: there `github.ref` is
-# refs/pull/N/merge, so each PR owns its group and a force-push cancels only
-# its own stale run. On `push` the same expression collapses to the single
-# group CI-refs/heads/main that EVERY main commit shares, so each merge
-# evicted the previous commit's run -- 60 consecutive main runs were cancelled
-# and main never once produced a CI verdict. Every commit on main must reach a
-# conclusion: it is the status the release gate reads.
+# A pull request run (refs/pull/N/merge) and a merge queue run
+# (refs/heads/gh-readonly-queue/main/pr-N-<base>) each own their `github.ref`
+# group, so a newer run cancels only its own stale one. On `push` the same
+# expression collapses to the single group CI-refs/heads/main that EVERY main
+# commit shares, so each merge evicted the previous commit's run -- 60
+# consecutive main runs were cancelled and main never once produced a CI
+# verdict. Every commit on main must reach a conclusion: it is the status the
+# release gate reads.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   # ── Conventional-commit PR title ────────────────────────────────────────────
