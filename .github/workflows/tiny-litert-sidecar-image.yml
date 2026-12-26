@@ -29,8 +29,8 @@ permissions:
 
 concurrency:
   group: tiny-litert-sidecar-${{ inputs.version || github.ref }}
-  # Only build-only PR runs cancel; the publish job keeps its own non-cancelling group.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Build-only pull request and merge queue runs cancel; the publish job keeps its own non-cancelling group.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   contracts:

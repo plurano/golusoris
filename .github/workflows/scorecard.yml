@@ -11,7 +11,7 @@ name: Scorecard
 # Cancel a stale run when a newer commit supersedes it (#196).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 on:
   pull_request:
