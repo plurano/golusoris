@@ -2,7 +2,7 @@ module github.com/golusoris/golusoris/media/3d
 
 go 1.27.5
 
-require github.com/g3n/engine v0.2.0
+require github.com/g3n/engine v0.3.0
 
 require (
 	github.com/go-gl/glfw/v3.3/glfw v0.0.0-20260823155953-d41da22a9587 // indirect

@@ -7,6 +7,7 @@ package sign
 import (
 	"context"
 	"crypto"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -74,10 +75,20 @@ func (k *keyPair) GetKeyAlgorithm() string {
 	case signature.ED25519:
 		return "ED25519"
 	case signature.MLDSA:
-		return "" // sigstore-go v1.3.0 makes no ML-DSA key pair, so it sets no family name (TestSigstoreMakesNoMLDSAKeyPair)
+		return k.mldsaName()
 	default:
 		return ""
 	}
+}
+
+// mldsaName returns the parameter set, such as ML-DSA-44, the form sigstore-go
+// uses for its own ML-DSA key pair.
+func (k *keyPair) mldsaName() string {
+	pub, ok := k.signer.Public().(*mldsa.PublicKey)
+	if !ok {
+		return ""
+	}
+	return pub.Parameters().String()
 }
 
 func (k *keyPair) GetPublicKey() crypto.PublicKey { return k.signer.Public() }

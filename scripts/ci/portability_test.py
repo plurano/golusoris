@@ -1891,7 +1891,9 @@ class PactFFIInstallerTests(TestCase):
                 "require github.com/pact-foundation/pact-go/v2 v9.9.9\n",
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(pact_ffi.InstallError, "expected v2.8.0"):
+            with self.assertRaisesRegex(
+                pact_ffi.InstallError, re.escape(f"expected v{pact_ffi.PACT_GO_VERSION} ")
+            ):
                 pact_ffi.verify_pact_go_pin(module)
 
     def test_positive_pact_go_version_pin_matches_installer_contract(self) -> None:

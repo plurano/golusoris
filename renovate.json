@@ -554,6 +554,20 @@
       "allowedVersions": "<2026"
     },
     {
+      "description": "controller-runtime v0.25 compiles against the k8s.io v0.37 modules only; v0.38 moves to structured-merge-diff v7. Raise the limit with the controller-runtime release that requires k8s.io v0.38.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apiextensions-apiserver",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "k8s.io/dynamic-resource-allocation"
+      ],
+      "allowedVersions": "<0.38"
+    },
+    {
       "description": "Auto-merge low-risk updates (pin/digest/patch/minor) once required checks pass — keeps the queue self-clearing.",
       "matchUpdateTypes": [
         "pin",

@@ -235,7 +235,7 @@ jobs:
             printf 'not gofumpt-formatted:\n%s\n' "$unformatted" >&2
             exit 1
           }
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: ${{ inputs.golangci-version }}
           working-directory: ${{ inputs.working-directory }}
@@ -521,7 +521,7 @@ jobs:
       - name: Run tests (Linux — full suite)
         if: runner.os == 'Linux'
         env:
-          # v0.44.0 can reuse a stopped shared Ryuk after a package gap
+          # v0.45.0 can reuse a stopped shared Ryuk after a package gap
           # (testcontainers/testcontainers-go#3867). Keep it alive within this
           # bounded job until testcontainers/testcontainers-go#3868 ships.
           RYUK_RECONNECTION_TIMEOUT: 30m

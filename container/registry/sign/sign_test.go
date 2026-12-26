@@ -32,10 +32,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/jonboulle/clockwork"
-	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
-	sgsign "github.com/sigstore/sigstore-go/pkg/sign"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 	"github.com/sigstore/sigstore/pkg/signature"
 
@@ -416,19 +414,6 @@ func TestImage_UnsupportedKey(t *testing.T) {
 	}
 	if _, err = sign.Image(testCtx(t), newClient(t), ref, sign.Signer{Key: p224}, sign.Options{}); !errors.Is(err, sign.ErrInvalidOptions) {
 		t.Fatalf("err = %v, want ErrInvalidOptions", err)
-	}
-}
-
-// TestSigstoreMakesNoMLDSAKeyPair shows why keyPair.GetKeyAlgorithm has no ML-DSA family name to follow.
-func TestSigstoreMakesNoMLDSAKeyPair(t *testing.T) {
-	t.Parallel()
-	opts := &sgsign.EphemeralKeypairOptions{Algorithm: protocommon.PublicKeyDetails_ML_DSA_65}
-	if _, err := sgsign.NewEphemeralKeypair(opts); err == nil {
-		t.Fatal("NewEphemeralKeypair(ML-DSA-65) = nil error; name its family in keyPair.GetKeyAlgorithm")
-	}
-	opts.Algorithm = protocommon.PublicKeyDetails_PKIX_ED25519
-	if pair, err := sgsign.NewEphemeralKeypair(opts); err != nil || pair.GetKeyAlgorithm() != "ED25519" {
-		t.Fatalf("NewEphemeralKeypair(Ed25519) = %v, %v, want family ED25519", pair, err)
 	}
 }
 
