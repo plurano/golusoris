@@ -161,6 +161,8 @@ func mapQBittorrentTorrent(t qbt.Torrent) Torrent {
 	}
 }
 
+// mapQBittorrentState folds qBittorrent's states into the shared set; a state
+// it does not know becomes StateUnknown.
 func mapQBittorrentState(s qbt.TorrentState) State {
 	switch s {
 	case qbt.TorrentStateError, qbt.TorrentStateMissingFiles:
@@ -175,7 +177,7 @@ func mapQBittorrentState(s qbt.TorrentState) State {
 		return StateChecking
 	case qbt.TorrentStateUploading, qbt.TorrentStateStalledUp, qbt.TorrentStateForcedUp:
 		return StateSeeding
-	case qbt.TorrentStateDownloading, qbt.TorrentStateMetaDl,
+	case qbt.TorrentStateDownloading, qbt.TorrentStateMetaDl, qbt.TorrentStateForcedMetaDl,
 		qbt.TorrentStateStalledDl, qbt.TorrentStateForcedDl, qbt.TorrentStateAllocating:
 		return StateDownloading
 	case qbt.TorrentStateMoving, qbt.TorrentStateUnknown:

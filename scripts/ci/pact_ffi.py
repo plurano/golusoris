@@ -24,8 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-PACT_GO_VERSION = "2.8.0"
-FFI_VERSION = "0.5.8"
+PACT_GO_VERSION = "2.9.2"
+FFI_VERSION = "0.5.12"
 RELEASE_BASE = (
     "https://github.com/pact-foundation/pact-reference/releases/download/"
     f"libpact_ffi-v{FFI_VERSION}"
@@ -55,36 +55,36 @@ class Asset:
     library: str
 
 
-# Digests are GitHub release-asset SHA-256 values for libpact_ffi-v0.5.8.
+# Digests are GitHub release-asset SHA-256 values for libpact_ffi-v0.5.12.
 ASSETS = {
     ("Linux", "x86_64"): Asset(
         "libpact_ffi-linux-x86_64.so.gz",
-        "2e4e234bac79be7d934df7111f72d98c289c66e56ceda6ef568145ff73af20f4",
+        "b2a985ae39646fb103a2592862e6d86291a28de6b1e109bd6a77bd8032cf3336",
         "libpact_ffi.so",
     ),
     ("Linux", "aarch64"): Asset(
         "libpact_ffi-linux-aarch64.so.gz",
-        "d5a9516d5e2937ae04e436b4e8ad61a8ebceb780359d79670c7e50b8501476d3",
+        "338fe4bbde955ec066e9e61306a6dd437ddd900bd3c258c3c9432e85e49d809e",
         "libpact_ffi.so",
     ),
     ("Darwin", "x86_64"): Asset(
         "libpact_ffi-macos-x86_64.dylib.gz",
-        "72a1bab279738a63931db0c13f3fcdf806c5fa17590a611c34330c3f881f6fd4",
+        "e5bab65b627a9820ef0b711482cbf4d37ca1e14dd1e880f7a277d401b1a22353",
         "libpact_ffi.dylib",
     ),
     ("Darwin", "aarch64"): Asset(
         "libpact_ffi-macos-aarch64.dylib.gz",
-        "56eff246b0a72493d514dcc8a0d9ed9b8faf2745800dcf0689f5816a4206b472",
+        "02b0f11b1462067246a71e86ed1f659ff81a7981c0b0bb52662d54230d6424f1",
         "libpact_ffi.dylib",
     ),
     ("Windows", "x86_64"): Asset(
         "pact_ffi-windows-x86_64.dll.gz",
-        "ed5d6614a18645d7b1a7244f16c50033f1555b0150a7bf25548adf1175af0094",
+        "bf21f3ec5ce6fd267c84c6a3f3cff2842cc2f16f67591c5ac953597a3ecd2202",
         "pact_ffi.dll",
     ),
     ("Windows", "aarch64"): Asset(
         "pact_ffi-windows-aarch64.dll.gz",
-        "d3c11914d5eba5c9b78ea94aa681413fe517ec14c3eafe577aa818bff3e0a265",
+        "e2a71645092c69843aa3641b0d26be4c85fecbe3ddf5bba36f51b3bcd2e52858",
         "pact_ffi.dll",
     ),
 }

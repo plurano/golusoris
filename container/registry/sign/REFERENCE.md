@@ -79,7 +79,7 @@ sign.Signer{IDToken: sign.FileToken{}.Token}    // projected SA token at Default
 
 - Own go.mod: sigstore-go graph = +282 modules over `container/registry` (116 -> 398). Non-signing registry consumers stay lean. Root + core gain nothing.
 - `rekor >= v1.5.4` required: v1.5.3 links `golang.org/x/crypto/openpgp` (GO-2026-5932, no fix) via `rekor/pkg/pki/pgp` init. v1.5.4 uses ProtonMail/go-crypto. `grpc >= v1.83.1` (GO-2026-6348).
-- sigstore-go v1.3.0 Fulcio and TSA requests carry no context: bounded by `Options.Timeout` per request (`http.Client.Timeout`), retries = 1, backoff waits honor ctx. Rekor v1 gets ctx.
+- sigstore-go v1.4.1 Fulcio and TSA requests carry ctx; `Options.Timeout` (`http.Client.Timeout`) bounds all attempts of one request together, backoff included, retries = 1. Rekor v1 gets ctx.
 - sigstore-go's Rekor clients ignore `Options.Transport`.
 - `crypto.Signer.Sign` takes no ctx: KMS signer bounds own call.
 - ggcr test registry reports `config.mediaType` as referrer artifactType -> `Verify` + tests list referrers unfiltered, like cosign `GetBundles`; `TestVerify_ReferrersAPIQuirk` pins quirk.

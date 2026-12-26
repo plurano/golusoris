@@ -344,7 +344,7 @@ run_phase() {
 
 	case "$phase" in
 		test | test-short)
-			# testcontainers-go v0.44.0 can reuse a stopped shared Ryuk after a package gap (testcontainers/testcontainers-go#3867); keep it alive until #3868 ships.
+			# testcontainers-go v0.45.0 can reuse a stopped shared Ryuk after a package gap (testcontainers/testcontainers-go#3867); keep it alive until #3868 ships.
 			: "${RYUK_RECONNECTION_TIMEOUT:=30m}"
 			export RYUK_RECONNECTION_TIMEOUT
 			;;
