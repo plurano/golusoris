@@ -139,7 +139,7 @@ class PullTestImagesTest(TestCase):
         # own_module_replaced_valid lists go.mod through git, so the fixture must be a repository.
         with repo_git.scratch_environ():
             repo_git.run_git(["init", "-q"], fixture)
-            for name in (".devcontainer", ".gitea", "container", "internal", "scripts", "template", "tools", "core", "ai", "renovate.json"):
+            for name in (".devcontainer", ".gitea", "container", "internal", "scripts", "template", "tools", "core", "ai", "go.mod", "renovate.json"):
                 (fixture / name).symlink_to(ROOT / name)
             (fixture / ".github").mkdir()
             for name in ("workflows", "testcontainers-images.txt"):

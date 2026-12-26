@@ -24,7 +24,8 @@ import (
 	"github.com/golusoris/golusoris/core/clock"
 )
 
-// Policy configures [Do]. Every field except Jitter and Retryable must be set.
+// Policy configures [Do]. MaxAttempts is always required. Initial, Max and
+// Multiplier are required and Jitter applies only while Delay is nil.
 type Policy struct {
 	// Initial is the delay after the first failure; must be positive.
 	Initial time.Duration
@@ -41,6 +42,12 @@ type Policy struct {
 	// Retryable reports whether an error is worth another attempt; nil
 	// retries every error.
 	Retryable func(error) bool
+	// Delay, when set, gives the wait after failed calls (first = 1) and
+	// replaces Initial, Max, Multiplier and Jitter; zero or less skips it.
+	Delay func(failed int) time.Duration
+	// OnRetry, when set, runs before each wait with that exact wait. A context
+	// that is done by then still ends Do without the retry.
+	OnRetry func(attempt int, err error, delay time.Duration)
 }
 
 // DefaultPolicy returns 5 attempts, 100ms doubling to 10s, 20% jitter.
@@ -71,6 +78,8 @@ func (p Policy) Validate() error {
 	switch {
 	case p.MaxAttempts < 1:
 		return fmt.Errorf("%w: max attempts must be at least 1", ErrInvalidPolicy)
+	case p.Delay != nil:
+		return nil
 	case p.Initial <= 0:
 		return fmt.Errorf("%w: initial delay must be positive", ErrInvalidPolicy)
 	case p.Max < p.Initial:
@@ -104,7 +113,11 @@ func Do(ctx context.Context, fn func(context.Context) error, p Policy, clk clock
 		if final, err := p.settle(lastErr, attempt); final {
 			return err
 		}
-		if err := wait(ctx, clk, jittered(delay, p.Jitter, unitRandom())); err != nil {
+		pause := p.pauseAfter(attempt, delay)
+		if p.OnRetry != nil {
+			p.OnRetry(attempt, lastErr, pause)
+		}
+		if err := wait(ctx, clk, pause); err != nil {
 			return contextError(err, lastErr)
 		}
 		delay = grow(delay, p.Multiplier, p.Max)
@@ -126,6 +139,14 @@ func (p Policy) settle(err error, attempt int) (final bool, result error) {
 	}
 }
 
+// pauseAfter picks the wait after failed calls, backoff being the built-in one.
+func (p Policy) pauseAfter(failed int, backoff time.Duration) time.Duration {
+	if p.Delay != nil {
+		return max(p.Delay(failed), 0)
+	}
+	return jittered(backoff, p.Jitter, unitRandom())
+}
+
 func contextError(ctxErr, lastErr error) error {
 	if lastErr == nil {
 		return fmt.Errorf("retry: %w", ctxErr)
@@ -135,6 +156,9 @@ func contextError(ctxErr, lastErr error) error {
 
 // wait blocks for d on clk, ending early when ctx is done.
 func wait(ctx context.Context, clk clock.Clock, d time.Duration) error {
+	if d <= 0 {
+		return nil // Do's loop-top check still ends a done context
+	}
 	timer := clk.NewTimer(d)
 	defer timer.Stop()
 	select {

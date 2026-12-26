@@ -4,16 +4,16 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# ogen-go/ogen — v1.24.0 snapshot
+# ogen-go/ogen — v1.27.0 snapshot
 
-Pinned: **v1.24.0**
-Source: [tagged source](https://github.com/ogen-go/ogen/tree/v1.24.0)
+Pinned: **v1.27.0**
+Source: [tagged source](https://github.com/ogen-go/ogen/tree/v1.27.0)
 Docs: [Ogen documentation](https://ogen.dev)
 
 ## Code generation
 
 ```sh
-go run github.com/ogen-go/ogen/cmd/ogen@v1.24.0 \
+go run github.com/ogen-go/ogen/cmd/ogen@v1.27.0 \
   --target ./internal/api \
   --clean \
   openapi.yaml
@@ -59,6 +59,21 @@ failure. Use the generated `api.WithErrorHandler` option for decode, transport,
 and unexpected handler failures; Golusoris provides `ogenkit.ErrorHandler` for
 that boundary.
 
+With convenient errors, Ogen 1.27 sends security, decode and unexpected handler
+failures to `Handler.NewError` instead. `convenient_errors: auto` turns them on
+when all operations share one JSON `default` response. Build the
+response in `NewError` with `ogenkit.NewResolver`; a fixed 500 would also
+answer malformed requests with 500. The resolver keeps Ogen's status unless the
+error wraps a coded `core/errors` error, whose status then wins: a security
+handler that returns `gerr.NotFound` answers 404, not 401. Pass
+`ogenkit.WithSecurityStatus` to give all security failures one fixed status.
+
+Unimplemented operations and failures to encode an operation's response still
+reach the `WithErrorHandler` function, so set both. If encoding the `NewError`
+response itself fails, Ogen only records the error on the span; neither function
+is called for it. See
+[`ogenkit/AGENTS.md`](https://github.com/plurano/golusoris/blob/main/ogenkit/AGENTS.md).
+
 ## Security handler
 
 Security interfaces and method names are generated from the OpenAPI security
@@ -73,7 +88,7 @@ srv, err := api.NewServer(
 )
 ```
 
-There is no generated `api.WithSecurityHandler` option in v1.24.0. Handle the
+There is no generated `api.WithSecurityHandler` option in v1.27.0. Handle the
 returned construction error before mounting `srv`.
 
 ## golusoris usage
@@ -83,5 +98,5 @@ returned construction error before mounting `srv`.
 
 ## Links
 
-- [Tagged source](https://github.com/ogen-go/ogen/tree/v1.24.0)
+- [Tagged source](https://github.com/ogen-go/ogen/tree/v1.27.0)
 - [Ogen documentation](https://ogen.dev)

@@ -8,9 +8,12 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jonboulle/clockwork"
 
 	"github.com/golusoris/golusoris/core/clock"
 	"github.com/golusoris/golusoris/core/retry"
@@ -193,5 +196,159 @@ func TestPolicyValidate(t *testing.T) {
 	}
 	if err := retry.Do(t.Context(), func(context.Context) error { return nil }, retry.DefaultPolicy(), nil); !errors.Is(err, retry.ErrInvalidPolicy) {
 		t.Errorf("nil clock: %v", err)
+	}
+}
+
+// timerRecorder keeps the wait of every timer Do starts; read it after Do returns.
+type timerRecorder struct {
+	clock.Clock
+	waits []time.Duration
+}
+
+func (c *timerRecorder) NewTimer(d time.Duration) clockwork.Timer {
+	c.waits = append(c.waits, d)
+	return c.Clock.NewTimer(d)
+}
+
+// TestDoDelayReplacesBackoff pins the exact waits and the failure count passed to Delay.
+func TestDoDelayReplacesBackoff(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fc := clock.NewFake()
+	waits := []time.Duration{3 * time.Second, time.Millisecond, time.Minute}
+	failed := make(chan int, len(waits))
+	p := retry.Policy{MaxAttempts: 4, Delay: func(n int) time.Duration {
+		failed <- n
+		return waits[n-1]
+	}}
+	var calls atomic.Int32
+	done := runAsync(ctx, func(context.Context) error { calls.Add(1); return errFlaky }, p, fc)
+	for i, d := range waits {
+		advanceExactly(ctx, t, fc, &calls, int32(i+1), d)
+	}
+	if err := <-done; !errors.Is(err, retry.ErrExhausted) || calls.Load() != 4 {
+		t.Fatalf("Do = %v after %d calls, want ErrExhausted after 4", err, calls.Load())
+	}
+	for want := 1; want <= len(waits); want++ {
+		if got := <-failed; got != want {
+			t.Fatalf("Delay got failed = %d, want %d", got, want)
+		}
+	}
+}
+
+// TestDoNonPositiveDelayNeverWaits retries at once, without a timer, for a zero or negative Delay.
+func TestDoNonPositiveDelayNeverWaits(t *testing.T) {
+	t.Parallel()
+	for _, d := range []time.Duration{0, -1} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		clk := &timerRecorder{Clock: clock.NewFake()}
+		var reported []time.Duration
+		p := retry.Policy{
+			MaxAttempts: 3,
+			Delay:       func(int) time.Duration { return d },
+			OnRetry:     func(_ int, _ error, w time.Duration) { reported = append(reported, w) },
+		}
+		var calls int
+		err := retry.Do(ctx, func(context.Context) error { calls++; return errFlaky }, p, clk)
+		if !errors.Is(err, retry.ErrExhausted) || calls != 3 || len(clk.waits) != 0 {
+			t.Errorf("delay %v: Do = %v, calls = %d, timers = %v", d, err, calls, clk.waits)
+		}
+		if !slices.Equal(reported, []time.Duration{0, 0}) {
+			t.Errorf("delay %v: OnRetry waits = %v, want two zero waits", d, reported)
+		}
+	}
+}
+
+// TestDoDoneContextStopsWithoutWait ends on a done context even when no wait checks it.
+func TestDoDoneContextStopsWithoutWait(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := retry.Policy{MaxAttempts: 3, Delay: func(int) time.Duration { return 0 }}
+	var calls int
+	err := retry.Do(ctx, func(context.Context) error { calls++; cancel(); return errFlaky }, p, clock.NewFake())
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, errFlaky) || calls != 1 {
+		t.Fatalf("Do = %v after %d calls, want context.Canceled after 1", err, calls)
+	}
+}
+
+// TestDoOnRetryReportsEachRetry calls OnRetry only for failures that lead to another attempt.
+func TestDoOnRetryReportsEachRetry(t *testing.T) {
+	t.Parallel()
+	errFatal := errors.New("fatal")
+	for name, tt := range map[string]struct {
+		result error
+		want   []int
+	}{
+		"exhausted": {errFlaky, []int{1, 2}},
+		"success":   {nil, nil},
+		"permanent": {errFatal, nil},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var attempts []int
+		p := retry.Policy{
+			MaxAttempts: 3,
+			Delay:       func(int) time.Duration { return 0 },
+			Retryable:   func(err error) bool { return !errors.Is(err, errFatal) },
+			OnRetry: func(n int, err error, _ time.Duration) {
+				if !errors.Is(err, tt.result) {
+					t.Errorf("%s: OnRetry error = %v", name, err)
+				}
+				attempts = append(attempts, n)
+			},
+		}
+		err := retry.Do(ctx, func(context.Context) error { return tt.result }, p, clock.NewFake())
+		if !errors.Is(err, tt.result) || !slices.Equal(attempts, tt.want) {
+			t.Errorf("%s: Do = %v, OnRetry attempts = %v, want %v", name, err, attempts, tt.want)
+		}
+	}
+}
+
+// TestDoOnRetryGetsJitteredWait passes OnRetry the wait actually used, jitter included.
+func TestDoOnRetryGetsJitteredWait(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	fc := clock.NewFake()
+	clk := &timerRecorder{Clock: fc}
+	waits := make(chan time.Duration, 2)
+	reported := make([]time.Duration, 0, 2)
+	p := exactPolicy(3)
+	p.Jitter = 0.5
+	p.OnRetry = func(_ int, _ error, d time.Duration) { waits <- d }
+	var calls atomic.Int32
+	done := runAsync(ctx, func(context.Context) error { calls.Add(1); return errFlaky }, p, clk)
+	for i, base := range []time.Duration{100 * time.Millisecond, 200 * time.Millisecond} {
+		var d time.Duration
+		select {
+		case d = <-waits:
+		case <-ctx.Done():
+			t.Fatal("OnRetry not called before the wait")
+		}
+		if d < base/2 || d > base {
+			t.Fatalf("OnRetry delay = %v, want within [%v, %v]", d, base/2, base)
+		}
+		reported = append(reported, d)
+		advanceExactly(ctx, t, fc, &calls, int32(i+1), d)
+	}
+	if err := <-done; !errors.Is(err, retry.ErrExhausted) || len(waits) != 0 {
+		t.Fatalf("Do = %v with %d extra OnRetry calls", err, len(waits))
+	}
+	if !slices.Equal(reported, clk.waits) {
+		t.Fatalf("OnRetry waits = %v, timers started = %v", reported, clk.waits)
+	}
+}
+
+// TestDoDelayStillRequiresAttempts rejects a policy that sets Delay but no MaxAttempts.
+func TestDoDelayStillRequiresAttempts(t *testing.T) {
+	t.Parallel()
+	p := retry.Policy{Delay: func(int) time.Duration { return 0 }}
+	called := false
+	err := retry.Do(t.Context(), func(context.Context) error { called = true; return nil }, p, clock.NewFake())
+	if !errors.Is(err, retry.ErrInvalidPolicy) || called {
+		t.Fatalf("Do = %v, called = %v; want ErrInvalidPolicy without a call", err, called)
 	}
 }
