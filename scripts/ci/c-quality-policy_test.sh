@@ -36,7 +36,7 @@ new_repo() {
 clean_root="$(new_repo clean)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/c/negative/clean.c" "$clean_root/clean.c"
 git -C "$clean_root" add .
-CILIUM_EBPF_HEADERS="$headers" bash "$clean_root/scripts/ci/c-quality.sh" --root "$clean_root" >/dev/null
+CILIUM_EBPF_HEADERS="$headers" expect_success bash "$clean_root/scripts/ci/c-quality.sh" --root "$clean_root"
 
 positive_root="$(new_repo positive)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/c/positive/unused-variable.c" "$positive_root/bad.c"
@@ -47,7 +47,7 @@ expect_failure_matching 'unused variable' env CILIUM_EBPF_HEADERS="$headers" \
 gap_root="$(new_repo gap)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/c/gap/suppressed-unused-variable.c" "$gap_root/gap.c"
 git -C "$gap_root" add .
-CILIUM_EBPF_HEADERS="$headers" bash "$gap_root/scripts/ci/c-quality.sh" --root "$gap_root" >/dev/null
+CILIUM_EBPF_HEADERS="$headers" expect_success bash "$gap_root/scripts/ci/c-quality.sh" --root "$gap_root"
 
 untracked_root="$(new_repo untracked)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/c/negative/clean.c" "$untracked_root/clean.c"
@@ -62,7 +62,7 @@ mkdir -p "$fixture_root/.config/hiss/testdata/HISS-10/c/positive"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/c/positive/unused-variable.c" \
 	"$fixture_root/.config/hiss/testdata/HISS-10/c/positive/bad.c"
 git -C "$fixture_root" add .
-CILIUM_EBPF_HEADERS="$headers" bash "$fixture_root/scripts/ci/c-quality.sh" --root "$fixture_root" >/dev/null
+CILIUM_EBPF_HEADERS="$headers" expect_success bash "$fixture_root/scripts/ci/c-quality.sh" --root "$fixture_root"
 
 symlink_root="$(new_repo symlink)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/c/negative/clean.c" "$suite_root/outside.c"

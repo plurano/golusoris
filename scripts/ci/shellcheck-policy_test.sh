@@ -72,8 +72,8 @@ name='two words'
 printf '%s\n' $name
 EOF
 git -C "$explained_suppression_root" add .
-bash "$explained_suppression_root/scripts/ci/shellcheck.sh" \
-	--root "$explained_suppression_root" >/dev/null
+expect_success bash "$explained_suppression_root/scripts/ci/shellcheck.sh" \
+	--root "$explained_suppression_root"
 
 workflow_suppression_root="$(new_repo workflow-suppression)"
 write_clean_script "$workflow_suppression_root/clean.sh"

@@ -189,8 +189,8 @@ git -C "$hook_root" -c user.name=policy -c user.email=policy@example.invalid -c 
 	commit -q -m fixture
 git -C "$hook_root" worktree add -q --detach "$suite_root/hook-linked"
 hook_git_dir="$(git -C "$suite_root/hook-linked" rev-parse --absolute-git-dir)"
-GIT_DIR="$hook_git_dir" bash "$suite_root/hook-linked/scripts/ci/python-tests.sh" \
-	--root "$suite_root/hook-linked" >/dev/null
+GIT_DIR="$hook_git_dir" expect_success bash "$suite_root/hook-linked/scripts/ci/python-tests.sh" \
+	--root "$suite_root/hook-linked"
 if [[ "$(git -C "$hook_root" config --get core.bare)" != false ]]; then
 	printf 'python-tests let an inherited GIT_DIR set core.bare in the shared config\n' >&2
 	exit 1
@@ -272,7 +272,7 @@ expect_failure 'usage:' bash "$extra_root/scripts/ci/python-tests.sh" --root "$e
 assert_required_discovery() {
 	local runner="$1" root="$2"
 	rm -f "$root/required.count"
-	bash "$runner" --root "$root" >/dev/null 2>&1
+	expect_success bash "$runner" --root "$root"
 	if [[ ! -f "$root/required.count" ]]; then
 		printf 'required pull_test_images suite was skipped\n' >&2
 		return 1
@@ -298,8 +298,8 @@ expect_failure 'required pull_test_images suite was skipped' \
 expect_failure 'required suite did not run exactly once' \
 	assert_required_suite_once "$suite_root/no-dedupe.sh" "$extra_root"
 
-python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/negative/test_complete_dimensions.py" >/dev/null
-python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/gap/test_positive_only.py" >/dev/null
+expect_success python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/negative/test_complete_dimensions.py"
+expect_success python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/gap/test_positive_only.py"
 expect_failure 'FAILED' python3 -B \
 	"$repo_root/.config/hiss/testdata/HISS-15/python/positive/test_failing_suite.py"
 

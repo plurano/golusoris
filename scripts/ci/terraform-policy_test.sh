@@ -100,8 +100,8 @@ for shape in negative/clean.tf gap/undocumented-variable.tf; do
 	hiss_root="$(new_fixture "hiss-${shape%%/*}")"
 	cp "$repo_root/.config/hiss/testdata/HISS-10/hcl/$shape" \
 		"$hiss_root/deploy/terraform/modules/bucket/main.tf"
-	env -u TERRAFORM_BIN bash "$repo_root/scripts/ci/terraform-validate.sh" \
-		--root "$hiss_root" >/dev/null
+	expect_success env -u TERRAFORM_BIN bash "$repo_root/scripts/ci/terraform-validate.sh" \
+		--root "$hiss_root"
 done
 
 printf 'Terraform fail-closed policy and HISS fixtures passed\n'

@@ -161,7 +161,7 @@ write_fake() {
 }
 
 write_fake 'printf "clean scan\\n"'
-TRIVY_BIN="$fixture_dir/trivy" bash "$repo_root/scripts/ci/trivy-scan.sh" >/dev/null
+TRIVY_BIN="$fixture_dir/trivy" expect_success bash "$repo_root/scripts/ci/trivy-scan.sh"
 
 write_fake 'printf "%s\\n" "WARN [helm scanner] Skipping chart" >&2'
 if TRIVY_BIN="$fixture_dir/trivy" bash "$repo_root/scripts/ci/trivy-scan.sh" >/dev/null 2>&1; then
