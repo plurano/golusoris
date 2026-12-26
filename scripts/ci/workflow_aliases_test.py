@@ -14,8 +14,14 @@ import unittest.mock
 from pathlib import Path
 
 import workflow_actor_policy
-import workflow_aliases
-from workflow_aliases import aliased_steps, content, expand, main, scalars
+from workflow_aliases import (
+    MAX_DOCUMENT_BYTES,
+    aliased_steps,
+    content,
+    expand,
+    main,
+    scalars,
+)
 
 STEPS = ["jobs:", "  a:", "    steps:"]
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +120,11 @@ class WorkflowAliasesTest(unittest.TestCase):
         self.assertNotEqual(content(scalars(["a:", "  b: 1", "  c: 2"])), base)
         self.assertNotEqual(content(scalars(["a:", "  b: 1", "c: '2'"])), base)
 
+    def test_document_of_one_bare_value_is_refused(self) -> None:
+        """Negative: a file that is a single value is named as such, not a crash."""
+        with self.assertRaisesRegex(ValueError, "one bare value"):
+            expand(["text &x"])
+
     def test_unknown_aliases_are_refused(self) -> None:
         """Negative: a step or value alias needs an earlier anchor of its own kind."""
         self.assert_refused("step alias .missing has no earlier", "      - *missing")
@@ -207,7 +218,7 @@ class WorkflowAliasesTest(unittest.TestCase):
 
     def test_document_size_stops_at_the_parser_limit(self) -> None:
         """Boundary: one byte over the parser's limit is named as such; the limit itself passes."""
-        room = workflow_aliases.MAX_DOCUMENT_BYTES - len("a: longer\nb: longer\nc: \n")
+        room = MAX_DOCUMENT_BYTES - len("a: longer\nb: longer\nc: \n")
         lines = ["a: &a longer", "b: *a", "c: " + "y" * room]
         self.assertEqual(expand(lines), ["a: longer", "b: longer", lines[2]])
         with self.assertRaisesRegex(ValueError, "is over 1048576 bytes"):

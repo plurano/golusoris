@@ -203,7 +203,10 @@ def scalars(lines: list[str]) -> list[dict]:
     document = workflow_actor_policy._parse_document(text)
     if document["error"]:
         raise ValueError(document["error"])
-    return workflow_actor_policy._document_scalars(document)
+    items = workflow_actor_policy._document_scalars(document)
+    if any(not item["path"] for item in items):
+        raise ValueError("workflow is one bare value, not a mapping")
+    return items
 
 
 def content(items: list[dict]) -> list[list]:
