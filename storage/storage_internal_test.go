@@ -1367,6 +1367,38 @@ func TestLocalOperationLock_AcquireReportsLockError(t *testing.T) {
 	})
 }
 
+// endsDuringAttempt is a context that is live when an attempt starts and canceled once it has run.
+type endsDuringAttempt struct {
+	context.Context
+	checked bool
+}
+
+// Err reports the live state once, then the cancellation.
+func (c *endsDuringAttempt) Err() error {
+	if !c.checked {
+		c.checked = true
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestLocalOperationLock_AcquireLockErrorOutranksContext reports the lock error, not the context that ended with it.
+func TestLocalOperationLock_AcquireLockErrorOutranksContext(t *testing.T) {
+	t.Parallel()
+	_, waiter := newHeldLocalLock(t)
+	if err := waiter.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &endsDuringAttempt{Context: context.Background()}
+	err := waiter.acquire(ctx, "test")
+	if err == nil || !strings.HasPrefix(err.Error(), "storage: acquire local test lock: ") {
+		t.Fatalf("acquire error = %v; want lock error", err)
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("context did not end during the attempt")
+	}
+}
+
 // TestLocalOperationLock_AcquireStopsAtRetryLimit pins the attempt limit, the
 // wait between attempts and the error for a lock that stays held.
 func TestLocalOperationLock_AcquireStopsAtRetryLimit(t *testing.T) {

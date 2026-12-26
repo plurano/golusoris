@@ -95,9 +95,8 @@ func (w *Writer) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("nfd: source: %w", err)
 	}
-	return writeFeatureFile(w.opts.Dir, w.opts.Name, labels, w.clk.Now().Add(w.opts.TTL), func(oldpath, newpath string) error {
-		return renameInto(ctx, oldpath, newpath)
-	})
+	rename := func(oldpath, newpath string) error { return renameInto(ctx, oldpath, newpath) }
+	return fileWriter{fill: fillTemp, rename: rename}.write(w.opts.Dir, w.opts.Name, labels, w.clk.Now().Add(w.opts.TTL))
 }
 
 func loadOptions(cfg *config.Config) (Options, error) {

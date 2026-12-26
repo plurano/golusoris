@@ -80,20 +80,25 @@ func WriteFeatureFile(dir, name string, labels map[string]string) error {
 // WriteFeatureFileUntil atomically writes labels to dir/name with a
 // `# +expiry-time` directive set to expiry; a zero expiry omits it. The file
 // is written to a dot-prefixed temporary in dir and renamed into place, so
-// nfd-worker never reads a partial file. The rename gives up after 10 seconds;
-// the time to write and sync the temporary file does not count.
+// nfd-worker never reads a partial file. A failing rename is not tried again
+// after 10 seconds; the time to write and sync the temporary file does not count.
 func WriteFeatureFileUntil(dir, name string, labels map[string]string, expiry time.Time) error {
-	return writeFeatureFile(dir, name, labels, expiry, renameWithin)
+	return limitedWriter(renameInto).write(dir, name, labels, expiry)
 }
 
-// renameFunc publishes the finished temporary file under its final name.
-type renameFunc func(oldpath, newpath string) error
+// fileWriter holds the two steps that touch the disk, so tests can slow or fail each.
+type fileWriter struct {
+	fill   func(f *os.File, body []byte) error // writes, syncs and closes the temporary file
+	rename func(oldpath, newpath string) error // publishes it under its final name
+}
 
-// renameWithin starts its limit at the rename, so a slow sync before it still publishes the file.
-func renameWithin(oldpath, newpath string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer cancel()
-	return renameInto(ctx, oldpath, newpath)
+// limitedWriter starts its limit when the rename does, so a slow sync before it still publishes the file.
+func limitedWriter(rename func(ctx context.Context, oldpath, newpath string) error) fileWriter {
+	return fileWriter{fill: fillTemp, rename: func(oldpath, newpath string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
+		defer cancel()
+		return rename(ctx, oldpath, newpath)
+	}}
 }
 
 // renameInto renames the temporary file, retrying until ctx ends.
@@ -104,8 +109,8 @@ func renameInto(ctx context.Context, oldpath, newpath string) error {
 	return nil
 }
 
-// writeFeatureFile keeps the previous file when rename fails.
-func writeFeatureFile(dir, name string, labels map[string]string, expiry time.Time, rename renameFunc) error {
+// write keeps the previous file when a step fails.
+func (w fileWriter) write(dir, name string, labels map[string]string, expiry time.Time) error {
 	if err := validateName(name); err != nil {
 		return err
 	}
@@ -113,7 +118,7 @@ func writeFeatureFile(dir, name string, labels map[string]string, expiry time.Ti
 	if err != nil {
 		return err
 	}
-	return writeAtomic(dir, name, body, rename)
+	return w.writeAtomic(dir, name, body)
 }
 
 // validateName checks that name is a single, non-hidden path element.
@@ -177,15 +182,15 @@ func render(labels map[string]string, expiry time.Time) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// writeAtomic writes body to a temporary file in dir and calls rename once it is complete; a failure removes the temporary file.
-func writeAtomic(dir, name string, body []byte, rename renameFunc) error {
+// writeAtomic writes body to a temporary file in dir and renames it once it is complete; a failure removes the temporary file.
+func (w fileWriter) writeAtomic(dir, name string, body []byte) error {
 	tmp, err := os.CreateTemp(dir, "."+name+".*")
 	if err != nil {
 		return fmt.Errorf("nfd: create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
-	if err = fillTemp(tmp, body); err == nil {
-		err = rename(tmpPath, filepath.Join(dir, name))
+	if err = w.fill(tmp, body); err == nil {
+		err = w.rename(tmpPath, filepath.Join(dir, name))
 	}
 	if err != nil {
 		if rmErr := os.Remove(tmpPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
