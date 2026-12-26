@@ -521,7 +521,7 @@ jobs:
       - name: Run tests (Linux — full suite)
         if: runner.os == 'Linux'
         env:
-          # v0.44.0 can reuse a stopped shared Ryuk after a package gap
+          # v0.45.0 can reuse a stopped shared Ryuk after a package gap
           # (testcontainers/testcontainers-go#3867). Keep it alive within this
           # bounded job until testcontainers/testcontainers-go#3868 ships.
           RYUK_RECONNECTION_TIMEOUT: 30m

@@ -63,7 +63,9 @@ With convenient errors, Ogen 1.27 sends security, decode and unexpected handler
 failures to `Handler.NewError` instead. `convenient_errors: auto` turns them on
 when all operations share one JSON `default` response. Build the
 response in `NewError` with `ogenkit.NewResolver`, which keeps Ogen's status for
-these errors; a fixed 500 would also answer malformed requests with 500. See
+these errors; a fixed 500 would also answer malformed requests with 500.
+Unimplemented operations and response encoding failures still reach the
+`WithErrorHandler` function, so set both. See
 [`ogenkit/AGENTS.md`](../../../ogenkit/AGENTS.md).
 
 ## Security handler
