@@ -80,6 +80,11 @@ class ShellFlakePolicyTest(unittest.TestCase):
             'GOBIN="$tmp" bash "$root/scripts/ci/retry.sh" go install foo\n'
             'bash "$repo_root/scripts/ci/retry.sh" go mod download "$module@$ver"\n'
             'download="$(GOFLAGS=-mod=mod bash "$repo_root/scripts/ci/retry.sh" go mod download -json "$module@$ver")"\n'
+            'bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install '
+            '"sigs.k8s.io/controller-runtime/tools/setup-envtest@${SETUP_ENVTEST_VERSION}"\n'
+            'assets="$(bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" '
+            'setup-envtest use "${ENVTEST_K8S_VERSION}" '
+            '--bin-dir "$RUNNER_TEMP/envtest" -p path)"\n'
         )
         path = self.write_fixture("scripts/ci/positive_dl.sh", positive_downloads)
         findings = shell_flake_policy.scan_file(str(path), check_download=True)
@@ -142,6 +147,24 @@ class ShellFlakePolicyTest(unittest.TestCase):
                 "warmed_cache_json_bare",
                 'bash scripts/ci/retry.sh go mod download y@v\ngo mod download -json x@v\n',
             ),
+            (
+                "bare_setup_envtest_use",
+                (
+                    'setup-envtest use "${ENVTEST_K8S_VERSION}" '
+                    '--bin-dir "$RUNNER_TEMP/envtest" -p path\n'
+                ),
+            ),
+            (
+                "env_setup_envtest_use",
+                'ENVTEST_K8S_VERSION=1.32.0 setup-envtest use --bin-dir "$RUNNER_TEMP/envtest"\n',
+            ),
+            (
+                "subshell_setup_envtest_use",
+                (
+                    'assets="$(setup-envtest use "${ENVTEST_K8S_VERSION}" '
+                    '--bin-dir "$RUNNER_TEMP/envtest" -p path)"\n'
+                ),
+            ),
         ]
         for name, content in bare_cases:
             path = self.write_fixture(f"scripts/ci/{name}.sh", content)
@@ -161,6 +184,8 @@ class ShellFlakePolicyTest(unittest.TestCase):
             "go mod tidy\n"
             "go build ./...\n"
             "go test ./...\n"
+            "setup-envtest list\n"
+            "# setup-envtest use 1.32.0\n"
         )
         path = self.write_fixture("scripts/ci/boundary.sh", boundary_script)
         findings = shell_flake_policy.scan_file(str(path), check_download=True)

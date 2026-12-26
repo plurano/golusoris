@@ -335,7 +335,7 @@ jobs:
           set -euo pipefail
           . tools/tool-versions.env
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "sigs.k8s.io/controller-runtime/tools/setup-envtest@${SETUP_ENVTEST_VERSION}"
-          assets="$(setup-envtest use "${ENVTEST_K8S_VERSION}" --bin-dir "$RUNNER_TEMP/envtest" -p path)"
+          assets="$(bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" setup-envtest use "${ENVTEST_K8S_VERSION}" --bin-dir "$RUNNER_TEMP/envtest" -p path)"
           export KUBEBUILDER_ASSETS="$assets"
           crd="$RUNNER_TEMP/cnpg-clusters.yaml"
           curl -fsSL --retry 3 --max-time 120 -o "$crd" "https://raw.githubusercontent.com/cloudnative-pg/cloudnative-pg/${CNPG_CRD_VERSION}/config/crd/bases/postgresql.cnpg.io_clusters.yaml"
