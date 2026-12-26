@@ -26,6 +26,8 @@ import (
 const (
 	fakeChromeEnv    = "GOLUSORIS_PDF_FAKE_CHROME"
 	fakeChromePIDEnv = "GOLUSORIS_PDF_FAKE_CHROME_PID_FILE"
+	// fakeChromeLimitEnv replaces fakeChromeHangLimit for a pipe Chrome.
+	fakeChromeLimitEnv = "GOLUSORIS_PDF_FAKE_CHROME_LIMIT"
 )
 
 const (
@@ -35,7 +37,8 @@ const (
 	fakeChromeDiagnostic = "fake chrome: profile still loading"
 	fakeChromeHangLimit  = time.Minute
 	fakeLaunchTimeout    = 2 * time.Second
-	fakeReapMargin       = 2 * time.Second
+	fakeOutliveMargin    = 10 * time.Second
+	fakeOutlivedSuffix   = ".outlived"
 )
 
 func TestMain(m *testing.M) {
@@ -68,7 +71,17 @@ func mutePipeDevTools() {
 	if err := os.WriteFile(os.Getenv(fakeChromePIDEnv), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		os.Exit(4)
 	}
-	time.Sleep(fakeChromeHangLimit)
+	limit := fakeChromeHangLimit
+	if value := os.Getenv(fakeChromeLimitEnv); value != "" {
+		var err error
+		if limit, err = time.ParseDuration(value); err != nil {
+			os.Exit(4)
+		}
+	}
+	time.Sleep(limit)
+	if err := os.WriteFile(os.Getenv(fakeChromePIDEnv)+fakeOutlivedSuffix, nil, 0o600); err != nil {
+		os.Exit(4)
+	}
 	os.Exit(3)
 }
 
@@ -256,6 +269,7 @@ func assertLaunchTimeoutOwnsSilentPipe(t *testing.T, launchTimeout time.Duration
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "chrome.pid")
 	t.Setenv(fakeChromePIDEnv, pidFile)
+	t.Setenv(fakeChromeLimitEnv, (launchTimeout + fakeOutliveMargin).String())
 	started := time.Now()
 	renderer, err := NewRendererContext(t.Context(), Options{ChromePath: testExecutable(t), LaunchTimeout: launchTimeout})
 	elapsed := time.Since(started)
@@ -266,10 +280,19 @@ func assertLaunchTimeoutOwnsSilentPipe(t *testing.T, launchTimeout time.Duration
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("NewRendererContext() error = %v; want context.DeadlineExceeded", err)
 	}
-	if elapsed < launchTimeout || elapsed > launchTimeout+fakeReapMargin {
-		t.Errorf("NewRendererContext() elapsed = %s; want [%s, %s]", elapsed, launchTimeout, launchTimeout+fakeReapMargin)
+	if want := "after " + launchTimeout.String(); !strings.Contains(err.Error(), want) {
+		t.Errorf("NewRendererContext() error = %v; want %q", err, want)
+	}
+	if elapsed < launchTimeout {
+		t.Errorf("NewRendererContext() elapsed = %s; want at least %s", elapsed, launchTimeout)
 	}
 	assertFakeChromeReaped(t, pidFile)
+	// The fake times itself from its own start, so a slow process start on the runner does not count.
+	if _, statErr := os.Stat(pidFile + fakeOutlivedSuffix); statErr == nil {
+		t.Errorf("fake Chrome ran %s past the launch timeout and ended by itself", fakeOutliveMargin)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("stat outlived marker: %v", statErr)
+	}
 	assertChromeGoroutinesStopped(t)
 	t.Logf("silent pipe canceled and reaped after %s", elapsed)
 }
