@@ -7,6 +7,9 @@ set -euo pipefail
 
 readonly max_pushed_paths=4096
 
+# shellcheck source=scripts/hooks/lib.sh
+. "$(dirname "$0")/lib.sh"
+
 is_excluded_path() {
 	case "$1" in
 		.config/hiss/testdata | .config/hiss/testdata/* | \
@@ -15,12 +18,6 @@ is_excluded_path() {
 			;;
 	esac
 	return 1
-}
-
-docker_available() {
-	local docker_cmd="${DOCKER_BIN:-docker}"
-	command -v "$docker_cmd" >/dev/null 2>&1 || return 1
-	"$docker_cmd" info >/dev/null 2>&1
 }
 
 select_pushed_files() {

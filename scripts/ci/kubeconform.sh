@@ -19,6 +19,15 @@ elif [[ $# -ne 0 ]]; then
 fi
 readonly repo_root scan_root
 
+readonly max_attempts=4
+retry_delay_raw="${KUBECONFORM_RETRY_DELAY_SECONDS-10}"
+if [[ ! "$retry_delay_raw" =~ ^0*[0-9]{1,2}$ ]] || ((10#$retry_delay_raw > 60)); then
+	printf 'KUBECONFORM_RETRY_DELAY_SECONDS must be an integer between 0 and 60; got %s\n' \
+		"$retry_delay_raw" >&2
+	exit 2
+fi
+readonly retry_delay_seconds=$((10#$retry_delay_raw))
+
 # shellcheck source=/dev/null
 . "$repo_root/tools/tool-versions.env"
 # shellcheck source=scripts/ci/lib/helm.sh
@@ -125,8 +134,37 @@ elif ambient_bin="$(command -v kubeconform)" && \
 	kubeconform_bin="$ambient_bin"
 fi
 
+# run_validator executes kubeconform up to max_attempts times, retrying transient schema download errors.
+run_validator() {
+	local attempt_log="$work_root/attempt.log"
+	local delay="$retry_delay_seconds"
+	local attempt status
+	for ((attempt = 1; attempt <= max_attempts; attempt++)); do
+		status=0
+		"$@" >"$attempt_log" 2>&1 || status=$?
+		if ((status == 0)); then
+			cat "$attempt_log"
+			return 0
+		fi
+		cat "$attempt_log" >&2
+		if [[ -s "$attempt_log" && -n "$(tail -c 1 "$attempt_log")" ]]; then
+			printf '\n' >&2
+		fi
+		if ((attempt < max_attempts)) && grep -Eq '(failed|error while) downloading schema' "$attempt_log"; then
+			printf '::warning::kubeconform attempt %d/%d failed downloading schema (exit %d); retrying in %ds\n' \
+				"$attempt" "$max_attempts" "$status" "$delay" >&2
+			if ((delay > 0)); then
+				sleep "$delay"
+			fi
+			delay=$((delay * 2))
+			continue
+		fi
+		return "$status"
+	done
+}
+
 if [[ -n "$kubeconform_bin" ]]; then
-	"$kubeconform_bin" -cache "$cache" "${args[@]}"
+	validator_cmd=("$kubeconform_bin" -cache "$cache" "${args[@]}")
 else
 	docker_bin="${DOCKER_BIN:-}"
 	if [[ -z "$docker_bin" ]] && command -v docker >/dev/null; then
@@ -137,7 +175,8 @@ else
 		exit 1
 	fi
 	image="ghcr.io/yannh/kubeconform:${KUBECONFORM_VERSION}@${KUBECONFORM_IMAGE_DIGEST}"
-	docker_args=(
+	validator_cmd=(
+		"$docker_bin"
 		run --rm
 		--read-only
 		--cap-drop ALL
@@ -151,8 +190,8 @@ else
 		"${args[@]:0:${#args[@]}-1}"
 		/manifests
 	)
-	"$docker_bin" "${docker_args[@]}"
 fi
+run_validator "${validator_cmd[@]}"
 
 printf 'kubeconform %s: %d static files plus 2 Helm renders passed Kubernetes %s schemas\n' \
 	"$KUBECONFORM_VERSION" "${#static_files[@]}" "$KUBERNETES_SCHEMA_VERSION"
