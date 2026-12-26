@@ -52,7 +52,7 @@ func DefaultOptions() Options {
 		Dir:     DefaultDir,
 		TTL:     10 * time.Minute,
 		Refresh: 2 * time.Minute,
-		Timeout: 10 * time.Second,
+		Timeout: defaultTimeout,
 	}
 }
 
@@ -95,7 +95,8 @@ func (w *Writer) Refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("nfd: source: %w", err)
 	}
-	return WriteFeatureFileUntil(w.opts.Dir, w.opts.Name, labels, w.clk.Now().Add(w.opts.TTL))
+	rename := func(oldpath, newpath string) error { return renameInto(ctx, oldpath, newpath) }
+	return fileWriter{fill: fillTemp, rename: rename}.write(w.opts.Dir, w.opts.Name, labels, w.clk.Now().Add(w.opts.TTL))
 }
 
 func loadOptions(cfg *config.Config) (Options, error) {

@@ -59,7 +59,7 @@ func TestRename_waitsForOpenReader(t *testing.T) {
 	release := time.AfterFunc(50*time.Millisecond, closeReader)
 	t.Cleanup(func() { release.Stop() })
 
-	require.NoError(t, Rename(replacement, target))
+	require.NoError(t, Rename(t.Context(), replacement, target))
 	got, err := os.ReadFile(target)
 	require.NoError(t, err)
 	require.Equal(t, "new", string(got))
@@ -83,7 +83,7 @@ func TestRemove_waitsForOpenReader(t *testing.T) {
 	release := time.AfterFunc(50*time.Millisecond, closeReader)
 	t.Cleanup(func() { release.Stop() })
 
-	require.NoError(t, Remove(target))
+	require.NoError(t, Remove(t.Context(), target))
 	_, err = os.Stat(target)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
