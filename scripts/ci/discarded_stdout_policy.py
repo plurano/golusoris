@@ -11,15 +11,18 @@ file; >&2 and 1>&2 pass when the same statement sends fd 2 nowhere to /dev/null;
 /dev/null output target and every other form, >&- and 1>&- included, are reported on calls
 that run bash, sh or python3 directly, by path basename, through env (accepting only known
 coreutils env options, splitting plain static -S and --split-string values on blanks, and
-failing closed on unknown long options, dynamic values, \\, quotes, $, # or nested -S),
-or inside a redirected subshell, { } block, && or || chain, loop, if or case whose inner
-statement does not send stdout to a file or pipe it. Excludes conditions of if, elif,
-while and until, negated (!) statements, and the left side of || whose right side is a
-single NAME=$? or NAME="$?" assignment. Outside its reach: shell functions, exec,
-command, coproc, other wrapper programs, command words from a variable or with a $'...'
-escape, a target that reaches /dev/null through a variable or another spelling such as
-/dev/stderr, a call behind time inside a redirected construct (block, subshell or if), and
-a block or subshell whose fd 2 alone goes to /dev/null around a call that writes to it.
+failing closed on unknown long options, dynamic -S or --split-string values, \\, quotes,
+$, # or nested -S), or inside a redirected subshell, { } block, && or || chain, loop, if
+or case whose inner statement does not send stdout to a file or pipe it. Excludes
+conditions of if, elif, while and until, negated (!) statements, and the left side of ||
+whose right side is a single NAME=$? or NAME="$?" assignment. Outside its reach: shell
+functions, eval, exec, command, coproc, other wrapper programs, command words from a
+variable or with a $'...' escape, a process substitution that drops its input, a target
+that reaches /dev/null through a variable or another spelling such as /dev/stderr, a call
+behind time inside a redirected construct (block, subshell or if), and a block or subshell
+whose fd 2 alone goes to /dev/null around a call that writes to it; behind a dynamic env
+word, every later word that holds the literal name of an interpreter is reported, and
+nothing else is.
 """
 
 from __future__ import annotations
@@ -59,6 +62,9 @@ ENV_LONG_FLAG_OPTS = frozenset(
 ENV_LONG_EQ_OPTS = ENV_LONG_VALUE_OPTS | ENV_LONG_SIGNAL_OPTS
 ENV_LONG_BARE_OPTS = ENV_LONG_SIGNAL_OPTS | ENV_LONG_FLAG_OPTS
 ENV_SPLIT_UNSAFE_CHARS = frozenset({"\\", "'", '"', "$", "#"})
+INTERPRETER_WORD_RE = re.compile(
+    r"(?:^|\s)(?:-\w*S|--split-string=)?(?:[^\s=]*/)?(?:bash|sh|python3)(?:\s|$)"
+)
 ASCII_BLANKS_RE = re.compile(r"[^ \t\n\r\f\v]+")
 COMPOUND_STMTS_KEY = {
     "Subshell": "Stmts",
@@ -288,10 +294,15 @@ def _env_runs_interpreter(args: list[dict[str, Any]], budget: _Budget) -> bool:
     """Return whether arguments after env invoke bash, sh, python3, or unsafe options."""
     pending: list[tuple[dict[str, Any] | str, bool]] = [(arg, False) for arg in reversed(args)]
     in_opts = True
+    after_dynamic = False
     for _ in range(MAX_AST_NODES + 1):
         if not pending:
             break
         prefix, exact, from_split = _pop_env_word(pending, budget)
+        if after_dynamic:  # the dynamic word may be an option, so any later word may be the command
+            if INTERPRETER_WORD_RE.search(exact or ""):
+                return True
+            continue
         if in_opts and prefix.startswith("-"):
             in_opts, report = _consume_env_option(prefix, exact, from_split, pending, budget)
             if report:
@@ -299,6 +310,9 @@ def _env_runs_interpreter(args: list[dict[str, Any]], budget: _Budget) -> bool:
             continue
         in_opts = False
         if "=" in prefix:
+            continue
+        if exact is None:
+            after_dynamic = True
             continue
         return _command_name(exact) in INTERPRETERS
     return False

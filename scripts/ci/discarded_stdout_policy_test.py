@@ -305,6 +305,23 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("accept", 0, "env-known-debug", "#!/usr/bin/env bash\nenv --debug true >/dev/null"),
     ("accept", 0, "env-known-help", "#!/usr/bin/env bash\nenv --help true >/dev/null"),
     ("accept", 0, "env-known-version", "#!/usr/bin/env bash\nenv --version true >/dev/null"),
+    ("report", 2, "env-dynamic-key-assign", '#!/usr/bin/env bash\nenv "$k=1" bash a >/dev/null'),
+    ("report", 2, "env-dynamic-word-before-bash", '#!/usr/bin/env bash\nenv "$v" bash a >/dev/null'),
+    ("report", 2, "env-dynamic-array-before-bash", '#!/usr/bin/env bash\nenv "${E2[@]}" bash a >/dev/null'),
+    ("report", 2, "env-flag-then-dynamic-before-bash", '#!/usr/bin/env bash\nenv -i "$v" bash a >/dev/null'),
+    ("report", 2, "env-split-assign-then-dynamic-before-bash", '#!/usr/bin/env bash\nenv -S "X=1" "$v" bash a >/dev/null'),
+    ("report", 2, "env-dynamic-opts-then-flag-bash", '#!/usr/bin/env bash\nenv "$opts" -i bash a >/dev/null'),
+    ("accept", 0, "env-dynamic-cmd-version", '#!/usr/bin/env bash\nenv "$cmd" --version >/dev/null'),
+    ("accept", 0, "env-dynamic-cmd-unknown-flag", '#!/usr/bin/env bash\nenv "$cmd" --some-flag a >/dev/null'),
+    ("report", 2, "env-dynamic-then-value-opt", '#!/usr/bin/env bash\nenv "$v" -u K bash a >/dev/null'),
+    ("report", 2, "env-dynamic-then-split", '#!/usr/bin/env bash\nenv "$v" -S "X=1 /bin/bash a" >/dev/null'),
+    ("report", 2, "env-dynamic-then-joined-split", '#!/usr/bin/env bash\nenv "$v" "-iSbash a" >/dev/null'),
+    ("report", 2, "env-dynamic-then-long-split", '#!/usr/bin/env bash\nenv "$v" "--split-string=sh a" >/dev/null'),
+    ("report", 2, "env-two-dynamic-words", '#!/usr/bin/env bash\nenv "$v" "$w" python3 a >/dev/null'),
+    ("accept", 0, "env-dynamic-then-other-names", '#!/usr/bin/env bash\nenv "$v" X=/bin/bash ./x.sh bashful mybash >/dev/null'),
+    ("report", 2, "env-dynamic-cmd-arg-then-bash", '#!/usr/bin/env bash\nenv "$cmd" a bash >/dev/null'),
+    ("accept", 0, "env-dynamic-assign-stops-opts", '#!/usr/bin/env bash\nenv FOO="$x" -i bash a >/dev/null'),
+    ("accept", 0, "env-lone-dash-stops-opts", "#!/usr/bin/env bash\nenv - -i bash a >/dev/null"),
 )
 
 
@@ -539,6 +556,16 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
         with patch.object(policy, "repository_root", return_value=self.root):
             code, out, err = self.run_main([])
         self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_symlinked_scripts_root_returns_empty(self) -> None:
+        """Default discovery returns an empty list when scripts/ itself is a symlink."""
+        outside_dir = self.root / "outside_scripts"
+        self.write_script(
+            "outside_scripts/ci/bad_test.sh",
+            "#!/usr/bin/env bash\nbash check.sh >/dev/null",
+        )
+        (self.root / "scripts").symlink_to(outside_dir)
+        self.assertEqual(policy.default_test_files(self.root), [])
 
     def test_out_of_order_walk_sorted_by_line(self) -> None:
         """Findings visited later-line-first by the AST stack are reported in line order."""
