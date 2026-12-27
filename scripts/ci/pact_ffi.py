@@ -17,12 +17,17 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+
+from download_retry import (
+    DOWNLOAD_ATTEMPTS,
+    is_transient_download_error,
+    retry_download,
+)
 
 PACT_GO_VERSION = "2.9.2"
 FFI_VERSION = "0.5.12"
@@ -33,8 +38,6 @@ RELEASE_BASE = (
 MAX_ARCHIVE_BYTES = 16 << 20
 MAX_LIBRARY_BYTES = 64 << 20
 CHUNK_BYTES = 64 << 10
-DOWNLOAD_ATTEMPTS = 3
-RETRY_DELAYS = (2.0, 4.0)
 SLEEP: Callable[[float], None] = time.sleep
 
 
@@ -163,17 +166,6 @@ def archive_digest(archive: Path) -> str:
     raise InstallError("Pact FFI archive exceeded bounded hash iterations")
 
 
-def is_transient_download_error(error: BaseException) -> bool:
-    """Allow-list transient network errors eligible for download retry."""
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code == 408 or error.code == 429 or error.code >= 500
-    if isinstance(error, urllib.error.URLError):
-        return True
-    return isinstance(
-        error, (TimeoutError, ConnectionError, http.client.HTTPException)
-    )
-
-
 def download_attempt(asset: Asset, directory: Path) -> Path:
     """Execute one bounded download attempt and verify the asset digest."""
     temporary = tempfile.NamedTemporaryFile(
@@ -206,23 +198,18 @@ def download_attempt(asset: Asset, directory: Path) -> Path:
 def download_archive(asset: Asset, directory: Path) -> Path:
     """Download one bounded archive with bounded retries for transient failures."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    last_error: Exception | None = None
-    for attempt in range(DOWNLOAD_ATTEMPTS):
-        try:
-            return download_attempt(asset, directory)
-        except (OSError, http.client.HTTPException) as error:
-            if not is_transient_download_error(error):
-                raise InstallError(f"Pact FFI download failed: {error}") from error
-            last_error = error
-            if attempt + 1 < DOWNLOAD_ATTEMPTS:
-                delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
-                sys.stderr.write(
-                    f"pact-ffi: download attempt {attempt + 1}/{DOWNLOAD_ATTEMPTS} failed: {error}; retrying in {delay:g}s\n"
-                )
-                SLEEP(delay)
-    raise InstallError(
-        f"Pact FFI download failed after {DOWNLOAD_ATTEMPTS} attempts: {last_error}"
-    )
+    try:
+        return retry_download(
+            lambda: download_attempt(asset, directory),
+            "pact-ffi",
+            SLEEP,
+        )
+    except (OSError, http.client.HTTPException) as error:
+        if is_transient_download_error(error):
+            raise InstallError(
+                f"Pact FFI download failed after {DOWNLOAD_ATTEMPTS} attempts: {error}"
+            ) from error
+        raise InstallError(f"Pact FFI download failed: {error}") from error
 
 
 def extract_archive(

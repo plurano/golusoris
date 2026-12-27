@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import http.client
 import io
@@ -27,13 +28,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import unittest.mock
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
+from email.message import Message
 from pathlib import Path
 from typing import Any, NamedTuple
+
+import download_retry
 
 DECLARED = ".github/generated-files"
 MODULE_TIMEOUT_SECONDS = 300
@@ -117,6 +123,7 @@ RENOVATE_CONFIG = "renovate.json"
 PRESET_URL = "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/default.json"
 LOCK_TIMEOUT_SECONDS = 900
 PRESET_TIMEOUT_SECONDS = 20
+SLEEP: Callable[[float], None] = time.sleep
 MAX_PRESET_BYTES = 1048576
 MAX_LOCK_CONTEXTS = 4
 MAX_LOCK_LINES = 16384
@@ -656,18 +663,25 @@ def sha256_stream(reader: io.BufferedIOBase, limit: int) -> str:
     raise CheckError(f"release asset exceeds {limit} bytes")
 
 
+def _fetch_sha256_once(url: str) -> str:
+    """Open url once and hash its body from scratch up to MAX_DIGEST_BYTES."""
+    with _https_opener(follow_redirects=True).open(
+        url, timeout=DIGEST_TIMEOUT_SECONDS
+    ) as response:
+        return sha256_stream(response, MAX_DIGEST_BYTES)
+
+
 def fetch_sha256(url: str) -> str:
-    """Fetch an HTTPS URL and return its lowercase SHA-256 hex digest."""
+    """Fetch an HTTPS URL with bounded retries and return its lowercase SHA-256 hex digest."""
     if not url.startswith("https://"):
         raise CheckError(f"release digest URL must start with https://: {url}")
     try:
-        with _https_opener(follow_redirects=True).open(
-            url, timeout=DIGEST_TIMEOUT_SECONDS
-        ) as response:
-            return sha256_stream(response, MAX_DIGEST_BYTES)
+        return download_retry.retry_download(
+            lambda: _fetch_sha256_once(url),
+            "regenerate",
+            SLEEP,
+        )
     except (OSError, ValueError, http.client.HTTPException) as error:
-        if isinstance(error, urllib.error.HTTPError):
-            error.close()
         raise CheckError(f"could not fetch release asset {url}: {error}") from error
 
 
@@ -832,18 +846,27 @@ def regenerate_release_digests(root: Path, hooks: DigestHooks | None = None) -> 
         path.write_bytes(updated.encode("utf-8"))
 
 
+def _fetch_preset_once(url: str) -> bytes:
+    """Open url once and read up to MAX_PRESET_BYTES of Renovate preset JSON."""
+    with _https_opener().open(url, timeout=PRESET_TIMEOUT_SECONDS) as response:
+        body: bytes = response.read(MAX_PRESET_BYTES + 1)
+    if len(body) > MAX_PRESET_BYTES:
+        raise CheckError(f"Renovate preset {url} exceeds {MAX_PRESET_BYTES} bytes")
+    return body
+
+
 def fetch_preset(url: str) -> bytes:
     """Return raw Renovate preset bytes from GitHub or refuse invalid URLs."""
     if not url.startswith("https://raw.githubusercontent.com/"):
         raise CheckError(f"unexpected Renovate preset URL: {url}")
     try:
-        with _https_opener().open(url, timeout=PRESET_TIMEOUT_SECONDS) as response:
-            body: bytes = response.read(MAX_PRESET_BYTES + 1)
-    except (OSError, ValueError) as error:
+        return download_retry.retry_download(
+            lambda: _fetch_preset_once(url),
+            "regenerate",
+            SLEEP,
+        )
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise CheckError(f"could not fetch Renovate preset {url}: {error}") from error
-    if len(body) > MAX_PRESET_BYTES:
-        raise CheckError(f"Renovate preset {url} exceeds {MAX_PRESET_BYTES} bytes")
-    return body
 
 
 def load_json_object(data: bytes | str, source: str) -> dict[str, Any]:
@@ -2597,6 +2620,265 @@ def _stage_upstream_fixture(repo: Path, root: Path) -> None:
     run_git(["commit", "-m", "add upstream fixture verifier"], repo)
 
 
+class _InterruptedBody(io.BufferedIOBase):
+    """Yield one partial chunk and then fail mid-body with IncompleteRead."""
+
+    def __init__(self, partial: bytes) -> None:
+        """Store the partial prefix returned before the connection breaks."""
+        self._partial = partial
+        self._calls = 0
+
+    def read(self, size: int | None = -1) -> bytes:
+        """Return partial bytes once, then raise IncompleteRead."""
+        del size
+        self._calls += 1
+        if self._calls == 1:
+            return self._partial
+        raise http.client.IncompleteRead(b"")
+
+
+class _ScriptedOpener:
+    """Replay scripted HTTP responses or exceptions without network access."""
+
+    def __init__(self, steps: list[io.BufferedIOBase | BaseException]) -> None:
+        """Initialize the scripted response queue and call log."""
+        self._steps = list(steps)
+        self.calls: list[tuple[str, float | None]] = []
+
+    def open(
+        self, fullurl: str, data: bytes | None = None, timeout: float | None = None
+    ) -> io.BufferedIOBase:
+        """Record the open call and return or raise the next scripted step."""
+        del data
+        self.calls.append((fullurl, timeout))
+        if not self._steps:
+            raise AssertionError(f"unexpected extra open call for {fullurl}")
+        step = self._steps.pop(0)
+        if isinstance(step, BaseException):
+            raise step
+        return step
+
+
+def _make_http_error(
+    url: str, code: int, msg: str
+) -> tuple[urllib.error.HTTPError, io.BytesIO]:
+    """Build an HTTPError backed by a trackable BytesIO body."""
+    fp = io.BytesIO(b"error")
+    return urllib.error.HTTPError(url, code, msg, Message(), fp), fp
+
+
+@contextlib.contextmanager
+def _patched_download(
+    steps: list[io.BufferedIOBase | BaseException],
+) -> Iterator[tuple[_ScriptedOpener, list[float], list[bool]]]:
+    """Replace _https_opener and SLEEP with offline recorders for one test."""
+    module = sys.modules[__name__]
+    opener = _ScriptedOpener(steps)
+    sleeps: list[float] = []
+    redirects: list[bool] = []
+
+    def fake_https_opener(*, follow_redirects: bool = False) -> _ScriptedOpener:
+        """Record follow_redirects and return the scripted opener."""
+        redirects.append(follow_redirects)
+        return opener
+
+    with (
+        unittest.mock.patch.object(module, "_https_opener", fake_https_opener),
+        unittest.mock.patch.object(module, "SLEEP", sleeps.append),
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        yield opener, sleeps, redirects
+
+
+def _check_download_refusal(
+    label: str,
+    action: Callable[[], object],
+    steps: list[io.BufferedIOBase | BaseException],
+    expected_error: str,
+    expected_calls: int,
+    expected_sleeps: list[float],
+    fps: list[io.BytesIO],
+    failures: list[str],
+) -> int:
+    """Run one failing download case and verify message, call count, sleeps, and closes."""
+    try:
+        with _patched_download(steps) as (opener, sleeps, _redirects):
+            action()
+    except CheckError as error:
+        if str(error) != expected_error:
+            failures.append(f"case {label}: got {error!r}, expected {expected_error!r}")
+            return 0
+        if len(opener.calls) != expected_calls or sleeps != expected_sleeps:
+            failures.append(f"case {label}: calls={len(opener.calls)} sleeps={sleeps}")
+            return 0
+        if not all(fps[i].closed for i in range(min(len(fps), 8))):
+            failures.append(f"case {label}: HTTPError body was not closed")
+            return 0
+        return 1
+    failures.append(f"case {label}: expected CheckError")
+    return 0
+
+
+def _check_download_recovery[T](
+    label: str,
+    action: Callable[[], T],
+    steps: list[io.BufferedIOBase | BaseException],
+    expected: T,
+    expected_redirects: list[bool],
+    fps: list[io.BytesIO],
+    failures: list[str],
+) -> int:
+    """Run one recovering download case and verify value, retry count, sleeps, and closes."""
+    try:
+        with _patched_download(steps) as (opener, sleeps, redirects):
+            got = action()
+    except CheckError as error:
+        failures.append(f"case {label}: unexpected CheckError: {error}")
+        return 0
+    if (
+        got != expected
+        or len(opener.calls) != 2
+        or sleeps != [2.0]
+        or redirects != expected_redirects
+        or not all(fps[i].closed for i in range(min(len(fps), 8)))
+    ):
+        failures.append(f"case {label}: unexpected retry outcome")
+        return 0
+    return 1
+
+
+def _run_fetch_sha256_recovery_cases() -> tuple[list[str], int]:
+    """Verify fetch_sha256 recovers after 503 and discards partial hashes after mid-stream errors."""
+    failures: list[str] = []
+    url = "https://example.com/releases/tool.tar.gz"
+    payload = b"verified release asset payload"
+    expected_hash = hashlib.sha256(payload).hexdigest()
+    err1, fp1 = _make_http_error(url, 503, "Service Unavailable")
+    accepted = _check_download_recovery(
+        "sha256-503-then-200",
+        lambda: fetch_sha256(url),
+        [err1, io.BytesIO(payload)],
+        expected_hash,
+        [True, True],
+        [fp1],
+        failures,
+    )
+    accepted += _check_download_recovery(
+        "sha256-interrupted-body",
+        lambda: fetch_sha256(url),
+        [_InterruptedBody(b"stale-prefix"), io.BytesIO(payload)],
+        expected_hash,
+        [True, True],
+        [],
+        failures,
+    )
+    return failures, accepted
+
+
+def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
+    """Verify fetch_sha256 bounds three 503s and stops at once on 404 or oversized bodies."""
+    failures: list[str] = []
+    url = "https://example.com/releases/tool.tar.gz"
+    errs = [_make_http_error(url, 503, "Service Unavailable") for _ in range(3)]
+    refused = _check_download_refusal(
+        "sha256-three-503",
+        lambda: fetch_sha256(url),
+        [errs[0][0], errs[1][0], errs[2][0]],
+        f"could not fetch release asset {url}: HTTP Error 503: Service Unavailable",
+        3,
+        [2.0, 4.0],
+        [errs[0][1], errs[1][1], errs[2][1]],
+        failures,
+    )
+    err404, fp404 = _make_http_error(url, 404, "Not Found")
+    refused += _check_download_refusal(
+        "sha256-404-at-once",
+        lambda: fetch_sha256(url),
+        [err404],
+        f"could not fetch release asset {url}: HTTP Error 404: Not Found",
+        1,
+        [],
+        [fp404],
+        failures,
+    )
+    with unittest.mock.patch.object(sys.modules[__name__], "MAX_DIGEST_BYTES", 16):
+        refused += _check_download_refusal(
+            "sha256-size-limit-at-once",
+            lambda: fetch_sha256(url),
+            [io.BytesIO(b"x" * 17)],
+            "release asset exceeds 16 bytes",
+            1,
+            [],
+            [],
+            failures,
+        )
+    return failures, refused
+
+
+def _run_fetch_preset_retry_cases() -> tuple[list[str], int, int]:
+    """Verify fetch_preset retries 503 and stops at once on 404 or oversized payloads."""
+    failures: list[str] = []
+    refused = 0
+    url = "https://raw.githubusercontent.com/example/preset/HEAD/default.json"
+    body = b'{"minimumReleaseAge": "3 days"}\n'
+
+    err1, fp1 = _make_http_error(url, 503, "Service Unavailable")
+    accepted = _check_download_recovery(
+        "preset-503-then-200",
+        lambda: fetch_preset(url),
+        [err1, io.BytesIO(body)],
+        body,
+        [False, False],
+        [fp1],
+        failures,
+    )
+    errs = [_make_http_error(url, 503, "Service Unavailable") for _ in range(3)]
+    refused += _check_download_refusal(
+        "preset-three-503",
+        lambda: fetch_preset(url),
+        [errs[0][0], errs[1][0], errs[2][0]],
+        f"could not fetch Renovate preset {url}: HTTP Error 503: Service Unavailable",
+        3,
+        [2.0, 4.0],
+        [errs[0][1], errs[1][1], errs[2][1]],
+        failures,
+    )
+    err404, fp404 = _make_http_error(url, 404, "Not Found")
+    refused += _check_download_refusal(
+        "preset-404-at-once",
+        lambda: fetch_preset(url),
+        [err404],
+        f"could not fetch Renovate preset {url}: HTTP Error 404: Not Found",
+        1,
+        [],
+        [fp404],
+        failures,
+    )
+    refused += _check_download_refusal(
+        "preset-size-limit-at-once",
+        lambda: fetch_preset(url),
+        [io.BytesIO(b"x" * (MAX_PRESET_BYTES + 1))],
+        f"Renovate preset {url} exceeds {MAX_PRESET_BYTES} bytes",
+        1,
+        [],
+        [],
+        failures,
+    )
+    return failures, refused, accepted
+
+
+def run_download_retry_cases() -> tuple[list[str], int, int]:
+    """Run offline retry selftests for fetch_sha256 and fetch_preset."""
+    rec_failures, sha_accepted = _run_fetch_sha256_recovery_cases()
+    ref_failures, sha_refused = _run_fetch_sha256_refusal_cases()
+    pre_failures, pre_refused, pre_accepted = _run_fetch_preset_retry_cases()
+    return (
+        [*rec_failures, *ref_failures, *pre_failures],
+        sha_refused + pre_refused,
+        sha_accepted + pre_accepted,
+    )
+
+
 def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
     """Run all fixture selftests and return failures, refusals, and acceptances."""
     if root is None:
@@ -2621,6 +2903,8 @@ def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
         failures.extend(fails_ms)
         fails_rd, refused_rd, accepted_rd = run_release_digest_cases(repo, temp_dir)
         failures.extend(fails_rd)
+        fails_dr, refused_dr, accepted_dr = run_download_retry_cases()
+        failures.extend(fails_dr)
         fails_tl, refused_tl, accepted_tl = run_trainer_lock_cases(
             repo, temp_dir, root
         )
@@ -2632,9 +2916,13 @@ def selftest(root: Path | None = None) -> tuple[list[str], int, int]:
 
         total_refused = refused_rep + refused_write + refused_decl
         total_refused += int(not upstream_source)
-        total_refused += refused_upstream + refused_ms + refused_rd + refused_tl
+        total_refused += (
+            refused_upstream + refused_ms + refused_rd + refused_dr + refused_tl
+        )
         total_accepted = accepted_rep + accepted_decl + accepted_ms
-        total_accepted += int(not upstream_repair) + accepted_rd + accepted_tl
+        total_accepted += (
+            int(not upstream_repair) + accepted_rd + accepted_dr + accepted_tl
+        )
         return failures, total_refused, total_accepted
 
 
