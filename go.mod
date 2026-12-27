@@ -23,14 +23,14 @@ require (
 	github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager v0.6.10
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.3
-	github.com/aws/smithy-go v1.32.0
+	github.com/aws/smithy-go v1.32.1
 	github.com/bartventer/httpcache v0.14.0
 	github.com/baruwa-enterprise/clamd v1.0.1
 	github.com/benbjohnson/hashfs v0.2.2
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/bmaupin/go-epub v1.1.0
 	github.com/bojanz/currency v1.5.1
-	github.com/brianvoe/gofakeit/v7 v7.20.0
+	github.com/brianvoe/gofakeit/v7 v7.20.1
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/casbin/casbin/v3 v3.12.0
 	github.com/cespare/xxhash/v2 v2.3.0
@@ -81,8 +81,8 @@ require (
 	github.com/nguyenthenguyen/docx v0.0.0-20230621112118-9c8e795a11db
 	github.com/nicksnyder/go-i18n/v2 v2.7.0
 	github.com/ogen-go/ogen v1.27.0
-	github.com/onsi/ginkgo/v2 v2.40.1
-	github.com/onsi/gomega v1.47.3
+	github.com/onsi/ginkgo/v2 v2.40.2
+	github.com/onsi/gomega v1.47.4
 	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	github.com/otiai10/copy v1.14.1
 	github.com/pgvector/pgvector-go v0.4.1
@@ -92,7 +92,7 @@ require (
 	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.96.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
-	github.com/prometheus/common v0.74.0
+	github.com/prometheus/common v0.75.0
 	github.com/prometheus/otlptranslator v1.0.0
 	github.com/redis/rueidis v1.0.81
 	github.com/riverqueue/river v0.51.3
