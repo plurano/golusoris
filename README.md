@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # golusoris
 
-<img src="docs/assets/golusoris-readme-banner.svg" alt="golusoris — composable Go framework built on Uber Fx" height="120" />
+<img src="docs/assets/golusoris-readme-banner.svg" alt="golusoris — Go framework for production backends: pick the modules you need" height="120" />
 
 golusoris is a Go framework for production backends: pick the modules you need for config, logging, database, HTTP, jobs and auth.
 
@@ -28,9 +28,22 @@ cd golusoris
 go run ./examples/hello
 ```
 
-In a second terminal, run `curl http://localhost:8080/` to print `hello from golusoris`. Set `APP_HTTP_ADDR=:9090` before `go run ./examples/hello` to use another port.
+The line `[Fx] RUNNING` means the server is ready; press Ctrl+C to stop it. In a second terminal, run `curl http://localhost:8080/` to print `hello from golusoris`.
 
-[`examples/minimal`](examples/minimal/main.go) adds a database, telemetry and Kubernetes, and needs Postgres and a kubeconfig.
+To use another port, set `APP_HTTP_ADDR` before starting the server:
+
+```sh
+APP_HTTP_ADDR=:9090 go run ./examples/hello
+```
+
+In PowerShell:
+
+```powershell
+$env:APP_HTTP_ADDR=":9090"
+go run ./examples/hello
+```
+
+[`examples/minimal`](examples/minimal/main.go) adds a database, telemetry and Kubernetes, and needs Postgres and a kubeconfig (the file with the address and login of a Kubernetes cluster).
 
 Before version 1.0, a minor release can change an API; the [migration guides](docs/migrations/) say what to change.
 
@@ -493,10 +506,11 @@ Heavy / CGO / native-dep packages each live in their own `go.mod` so the main fr
 
 | Topic | Documentation |
 | --- | --- |
+| Go package reference | [pkg.go.dev](https://pkg.go.dev/github.com/golusoris/golusoris) |
 | Coding principles & assurance contract | [Principles](docs/principles.md) |
 | Architecture Decisions (ADRs) | [Architecture Decisions](docs/adr/README.md) |
 | C4 Architecture models | [Architecture](docs/architecture/README.md) |
-| Minor-version migration guides | [Migration Guides](docs/migrations/v0.13.0.md) |
+| Minor-version migration guides | [Migration Guides](docs/migrations/v0.23.0.md) |
 | Root capability contract | [Capability contract](capabilities.yaml) |
 | Licensing split & DCO | [Licensing](LICENSING.md) |
 | Project governance & scope | [Governance](GOVERNANCE.md) |
@@ -545,7 +559,7 @@ You can sponsor development on [GitHub Sponsors](https://github.com/sponsors/lus
 
 ## Releases
 
-The root module and the `core/` sub-module are versioned separately in [`.release-please-manifest.json`](.release-please-manifest.json), and the [releases page](https://github.com/plurano/golusoris/releases) lists every published root release. Each root release is published as an immutable GitHub release containing `golusoris` and `golusoris-mcp` archives for Linux, macOS and Windows on `amd64` and `arm64`, a Cosign-signed `checksums.txt`, per-archive SPDX software bills of materials, and build-provenance attestations. Breaking changes between minor versions are documented in [`docs/migrations/`](docs/migrations/).
+The root module and the `core/` sub-module are versioned separately in [`.release-please-manifest.json`](.release-please-manifest.json), and the [releases page](https://github.com/plurano/golusoris/releases) lists every published root release. Since v0.10.1, each root release is published as an immutable GitHub release containing `golusoris` and `golusoris-mcp` archives for Linux, macOS and Windows on `amd64` and `arm64`, a Cosign-signed `checksums.txt`, per-archive SPDX software bills of materials, and build-provenance attestations. Breaking changes between minor versions are documented in [`docs/migrations/`](docs/migrations/).
 
 Code is licensed under the [European Union Public Licence 1.2](LICENSE) (`EUPL-1.2`), with releases up to `v0.8.0` under MIT, and documentation is licensed under `CC-BY-SA-4.0`. Every file carries machine-readable licence metadata under the [REUSE](https://reuse.software/) specification; see [LICENSING.md](LICENSING.md) for the full split, kernel-loaded eBPF dual-licensing, third-party files and contribution terms.
 

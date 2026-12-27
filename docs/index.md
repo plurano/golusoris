@@ -20,9 +20,22 @@ cd golusoris
 go run ./examples/hello
 ```
 
-In a second terminal, run `curl http://localhost:8080/` to print `hello from golusoris`. Set `APP_HTTP_ADDR=:9090` before `go run ./examples/hello` to use another port.
+The line `[Fx] RUNNING` means the server is ready; press Ctrl+C to stop it. In a second terminal, run `curl http://localhost:8080/` to print `hello from golusoris`.
 
-[`examples/minimal`](https://github.com/plurano/golusoris/blob/main/examples/minimal/main.go) adds a database, telemetry and Kubernetes, and needs Postgres and a kubeconfig.
+To use another port, set `APP_HTTP_ADDR` before starting the server:
+
+```sh
+APP_HTTP_ADDR=:9090 go run ./examples/hello
+```
+
+In PowerShell:
+
+```powershell
+$env:APP_HTTP_ADDR=":9090"
+go run ./examples/hello
+```
+
+[`examples/minimal`](https://github.com/plurano/golusoris/blob/main/examples/minimal/main.go) adds a database, telemetry and Kubernetes, and needs Postgres and a kubeconfig (the file with the address and login of a Kubernetes cluster).
 
 Before version 1.0, a minor release can change an API; the [migration guides](migrations/v0.23.0.md) say what to change.
 
