@@ -4,7 +4,7 @@ repository:
   owner: plurano
   name: golusoris
   visibility: public
-  description: "Composable Go framework — opt-in fx modules for everything a production backend needs (config, log, db, http, otel, jobs, cache, auth, k8s, ...)."
+  description: "Go framework for production backends: pick the modules you need for config, logging, database, HTTP, jobs and auth"
   homepage: "https://plurano.github.io/golusoris/"
   topics:
     - backend
