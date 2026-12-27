@@ -23,7 +23,7 @@ type SecretParams struct {
 	names *map[string]struct{}
 }
 
-// NewSecretParams canonicalizes case-insensitive names added to the shared defaults.
+// NewSecretParams canonicalizes case-insensitive names added to the built-in defaults.
 func NewSecretParams(names ...string) SecretParams {
 	if len(names) == 0 {
 		return SecretParams{}
@@ -32,8 +32,9 @@ func NewSecretParams(names ...string) SecretParams {
 	return SecretParams{names: &set}
 }
 
+// withDefaults combines shared secret defaults, signed-URL names, and caller extras.
 func (s SecretParams) withDefaults() map[string]struct{} {
-	set := secretparam.Set(secretparam.Defaults(), nil)
+	set := secretparam.Set(secretparam.Defaults(), secretparam.SignatureNames())
 	if s.names != nil {
 		maps.Copy(set, *s.names)
 	}
@@ -91,27 +92,50 @@ func redactedOpaque(clone *url.URL, secrets map[string]struct{}) bool {
 	return true
 }
 
+// redactedQuery masks secret parameters across '&', ';', and '?' so span redaction matches otelhttp.
 func redactedQuery(query string, secrets map[string]struct{}) (string, bool) {
 	var replacement strings.Builder
 	copied := 0
+	segmentEnd := -1
+	equals := -1
 	for start := 0; start < len(query); {
-		end := parameterEnd(query, start, "&;")
-		name, _, _ := strings.Cut(query[start:end], "=")
-		if secretQueryName(name, secrets) {
-			// WHY: ';' separates names but not values, so a secret value runs to the next '&' as in httpcache.
-			end = parameterEnd(query, start, "&")
+		if start > segmentEnd {
+			segmentEnd = parameterEnd(query, start, "&;")
+		}
+		if start > equals {
+			equals = parameterEnd(query[:segmentEnd], start, "=")
+		}
+		question := parameterEnd(query[:segmentEnd], start, "?")
+		name, matched := matchedSecretName(query[start:equals], query[start:min(equals, question)], secrets)
+		if matched {
+			// WHY: ';' and '?' start names without ending values, so a secret value runs to the next '&'.
+			end := parameterEnd(query, start, "&")
 			replacement.WriteString(query[copied:start])
 			replacement.WriteString(name)
 			replacement.WriteString("=REDACTED")
 			copied = end
+			start = end + 1
+			continue
 		}
-		start = end + 1
+		start = question + 1
 	}
 	if copied == 0 {
 		return "", false
 	}
 	replacement.WriteString(query[copied:])
 	return replacement.String(), true
+}
+
+// matchedSecretName tries the full parameter name before any '?' prefix.
+func matchedSecretName(name, prefix string, secrets map[string]struct{}) (string, bool) {
+	// WHY: a configured name may hold '?', so check the full name before splitting at '?'.
+	if len(prefix) < len(name) && secretQueryName(name, secrets) {
+		return name, true
+	}
+	if secretQueryName(prefix, secrets) {
+		return prefix, true
+	}
+	return "", false
 }
 
 func parameterEnd(query string, start int, separators string) int {
