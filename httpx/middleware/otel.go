@@ -62,6 +62,12 @@ func stripQuery(next http.Handler) http.Handler {
 		})
 		stripped := r.WithContext(ctx)
 		stripped.URL = &cleanURL
+		defer func() {
+			// WHY: net/http removes multipart temp files only from its own Request after ServeHTTP.
+			if stripped.MultipartForm != nil {
+				r.MultipartForm = stripped.MultipartForm
+			}
+		}()
 		next.ServeHTTP(w, stripped)
 	})
 }

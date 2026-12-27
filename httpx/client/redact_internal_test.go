@@ -92,9 +92,10 @@ func TestRedactingTransportAttributeWrites(t *testing.T) {
 	}
 }
 
+// TestRedactedURLNoSecretAllocations verifies clean queries allocate nothing during redaction checks.
 func TestRedactedURLNoSecretAllocations(t *testing.T) { //nolint:paralleltest // WHY: testing.AllocsPerRun forbids execution during parallel tests.
 	secrets := secretparam.Set(secretparam.Defaults(), nil)
-	for _, query := range []string{"q=1&a=2", "Q=1;not_a_secret=2", "%71=1&not%2Dsecret=2", "q=1&&;", "api%zzkey=x", "%=x", "%C3%84=1", ""} {
+	for _, query := range []string{"q=1&a=2", "q=1?a=2", "Q=1;not_a_secret=2", "%71=1&not%2Dsecret=2", "q=1&&;", "api%zzkey=x", "%=x", "%C3%84=1", ""} {
 		target := &url.URL{Scheme: "http", Host: "example.test", RawQuery: query}
 		allocations := testing.AllocsPerRun(100, func() {
 			if result, changed := redactedURL(target, secrets); changed || result != "" {
@@ -107,6 +108,7 @@ func TestRedactedURLNoSecretAllocations(t *testing.T) { //nolint:paralleltest //
 	}
 }
 
+// TestRedactedURLOpaqueAndRawQuery verifies opaque queries joined with RawQuery redact secrets without mutating input.
 func TestRedactedURLOpaqueAndRawQuery(t *testing.T) {
 	t.Parallel()
 	const redacted = "http://example.test/?token=REDACTED"
@@ -120,6 +122,7 @@ func TestRedactedURLOpaqueAndRawQuery(t *testing.T) {
 		}, redacted},
 		{url.URL{Scheme: "http", Opaque: "//example.test/?token=prefix", RawQuery: "private-suffix&q=1"}, redacted + "&q=1"},
 		{url.URL{Scheme: "http", Opaque: "//example.test/?token=prefix", ForceQuery: true}, redacted},
+		{url.URL{Scheme: "http", Opaque: "//example.test/?q=1?api_key=SEC"}, "http://example.test/?q=1?api_key=REDACTED"},
 	} {
 		original := test.target
 		got, changed := redactedURL(&test.target, secretparam.Set(secretparam.Defaults(), nil))

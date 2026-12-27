@@ -92,14 +92,15 @@ func redactedOpaque(clone *url.URL, secrets map[string]struct{}) bool {
 	return true
 }
 
+// redactedQuery masks secret parameters across '&', ';', and '?' so span redaction matches otelhttp.
 func redactedQuery(query string, secrets map[string]struct{}) (string, bool) {
 	var replacement strings.Builder
 	copied := 0
 	for start := 0; start < len(query); {
-		end := parameterEnd(query, start, "&;")
+		end := parameterEnd(query, start, "&;?")
 		name, _, _ := strings.Cut(query[start:end], "=")
 		if secretQueryName(name, secrets) {
-			// WHY: ';' separates names but not values, so a secret value runs to the next '&' as in httpcache.
+			// WHY: ';' and '?' start names without ending values, so a secret value runs to the next '&'.
 			end = parameterEnd(query, start, "&")
 			replacement.WriteString(query[copied:start])
 			replacement.WriteString(name)

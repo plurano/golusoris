@@ -32,6 +32,7 @@ type urlTraceCase struct {
 	opaque      bool
 }
 
+// TestURLFullRedactsSecrets verifies secret query parameters are masked while ordinary parameters stay intact.
 func TestURLFullRedactsSecrets(t *testing.T) {
 	t.Parallel()
 	for _, test := range []urlTraceCase{
@@ -62,6 +63,10 @@ func TestURLFullRedactsSecrets(t *testing.T) {
 		{name: "encoded name", query: "api%5Fkey=hidden&q=1", want: "api%5Fkey=REDACTED&q=1"},
 		{name: "malformed value", query: "api_key=hidden%zz&q=1", want: "api_key=REDACTED&q=1"},
 		{name: "semicolon value", query: "api_key=prefix;private-suffix&q=1", want: "api_key=REDACTED&q=1"},
+		{name: "second question mark", query: "token=q&x=1?sig=SEC", want: "token=REDACTED&x=1?sig=REDACTED"},
+		{name: "second question mark non-secret", query: "token=q&x=1?plain=keep", want: "token=REDACTED&x=1?plain=keep"},
+		{name: "second question mark clean", query: "x=1?plain=keep", want: "x=1?plain=keep"},
+		{name: "question mark value", query: "token=SEC?tail=SEC2&x=1", want: "token=REDACTED&x=1"},
 		{name: "userinfo", query: "api_key=hidden&q=1", want: "api_key=REDACTED&q=1", userinfo: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -199,6 +204,18 @@ func TestSignedURLRedaction(t *testing.T) {
 			query:   "%73ig=encoded-sig-v&format=json",
 			want:    "%73ig=REDACTED&format=json",
 			secrets: []string{"encoded-sig-v"},
+		},
+		{
+			name:    "second question mark sig",
+			query:   "token=q&x=1?sig=SEC",
+			want:    "token=REDACTED&x=1?sig=REDACTED",
+			secrets: []string{"SEC"},
+		},
+		{
+			name:    "non-secret after second question mark",
+			query:   "token=tok-val&x=1?plain=keep&y=2",
+			want:    "token=REDACTED&x=1?plain=keep&y=2",
+			secrets: []string{"tok-val"},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

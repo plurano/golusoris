@@ -5,11 +5,14 @@
 package middleware_test
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -426,4 +429,132 @@ func TestOTelNestedHandlerRespectsIntermediateQuerylessRewrite(t *testing.T) {
 	}
 	assertNoQueryAttributes(t, "inner rewritten span", ended[0].Attributes(), "/internal/target", "secret-entry")
 	assertNoQueryAttributes(t, "outer rewritten span", ended[1].Attributes(), "/public/entry", "secret-entry")
+}
+
+// TestOTelAllowsNilRequestURL verifies stripQuery passes a nil-URL request through to the handler without panicking.
+func TestOTelAllowsNilRequestURL(t *testing.T) {
+	t.Parallel()
+	provider, recorder, _ := newRecordedTracerProvider(t)
+
+	called := false
+	sawNilURL := false
+	handler := middleware.OTel("nil.url", provider)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		sawNilURL = r.URL == nil
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	req := (&http.Request{Method: http.MethodGet}).WithContext(t.Context())
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if !called || !sawNilURL || rec.Code != http.StatusNoContent {
+		t.Fatalf("called=%t sawNilURL=%t status=%d, want both true and status %d",
+			called, sawNilURL, rec.Code, http.StatusNoContent)
+	}
+	if len(recorder.Ended()) != 1 {
+		t.Fatalf("ended spans = %d, want 1", len(recorder.Ended()))
+	}
+}
+
+// multipartUploadOutcome captures the handler-side parse result and temp directory file count.
+type multipartUploadOutcome struct {
+	files    int
+	parseErr error
+	dirErr   error
+}
+
+// newMultipartUploadRequest builds a POST request carrying a file part larger than a 1-byte memory limit.
+func newMultipartUploadRequest(t *testing.T, ctx context.Context, target string) *http.Request {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "upload.bin")
+	if err != nil {
+		t.Fatalf("create form file: %v", err)
+	}
+	if _, writeErr := part.Write(bytes.Repeat([]byte("x"), 2048)); writeErr != nil {
+		t.Fatalf("write form file: %v", writeErr)
+	}
+	if closeErr := writer.Close(); closeErr != nil {
+		t.Fatalf("close multipart writer: %v", closeErr)
+	}
+	req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, target, &body)
+	if reqErr != nil {
+		t.Fatalf("new request: %v", reqErr)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	return req
+}
+
+// doMultipartUpload sends the disk-spilling upload to target, verifies wantStatus, and closes srv.
+func doMultipartUpload(t *testing.T, srv *httptest.Server, target string, wantStatus int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	httpClient := srv.Client()
+	httpClient.Timeout = 5 * time.Second
+	resp, err := httpClient.Do(newMultipartUploadRequest(t, ctx, target))
+	if err != nil {
+		t.Fatalf("upload request: %v", err)
+	}
+	if _, copyErr := io.Copy(io.Discard, resp.Body); copyErr != nil {
+		t.Fatalf("drain response: %v", copyErr)
+	}
+	if closeErr := resp.Body.Close(); closeErr != nil {
+		t.Fatalf("close response: %v", closeErr)
+	}
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, wantStatus)
+	}
+	srv.Close()
+}
+
+// assertMultipartUploadCleanedUp verifies a disk-spilled upload to a query URL leaves zero temp files after Close.
+func assertMultipartUploadCleanedUp(
+	t *testing.T,
+	wrap middleware.Middleware,
+	panicAfterParse bool,
+	wantStatus int,
+) {
+	t.Helper()
+	tmpDir := t.TempDir()
+	t.Setenv("TMPDIR", tmpDir)
+	t.Setenv("TMP", tmpDir)
+	t.Setenv("TEMP", tmpDir)
+
+	outcomes := make(chan multipartUploadOutcome, 1)
+	srv := httptest.NewServer(wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parseErr := r.ParseMultipartForm(1)
+		entries, dirErr := os.ReadDir(tmpDir)
+		outcomes <- multipartUploadOutcome{files: len(entries), parseErr: parseErr, dirErr: dirErr}
+		if panicAfterParse {
+			panic("multipart handler boom")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})))
+	t.Cleanup(srv.Close)
+
+	doMultipartUpload(t, srv, srv.URL+"/upload?a=1", wantStatus)
+
+	outcome := <-outcomes
+	if outcome.parseErr != nil || outcome.dirErr != nil || outcome.files < 1 {
+		t.Fatalf("during handler files=%d parseErr=%v dirErr=%v, want >=1 file and no errors",
+			outcome.files, outcome.parseErr, outcome.dirErr)
+	}
+	after, afterErr := os.ReadDir(tmpDir)
+	if afterErr != nil || len(after) != 0 {
+		t.Fatalf("after server close files=%d err=%v, want 0 nil", len(after), afterErr)
+	}
+}
+
+// TestOTelCleansUpMultipartTempFilesWithQuery verifies net/http removes temp files when OTel strips a query.
+func TestOTelCleansUpMultipartTempFilesWithQuery(t *testing.T) { //nolint:paralleltest // WHY: t.Setenv forbids parallel execution.
+	assertMultipartUploadCleanedUp(t, middleware.OTel("x", nil), false, http.StatusNoContent)
+}
+
+// TestOTelCleansUpMultipartTempFilesOnRecoveredPanic verifies deferred MultipartForm copy-back runs on panic.
+func TestOTelCleansUpMultipartTempFilesOnRecoveredPanic(t *testing.T) { //nolint:paralleltest // WHY: t.Setenv forbids parallel execution.
+	stack := middleware.Chain(middleware.Recover(nil), middleware.OTel("x", nil))
+	assertMultipartUploadCleanedUp(t, stack, true, http.StatusInternalServerError)
 }
