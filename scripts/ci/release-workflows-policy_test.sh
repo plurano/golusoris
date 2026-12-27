@@ -173,12 +173,13 @@ check_root_release() {
 	}
 }
 
+# check_release_caller verifies root release caller contracts and forbids caller provenance or goreleaser runs.
 check_release_caller() {
 	local path="$1"
 	# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 	for contract in \
 		'    needs: [require-green-ci, apidiff, depth-evidence]' \
-		"if: \${{ !cancelled() && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}" \
+		"if: \${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}" \
 		'bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"' \
 		'uses: ./.github/workflows/release-build.yml'; do
 		grep -Fq -- "$contract" "$path" || {
@@ -194,6 +195,176 @@ check_release_caller() {
 		printf 'release caller must not run goreleaser: %s\n' "$path" >&2
 		return 1
 	fi
+}
+
+core_release_caller_check="$(
+	cat <<'PY'
+import re
+import sys
+
+MAX_LINES = 20000
+
+
+def fail(message):
+    sys.exit(f"{message}: {sys.argv[1]}")
+
+
+def read_jobs(path):
+    jobs = {}
+    in_jobs = False
+    current = None
+    with open(path, encoding="utf-8") as handle:
+        for index, raw in enumerate(handle):
+            if index >= MAX_LINES:
+                fail("release workflow exceeds 20000 lines")
+            stripped = raw.lstrip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            indent = len(raw) - len(stripped)
+            line = stripped.partition(" #")[0].rstrip()
+            if indent == 0:
+                in_jobs = line == "jobs:"
+                current = None
+            elif in_jobs and indent == 2 and line.endswith(":"):
+                current = line[:-1]
+                jobs[current] = []
+            elif in_jobs and indent > 2 and current is not None:
+                jobs[current].append((indent, line))
+    return jobs
+
+
+def parse_job(lines):
+    props = {}
+    maps = {}
+    lists = {}
+    steps = []
+    in_steps = False
+    section = None
+    for indent, line in lines:
+        if indent == 4:
+            in_steps = line == "steps:"
+            key, _, val = line.partition(":")
+            val = val.lstrip()
+            props[key] = val
+            section = key if not val and not in_steps else None
+            if section:
+                maps[section] = {}
+                lists[section] = []
+        elif in_steps:
+            if indent == 6 and line.startswith("- "):
+                steps.append([(8, line[2:].lstrip())])
+            elif indent > 6 and steps:
+                steps[-1].append((indent, line))
+        elif section and indent == 6:
+            if line.startswith("- "):
+                lists[section].append(line[2:].strip())
+            else:
+                k, _, v = line.partition(":")
+                maps[section][k.strip()] = v.strip()
+    return props, maps, lists, steps
+
+
+def parse_needs(props, lists):
+    raw = props.get("needs", "")
+    if raw.startswith("[") and raw.endswith("]"):
+        return [item.strip() for item in raw[1:-1].split(",") if item.strip()]
+    if raw:
+        return [raw.strip()]
+    return lists.get("needs", [])
+
+
+def unwrap_if(expr):
+    expr = expr.strip()
+    if expr.startswith("${{") and expr.endswith("}}"):
+        return expr[3:-2].strip()
+    return expr
+
+
+jobs = read_jobs(sys.argv[1])
+green = jobs.get("require-green-ci")
+if green is None:
+    fail("release caller lacks require-green-ci job")
+green_props, _, _, _ = parse_job(green)
+if "if" in green_props:
+    fail("require-green-ci must run for core tags")
+
+rb = jobs.get("release-build")
+if rb is None:
+    fail("release caller lacks release-build job")
+rb_props, _, _, _ = parse_job(rb)
+rb_if = unwrap_if(rb_props.get("if", ""))
+rb_terms = [term.strip() for term in rb_if.split("&&")]
+if "||" in rb_if or "startsWith(github.ref_name, 'v')" not in rb_terms:
+    fail("release-build can run for a core tag")
+
+core = jobs.get("publish-core")
+if core is None:
+    fail("release caller lacks core publish job")
+core_props, core_maps, core_lists, core_steps = parse_job(core)
+core_if = unwrap_if(core_props.get("if", ""))
+if core_if != "startsWith(github.ref_name, 'core/v')":
+    fail("release caller lacks core publish job")
+
+needs = parse_needs(core_props, core_lists)
+if "require-green-ci" not in needs:
+    fail("publish-core lacks require-green-ci need")
+if "depth-evidence" not in needs:
+    fail("publish-core lacks depth-evidence need")
+
+if core_maps.get("permissions") != {"contents": "write"}:
+    fail("publish-core permissions must be only contents: write")
+for other_name, other_lines in jobs.items():
+    if other_name in ("release-build", "publish-core"):
+        continue
+    _, other_maps, _, _ = parse_job(other_lines)
+    if other_maps.get("permissions", {}).get("contents") == "write":
+        fail(f"unexpected contents: write on {other_name}")
+
+timeout = core_props.get("timeout-minutes", "")
+if not re.fullmatch(r"[1-9][0-9]*", timeout):
+    fail("publish-core lacks timeout-minutes")
+
+depth_checkout = None
+for step in parse_job(jobs.get("depth-evidence", []))[3]:
+    for _, sline in step:
+        if sline.startswith("uses: actions/checkout@"):
+            depth_checkout = sline.partition("uses:")[2].strip()
+if not depth_checkout or not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", depth_checkout):
+    fail("depth-evidence lacks commit-pinned checkout")
+
+has_checkout = False
+has_publish = False
+for step in core_steps:
+    step_dict = {}
+    with_dict = {}
+    in_with = False
+    for indent, sline in step:
+        if indent == 8:
+            in_with = sline == "with:"
+            k, _, v = sline.partition(":")
+            step_dict[k.strip()] = v.strip()
+        elif in_with and indent == 10:
+            k, _, v = sline.partition(":")
+            with_dict[k.strip()] = v.strip()
+    if step_dict.get("uses") == depth_checkout:
+        if with_dict.get("ref") != "${{ github.sha }}":
+            fail("publish-core checkout must bind ref to github.sha")
+        if with_dict.get("persist-credentials") != "false":
+            fail("publish-core checkout must set persist-credentials: false")
+        has_checkout = True
+    if "scripts/ci/publish-core-release.sh" in "\n".join(s for _, s in step):
+        has_publish = True
+if not has_checkout:
+    fail("publish-core lacks pinned checkout step")
+if not has_publish:
+    fail("release caller lacks core publish job")
+PY
+)"
+readonly core_release_caller_check
+
+# check_core_release_caller verifies that release.yml gates and publishes core tags while isolating release-build to root tags.
+check_core_release_caller() {
+	python3 -B -c "$core_release_caller_check" "$1"
 }
 
 check_isolated_release_build() {
@@ -548,6 +719,7 @@ check_release_go "$release_go"
 check_root_release "$release_build"
 check_isolated_release_build "$release_build"
 check_release_caller "$release"
+check_core_release_caller "$release"
 check_unprivileged_apidiff "$release"
 check_tag_release "$sbom"
 check_rebuild "$rebuild"
@@ -683,6 +855,28 @@ sed 's/needs: \[require-green-ci, apidiff, depth-evidence\]/needs: [require-gree
 expect_failure 'release caller lacks contract' check_release_caller "$negative_depth"
 sed "s/ && needs.depth-evidence.result == 'success'//" "$release" >"$negative_depth"
 expect_failure 'release caller lacks contract' check_release_caller "$negative_depth"
+negative_core="$suite_root/negative-core.yml"
+awk '/^  publish-core:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$release" >"$negative_core"
+expect_failure 'release caller lacks core publish job' check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^    needs:/ { sub(/require-green-ci, */, "") } { print }' \
+	"$release" >"$negative_core"
+expect_failure 'publish-core lacks require-green-ci need' check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^    needs:/ { sub(/, *depth-evidence/, "") } { print }' \
+	"$release" >"$negative_core"
+expect_failure 'publish-core lacks depth-evidence need' check_core_release_caller "$negative_core"
+awk '/^  release-build:$/ { in_rb = 1 } in_rb && /^  [a-z]/ && !/^  release-build:$/ { in_rb = 0 } in_rb && /^    if:/ { sub(/startsWith\(github\.ref_name, '\''v'\''\) && /, "") } { print }' \
+	"$release" >"$negative_core"
+expect_failure 'release-build can run for a core tag' check_core_release_caller "$negative_core"
+awk '/^  require-green-ci:$/ { print; print "    if: ${{ startsWith(github.ref_name, '\''v'\'') }}"; next } { print }' \
+	"$release" >"$negative_core"
+expect_failure 'require-green-ci must run for core tags' check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^      contents: write$/ { print; print "      id-token: write"; next } { print }' \
+	"$release" >"$negative_core"
+expect_failure 'publish-core permissions must be only contents: write' check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /persist-credentials: false/ { next } { print }' \
+	"$release" >"$negative_core"
+expect_failure 'publish-core checkout must set persist-credentials: false' check_core_release_caller "$negative_core"
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 sed '/"$remote_sha" != "$SOURCE_SHA"/d' "$release_go" >"$negative"
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.

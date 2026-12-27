@@ -727,6 +727,7 @@ class PortabilityDriverTest(TestCase):
             '"CGO_LDFLAGS=-L$pactDir -lpact_ffi"',
             "python -B scripts/ci/portability_test.py",
             "run: bash scripts/ci/release-depth-evidence_test.sh",
+            "run: bash scripts/ci/publish-core-release_test.sh",
             "uses: ./.github/actions/install-cgo-libs",
             "python -B scripts/ci/portability.py",
             "first hosted green",

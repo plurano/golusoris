@@ -133,6 +133,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/scalar-bundle-update_test.sh
 	@bash scripts/ci/release-notes-breaking_test.sh
 	@bash scripts/ci/release-depth-evidence_test.sh
+	@bash scripts/ci/publish-core-release_test.sh
 	@bash scripts/ci/generation-policy_test.sh
 	@bash scripts/ci/helm-chart_test.sh
 	@bash scripts/ci/trivy-policy_test.sh
