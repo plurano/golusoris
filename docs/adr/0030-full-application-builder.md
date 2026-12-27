@@ -35,7 +35,13 @@ Each template comes from the repository that owns the part. `praetorctl adopt` s
 
 The code moves to one package, `internal/scaffold`, which both `cmd/golusoris` and `cmd/golusoris-mcp` import. It runs Copier `9.19.2` as a subprocess with a deadline and an output limit, as `cmd/golusoris/internal/scaffold/bump.go` already does for the Go tool.
 
-Copier renders the templates and later replays template changes on the application. Every template keeps its own answers file, so each part can be updated by itself. Template addresses come from a fixed list in the Go code, at exact release tags. `--trust` is never passed, so a template cannot run code.
+Copier renders the templates and later replays template changes on the application. Every template keeps its own answers file, so each part can be updated by itself. These rules set the trust boundary:
+
+- Template addresses come from a fixed list in the Go code, at exact release tags.
+- Before each update, the Go code reads `_src_path` and `_commit` from the answers file. The address must equal the entry in the fixed list, and the version must be a release tag; anything else stops before Copier starts.
+- Copier runs without `--trust` and with its own settings file, which holds only `{}`. The builder writes that file and names it in `COPIER_SETTINGS_PATH`. It replaces the settings of the user, so Copier runs no template task. A file without content does not work, because Copier refuses it.
+- Installing packages, generating clients, building and testing do run content of the rendered project. `init` runs these steps only with templates from the fixed list. Front-end packages are installed with `--ignore-scripts`, and a package that needs its script is allowed by name.
+- An update runs none of these steps. It prints the commands for the user.
 
 Go code does everything around Copier:
 
@@ -61,7 +67,7 @@ A separate repository would avoid two limits: Copier takes one template per repo
 
 ### 2. How the example stays equal
 
-`examples/full/main.go` becomes output of the builder. CI renders the full set of modules, compares the result with the checked-in file and fails on any difference. The same job builds and tests the rendered application against the checked-out framework with `go mod edit -replace`.
+`examples/full/main.go` becomes output of the builder. The catalogue is far larger than one example, so a checked-in selection file lists the modules that `examples/full/main.go` wires today. CI renders that selection, compares the result with the checked-in file and fails on any difference. The same job builds and tests the rendered application against the checked-out framework with two `go mod edit -replace` entries, for the root module and for `core`. The root module's own `replace` does not apply to a consumer.
 
 Comparing two hand-written files would not work. The example imports the collective package `golusoris`, while the builder writes direct imports so that an application links only what it chose.
 
@@ -74,13 +80,15 @@ Comparing two hand-written files would not work. The example imports the collect
 - **Configuration:** its starter keys and `CompoundKeys` (`core/config/config.go`)
 - **Migrations:** the embedded files, as `MigrationsFS` in `outbox/outbox.go`, or a function such as the one in `jobs/migrate.go`
 
-Every application starts from `bootstrap.Core` in `bootstrap/bootstrap.go`.
+Checking module names needs the catalogue inside the binary. `go:embed` cannot reach a parent directory, and importing the root package links every subsystem. `internal/scaffold` therefore embeds a generated copy of `capabilities.yaml`, and a test fails when the copy and the original differ.
+
+Every application starts from `bootstrap.Core` and `bootstrap.HTTP` in `bootstrap/bootstrap.go`, and mounts the health routes of `k8s/health`.
 
 ### 4. Delivery in slices
 
 Each slice lands by itself and is proven in CI.
 
-1. **Backend.** Shared package, catalogue fields, Go backend with chosen modules, container image, dev container. The generated application builds, passes its tests, starts and answers `/livez`.
+1. **Backend.** Shared package, catalogue fields, Go backend with chosen modules, container image, dev container. The generated application includes at least one database module, builds, passes its tests, starts and answers `/livez` and `/readyz` against a real database.
 2. **Front end.** `sveltesentio` first gets an application template. The builder adds it through `httpx/inertia` ([ADR-0009](0009-gonertia-for-inertia-adapter.md)) and `httpx/vite`. Backend and page both answer.
 3. **Clients and project files.** `goenvoy` clients, release files, documentation files, `praetorctl adopt`, and updates with a conflict check.
 4. **MCP.** `cmd/golusoris-mcp` calls the shared package.
@@ -92,17 +100,30 @@ The backend comes first because the front end waits for a template in another re
 
 The caller names a target directory. The server writes only below it and refuses `..`, symlinks that lead outside, and an `init` target that is not empty. Standard output stays reserved for the protocol.
 
-The `## Never` section of `cmd/golusoris-mcp/AGENTS.md` forbids side effects today. Afterwards it says: never run a command or fetch a template address that the caller supplies, never pass `--trust`, never write outside the named directory.
+The caller also controls the answers file and the Git configuration of the directory it names. Every update checks `_src_path` and `_commit` against the fixed list before Copier starts. The server never runs install, generate, build or test steps for an update. The named directory counts as trusted because Git reads its configuration and hooks.
 
-### 6. When something fails
+The `## Never` section of `cmd/golusoris-mcp/AGENTS.md` forbids side effects today. Afterwards it says: never run a command or fetch a template address that the caller supplies, never fetch an address recorded in the application unless it matches the fixed list, never pass `--trust`, never write outside the named directory.
+
+### 6. Git during init and update
+
+Copier updates only clean Git repositories that already have a commit.
+
+- Outside a Git repository, `init` runs `git init` and makes one commit as its last step, with the user's Git identity and hooks. If that commit fails, the files stay, and the command names the failed step and exits with an error.
+- Inside an existing Git repository, `init` makes no repository and no commit, and tells the user to commit before the first update.
+- One update run updates one template. The Go code first checks that the target is in a Git repository with at least one commit and no uncommitted files. It never commits. The user reviews and commits, then updates the next template. The command names the templates still to update.
+
+### 7. When something fails
 
 | Case | Behavior |
 | --- | --- |
 | Python, Git or Copier missing or wrong version | Stops before any directory is created |
 | Unknown module | Stops before any file or network access |
 | Target not empty | Stops before rendering |
+| Answers file names another address or no release tag | Stops before Copier starts |
+| No Git repository, no commit or uncommitted files at an update | Stops before Copier starts and names what to do |
 | No network | Stops at the deadline and removes its temporary directory |
 | Template tag gone | Stops and does not fall back to a branch |
+| First commit of `init` fails | Keeps the files, names the step and exits with an error |
 | Conflict during an update | Lists the files and exits with an error |
 
 The last case needs its own check, because Copier exits 0 after a conflict. The Go code reads the Git status for unmerged files and searches for conflict markers.
@@ -111,11 +132,11 @@ The last case needs its own check, because Copier exits 0 after a conflict. The 
 
 | Option | Evaluation |
 | --- | --- |
-| Copier `9.19.2` subprocess behind `internal/scaffold` | Chosen: multi-template answers files, update replay, no template code in non-trusted mode; Go wraps post-steps and conflict checks. |
+| Copier `9.19.2` subprocess behind `internal/scaffold` | Chosen: multi-template answers files, update replay, no template tasks when run without `--trust` and with its own settings file; Go wraps post-steps and conflict checks. |
 | Own Go renderer plus three-way merge (`kubebuilder alpha update` model) | Rejected for now: single binary, but fetch, answers, deletions, renames, and three-way merge become custom code; kept as revisit path. |
 | `hay-kot/scaffold` SDK | Rejected: Go, but the SDK is unreleased and does not update generated files. |
 | Gruntwork `boilerplate` | Rejected: Go library, no update replay for generated projects, large dependency tree. |
-| Cookiecutter with `cruft` | Rejected: slower maintenance pace and splits generation from update replay across two tools. |
+| Cookiecutter with `cruft` | Rejected: splits generation from update replay across two tools, and `cruft` had one release (`2.17.0`) after a two-year pause. |
 | `golang.org/x/tools/cmd/gonew` | Rejected: copies a Go module without template variables, multi-repo layers, or updates. |
 | `sv` `1.12.1` | Rejected: front end only, no update replay, and writes caret dependency ranges instead of pins. |
 | Backstage scaffolder | Rejected: requires operating a server instead of a local CLI and stdio MCP binary. |
@@ -125,6 +146,7 @@ The last case needs its own check, because Copier exits 0 after a conflict. The 
 - `golusoris init` needs Python 3.11 or newer, Git 2.27 or newer, Copier `9.19.2`, Go, Node tooling and `praetorctl` on the machine.
 - The command line and the MCP server share one tested implementation, and `capabilities.yaml` is the only module list.
 - Applications commit their `.copier-answers.*.yml` files, so later template fixes can be replayed.
+- The user commits between two template updates, because Copier updates only a clean Git repository.
 - A change to a module's setup also changes the template and the example, in the same pull request.
 
 ## Open questions
@@ -136,3 +158,9 @@ The last case needs its own check, because Copier exits 0 after a conflict. The 
 - **Slice 3:** does `goenvoy` need its own template, or is wiring in `template/` enough?
 - **Slice 4:** does `golusoris-mcp --transport http` offer the writing tools at all, or only when it was started with a fixed root directory?
 - **Slice 5:** which existing repository is rebuilt first?
+
+## References
+
+- [Copier 9.19.2 documentation](https://copier.readthedocs.io/en/v9.19.2/) and source files `copier/_subproject.py` and `copier/_main.py` in [`copier-org/copier` at `v9.19.2`](https://github.com/copier-org/copier/tree/v9.19.2).
+- [ADR-0009](0009-gonertia-for-inertia-adapter.md), [ADR-0010](0010-goenvoy-multimodule-clients.md) and [ADR-0019](0019-praetor-governance-and-capability-contract.md).
+- [npm configuration documentation for `--ignore-scripts`](https://docs.npmjs.com/cli/using-npm/config#ignore-scripts).
