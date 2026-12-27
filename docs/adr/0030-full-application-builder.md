@@ -1,0 +1,138 @@
+<!--
+SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+
+SPDX-License-Identifier: CC-BY-SA-4.0
+-->
+
+# ADR-0030: Build full applications with `golusoris init`
+
+- **Status**: Proposed
+- **Date**: 2026-12-26
+- **Deciders**: @lusoris
+- **Tags**: `cli`, `mcp`, `scaffold`, `governance`
+
+## Context
+
+`golusoris init` starts an application today, but it does not build one. `initApp` in `cmd/golusoris/internal/scaffold/init.go` writes four files: `go.mod`, `cmd/app/main.go`, `LICENSE` and `REUSE.toml`. It overwrites files that already exist, and the year and the Go version are fixed in the code.
+
+Three more facts shape the design:
+
+- **Two module lists.** `knownModules` in `cmd/golusoris/internal/scaffold/add.go` holds eight modules by hand. `capabilities.yaml` is the tested catalogue of all of them.
+- **No shared code.** The scaffold package is internal to `cmd/golusoris`, so `cmd/golusoris-mcp` cannot import it. Its tools only return text that says which command to run.
+- **Scattered parts.** Starter files live in `template/`, `tools/Dockerfile.template`, `examples/minimal` and `examples/full`. [`docs/ci-downstream.md`](../ci-downstream.md) explains how to copy some of them by hand. `sveltesentio` ships packages and an integration app, but no application template.
+
+## Decision
+
+`golusoris init` builds a whole application in one command:
+
+- a Go backend with the chosen modules
+- a front end with `sveltesentio`
+- `goenvoy` clients ([ADR-0010](0010-goenvoy-multimodule-clients.md))
+- a dev container and a container image
+- release files and documentation files
+
+Each template comes from the repository that owns the part. `praetorctl adopt` supplies the quality gates ([ADR-0019](0019-praetor-governance-and-capability-contract.md)). There is no second builder in `sveltesentio`, `goenvoy` or `praetor`.
+
+The code moves to one package, `internal/scaffold`, which both `cmd/golusoris` and `cmd/golusoris-mcp` import. It runs Copier `9.19.2` as a subprocess with a deadline and an output limit, as `cmd/golusoris/internal/scaffold/bump.go` already does for the Go tool.
+
+Copier renders the templates and later replays template changes on the application. Every template keeps its own answers file, so each part can be updated by itself. Template addresses come from a fixed list in the Go code, at exact release tags. `--trust` is never passed, so a template cannot run code.
+
+Go code does everything around Copier:
+
+- refuse a target that is not empty
+- read the module choice from `capabilities.yaml`
+- run `go mod tidy`, install the front-end packages and generate the clients
+- run `praetorctl adopt`
+- look for conflicts after an update
+
+The proof is a CI job that generates an application, builds it, runs its tests, starts it, and gets an answer from the backend and from the page. Later one existing repository is rebuilt with the builder.
+
+We revisit this decision if the command has to be a single binary, or if the MCP server has to run from an image without Python. Then a Go renderer with its own three-way merge replaces Copier behind the same package.
+
+### 1. Where the template lives
+
+The template stays in this repository. A new `copier.yml` at the root points to `template/` with `_subdirectory`, and names `.copier-answers.golusoris.yml` as its answers file.
+
+- `template/` keeps its dev container and workflow files. It gains the Go backend, a `Dockerfile` that replaces hand copies of `tools/Dockerfile.template`, release files and documentation files.
+- Files that contain variables end in `.jinja`. `go.mod.jinja` is therefore no module for `scripts/ci/go-modules.sh`.
+- `shouldSkipDir` in `capabilities_test.go` has to skip `template/`, which it does not do yet.
+
+A separate repository would avoid two limits: Copier takes one template per repository, and it records `core/vX` as the version when `vX` and `core/vX` point to the same commit. An update still worked with that recorded tag when we tested it on 2026-12-26. Keeping the template here means one commit changes the framework and its template together.
+
+### 2. How the example stays equal
+
+`examples/full/main.go` becomes output of the builder. CI renders the full set of modules, compares the result with the checked-in file and fails on any difference. The same job builds and tests the rendered application against the checked-out framework with `go mod edit -replace`.
+
+Comparing two hand-written files would not work. The example imports the collective package `golusoris`, while the builder writes direct imports so that an application links only what it chose.
+
+### 3. How a chosen module becomes code
+
+`capabilities.yaml` and `Package` in `core/capabilities/capabilities.go` gain optional fields, checked by `capabilities_test.go`. `knownModules` is deleted. For each module the catalogue then says:
+
+- **Import and option:** the package and its `fx` option for `cmd/app/main.go`
+- **Requirements:** the capabilities it needs, which are added to the choice
+- **Configuration:** its starter keys and `CompoundKeys` (`core/config/config.go`)
+- **Migrations:** the embedded files, as `MigrationsFS` in `outbox/outbox.go`, or a function such as the one in `jobs/migrate.go`
+
+Every application starts from `bootstrap.Core` in `bootstrap/bootstrap.go`.
+
+### 4. Delivery in slices
+
+Each slice lands by itself and is proven in CI.
+
+1. **Backend.** Shared package, catalogue fields, Go backend with chosen modules, container image, dev container. The generated application builds, passes its tests, starts and answers `/livez`.
+2. **Front end.** `sveltesentio` first gets an application template. The builder adds it through `httpx/inertia` ([ADR-0009](0009-gonertia-for-inertia-adapter.md)) and `httpx/vite`. Backend and page both answer.
+3. **Clients and project files.** `goenvoy` clients, release files, documentation files, `praetorctl adopt`, and updates with a conflict check.
+4. **MCP.** `cmd/golusoris-mcp` calls the shared package.
+5. **Proof.** One existing repository is rebuilt.
+
+The backend comes first because the front end waits for a template in another repository.
+
+### 5. What the MCP server may write
+
+The caller names a target directory. The server writes only below it and refuses `..`, symlinks that lead outside, and an `init` target that is not empty. Standard output stays reserved for the protocol.
+
+The `## Never` section of `cmd/golusoris-mcp/AGENTS.md` forbids side effects today. Afterwards it says: never run a command or fetch a template address that the caller supplies, never pass `--trust`, never write outside the named directory.
+
+### 6. When something fails
+
+| Case | Behavior |
+| --- | --- |
+| Python, Git or Copier missing or wrong version | Stops before any directory is created |
+| Unknown module | Stops before any file or network access |
+| Target not empty | Stops before rendering |
+| No network | Stops at the deadline and removes its temporary directory |
+| Template tag gone | Stops and does not fall back to a branch |
+| Conflict during an update | Lists the files and exits with an error |
+
+The last case needs its own check, because Copier exits 0 after a conflict. The Go code reads the Git status for unmerged files and searches for conflict markers.
+
+## Alternatives considered
+
+| Option | Evaluation |
+| --- | --- |
+| Copier `9.19.2` subprocess behind `internal/scaffold` | Chosen: multi-template answers files, update replay, no template code in non-trusted mode; Go wraps post-steps and conflict checks. |
+| Own Go renderer plus three-way merge (`kubebuilder alpha update` model) | Rejected for now: single binary, but fetch, answers, deletions, renames, and three-way merge become custom code; kept as revisit path. |
+| `hay-kot/scaffold` SDK | Rejected: Go, but the SDK is unreleased and does not update generated files. |
+| Gruntwork `boilerplate` | Rejected: Go library, no update replay for generated projects, large dependency tree. |
+| Cookiecutter with `cruft` | Rejected: slower maintenance pace and splits generation from update replay across two tools. |
+| `golang.org/x/tools/cmd/gonew` | Rejected: copies a Go module without template variables, multi-repo layers, or updates. |
+| `sv` `1.12.1` | Rejected: front end only, no update replay, and writes caret dependency ranges instead of pins. |
+| Backstage scaffolder | Rejected: requires operating a server instead of a local CLI and stdio MCP binary. |
+
+## Consequences
+
+- `golusoris init` needs Python 3.11 or newer, Git 2.27 or newer, Copier `9.19.2`, Go, Node tooling and `praetorctl` on the machine.
+- The command line and the MCP server share one tested implementation, and `capabilities.yaml` is the only module list.
+- Applications commit their `.copier-answers.*.yml` files, so later template fixes can be replayed.
+- A change to a module's setup also changes the template and the example, in the same pull request.
+
+## Open questions
+
+@lusoris answers each of these before the named slice starts.
+
+- **Slice 1:** how is `copier==9.19.2` pinned by hash in `tools/tool-versions.env` and in the dev container?
+- **Slice 2:** which variables, answers file name and package manager command does the `sveltesentio` template use?
+- **Slice 3:** does `goenvoy` need its own template, or is wiring in `template/` enough?
+- **Slice 4:** does `golusoris-mcp --transport http` offer the writing tools at all, or only when it was started with a fixed root directory?
+- **Slice 5:** which existing repository is rebuilt first?
