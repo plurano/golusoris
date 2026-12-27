@@ -31,7 +31,7 @@
 //	    // golusoris.Jobs, // river client + worker registry
 //	).Run()
 //
-// ExampleCore and ExampleHTTP show complete, compiled compositions.
+// The package examples in golusoris_test.go show complete, compiled compositions.
 //
 // # Subpackages
 //

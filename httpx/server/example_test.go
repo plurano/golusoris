@@ -12,9 +12,9 @@ import (
 	"github.com/golusoris/golusoris/httpx/server"
 )
 
-// ExampleModule wires the server with a router so routes can be registered
+// Example wires the server with a router so routes can be registered
 // via fx.Invoke.
-func ExampleModule() {
+func Example() {
 	app := fx.New(
 		fx.NopLogger,
 		golusoris.Core,
