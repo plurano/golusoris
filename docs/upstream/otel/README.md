@@ -108,7 +108,7 @@ ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(req.Hea
 - `core/log/` — slog factory; `otel.ModuleWithSlogBridge` installs the OTel
   bridge via `go.opentelemetry.io/contrib/bridges/otelslog`.
 - `otel.export.prometheus` adds `go.opentelemetry.io/otel/exporters/prometheus`
-  v0.69.0 (the release built against v1.47.0) as a pull reader on the app's
+  v0.70.0 (the release built against v1.48.0) as a pull reader on the app's
   Prometheus registry.
 - Logs: `go.opentelemetry.io/otel/log` and `go.opentelemetry.io/otel/sdk/log` are
   stable from v1.47.0. The global logger provider is read and set with

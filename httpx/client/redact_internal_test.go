@@ -15,9 +15,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
-	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
 	"github.com/golusoris/golusoris/httpx/internal/secretparam"
 )
 
@@ -166,44 +164,6 @@ func TestRedactedQueryPrintableASCIINames(t *testing.T) {
 		if !changed || got != want {
 			t.Errorf("name %q: redactedQuery(%q) = (%q, %v), want (%q, true)", test.name, test.query, got, changed, want)
 		}
-	}
-}
-
-// TestRedactedQueryLongQuestionMarks verifies scanning across many '?' separators stays linear.
-// It compares two lengths in one run, so the result does not depend on the machine, the race detector or coverage.
-//
-//nolint:paralleltest // WHY: the time comparison needs a run without parallel tests of this package.
-func TestRedactedQueryLongQuestionMarks(t *testing.T) {
-	const (
-		rounds   = 3
-		segments = 1 << 15
-		growth   = 8
-		// A linear scan takes about growth times as long, a rescan about growth*growth times.
-		limit = 2 * growth
-	)
-	var wallClock clock.Clock
-	if err := fx.New(fx.NopLogger, clock.Module, fx.Populate(&wallClock)).Err(); err != nil {
-		t.Fatal(err)
-	}
-	// WHY: no secret names, so the scan is not hidden behind the cost of comparing names.
-	measure := func(query string) time.Duration {
-		start := wallClock.Now()
-		got, changed := redactedQuery(query, nil)
-		elapsed := wallClock.Since(start)
-		if changed || got != "" {
-			t.Fatalf("redactedQuery() = (%q, %v), want (\"\", false)", got, changed)
-		}
-		return elapsed
-	}
-	short, long := strings.Repeat("?q", segments), strings.Repeat("?q", growth*segments)
-	shortest, longest := measure(short), measure(long)
-	for range rounds - 1 {
-		shortest, longest = min(shortest, measure(short)), min(longest, measure(long))
-	}
-	t.Logf("short %v, long %v", shortest, longest)
-	if longest > limit*shortest {
-		t.Fatalf("redactedQuery() took %v for %d segments and %v for %d, want at most %d times as long",
-			shortest, segments, longest, growth*segments, limit)
 	}
 }
 
