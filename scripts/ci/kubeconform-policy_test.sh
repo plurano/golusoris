@@ -476,6 +476,7 @@ init_stub_schema_pair() {
 	core_stub_sha="$(git -C "$core_stub" rev-parse HEAD)"
 
 	mkdir -p "$crd_stub/argoproj.io" "$crd_stub/unrequested.io"
+	printf '*.ignored\n' >"$crd_stub/.gitignore"
 	printf '{}\n' >"$crd_stub/argoproj.io/application_v1alpha1.json"
 	printf '{}\n' >"$crd_stub/unrequested.io/other_v1.json"
 	git -C "$crd_stub" init -q --template= -b main
@@ -526,6 +527,14 @@ test_schema_preparation() {
 		! grep -Fq 'diff-index --cached --quiet HEAD' "$warm_git_log"; then
 		fail_case "verify_schema_tree must run lockless diff checks: $(<"$warm_git_log")"
 	fi
+
+	# A CI cache packs the folder and unpacks it with new inodes; the copy must pass offline too.
+	local unpacked="$suite_root/cache-unpacked"
+	mkdir -p "$unpacked"
+	tar -cf "$suite_root/cache.tar" -C "$cache_dir" .
+	tar -xf "$suite_root/cache.tar" -C "$unpacked"
+	run_quiet "${cached[@]}" "${pins[@]}" KUBECONFORM_SCHEMA_DIR="$unpacked" GIT_ALLOW_PROTOCOL=none \
+		"$call" prepare_schemas file:///nonexistent file:///nonexistent
 
 	expect_exit 1 "$cache_dir/core" "${cached[@]}" KUBERNETES_SCHEMA_COMMIT="$origin_commit" \
 		CRD_SCHEMA_COMMIT="$crd_stub_sha" "$call" prepare_schemas x y
@@ -761,6 +770,228 @@ test_cli_guards() {
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$symlink_root"
 }
 
+# Verifies --cache-key exact format, per-pin sensitivity, missing-pin errors, and zero Git invocations.
+test_cache_key() {
+	local git_log="$suite_root/cache-key.git.log"
+	local want="kubeconform-schemas-${KUBERNETES_SCHEMA_VERSION}-${KUBERNETES_SCHEMA_COMMIT}-${CRD_SCHEMA_COMMIT}-${KUBECONFORM_VERSION}"
+	rm -f "$git_log"
+	local got
+	got="$(PATH="$fake_bin:$PATH" FAKE_GIT_LOG="$git_log" bash "$repo_root/scripts/ci/kubeconform.sh" --cache-key)"
+	assert_eq "$got" "$want" 'exact --cache-key line'
+	forbid_path "$git_log" 'git call during --cache-key'
+	expect_exit 2 'usage:' bash "$repo_root/scripts/ci/kubeconform.sh" --cache-key extra
+
+	local key_repo="$suite_root/key-repo" pin mutated seen="$want,"
+	mkdir -p "$key_repo/scripts/ci" "$key_repo/tools"
+	install -m 0755 "$repo_root/scripts/ci/kubeconform.sh" "$key_repo/scripts/ci/kubeconform.sh"
+	for pin in KUBERNETES_SCHEMA_VERSION KUBERNETES_SCHEMA_COMMIT CRD_SCHEMA_COMMIT KUBECONFORM_VERSION; do
+		sed "s/^${pin}=.*/${pin}=changed-${pin}/" "$repo_root/tools/tool-versions.env" \
+			>"$key_repo/tools/tool-versions.env"
+		mutated="$(PATH="$fake_bin:$PATH" FAKE_GIT_LOG="$git_log" bash "$key_repo/scripts/ci/kubeconform.sh" --cache-key)"
+		if [[ -z "$mutated" || ",$seen" == *",$mutated,"* ]]; then
+			fail_case "--cache-key did not change uniquely for $pin: $mutated"
+		fi
+		seen="${seen}${mutated},"
+		grep -Ev "^${pin}=" "$repo_root/tools/tool-versions.env" >"$key_repo/tools/tool-versions.env"
+		expect_exit 1 "$pin" env "${pin}=ambient-leak" PATH="$fake_bin:$PATH" FAKE_GIT_LOG="$git_log" \
+			bash "$key_repo/scripts/ci/kubeconform.sh" --cache-key
+		sed "s/^${pin}=.*/${pin}=/" "$repo_root/tools/tool-versions.env" >"$key_repo/tools/tool-versions.env"
+		expect_exit 1 "$pin" env PATH="$fake_bin:$PATH" FAKE_GIT_LOG="$git_log" \
+			bash "$key_repo/scripts/ci/kubeconform.sh" --cache-key
+		forbid_path "$git_log" "git call during --cache-key ($pin)"
+	done
+}
+
+# Python validator kept outside check_workflow_kubeconform_cache so every shell function stays concise.
+workflow_cache_check="$(
+	cat <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+job = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+ref = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+wf_text = pathlib.Path(sys.argv[3]).read_text(encoding="utf-8")
+ref_text = pathlib.Path(sys.argv[4]).read_text(encoding="utf-8")
+
+job_match = re.search(r"(?ms)^  kubeconform:\n.*?(?=^  [a-zA-Z0-9_-]+:|\Z)", wf_text)
+job_block = job_match.group(0) if job_match else ""
+ref_steps = (ref.get("runs") or {}).get("steps") or []
+ref_uses = {
+    s["uses"].split("@", 1)[0]: s["uses"]
+    for s in ref_steps
+    if isinstance(s, dict) and isinstance(s.get("uses"), str)
+}
+want_restore = ref_uses["actions/cache/restore"]
+want_save = ref_uses["actions/cache/save"]
+for action_ref in (want_restore, want_save):
+    m = re.search(rf"uses:\s+{re.escape(action_ref)}\s+#\s+\S+", ref_text)
+    if not m or m.group(0) not in job_block:
+        sys.exit(f"missing pinned cache action line with comment: {action_ref}")
+
+steps = job.get("steps") or []
+if any(isinstance(s, dict) and str(s.get("uses", "")).startswith("actions/cache@") for s in steps):
+    sys.exit("kubeconform job must use restore/save, not post-job actions/cache")
+
+
+def find_one(label, pred):
+    hits = [i for i, s in enumerate(steps) if isinstance(s, dict) and pred(s)]
+    if len(hits) != 1:
+        sys.exit(f"expected 1 {label} step, got {len(hits)}")
+    return hits[0], steps[hits[0]]
+
+
+mirror_i, _ = find_one(
+    "docker-hub-mirror",
+    lambda s: str(s.get("uses", "")).startswith("plurano/horistes/actions/docker-hub-mirror@"),
+)
+key_i, key_s = find_one(
+    "cache-key",
+    lambda s: "scripts/ci/kubeconform.sh --cache-key" in str(s.get("run", "")),
+)
+res_i, res_s = find_one(
+    "cache-restore",
+    lambda s: str(s.get("uses", "")).startswith("actions/cache/restore@"),
+)
+val_i, val_s = find_one(
+    "validate",
+    lambda s: "scripts/ci/kubeconform.sh" in str(s.get("run", ""))
+    and "--cache-key" not in str(s.get("run", "")),
+)
+sav_i, sav_s = find_one(
+    "cache-save",
+    lambda s: str(s.get("uses", "")).startswith("actions/cache/save@"),
+)
+
+if not (mirror_i < key_i < res_i < val_i and sav_i == val_i + 1):
+    sys.exit(f"bad step order: mirror={mirror_i} key={key_i} restore={res_i} validate={val_i} save={sav_i}")
+
+key_id = key_s.get("id") or ""
+if not key_id:
+    sys.exit("cache-key step lacks id")
+key_lines = [
+    ln.strip()
+    for ln in str(key_s.get("run", "")).splitlines()
+    if ln.strip() and not ln.strip().startswith("#")
+]
+if any(
+    ("GITHUB_OUTPUT" in ln or ln.startswith(("echo ", "printf "))) and ("$(" in ln or "`" in ln)
+    for ln in key_lines
+):
+    sys.exit("cache-key step uses command substitution inside output write")
+if not any("GITHUB_OUTPUT" in ln and "key=" in ln for ln in key_lines):
+    sys.exit("cache-key step does not write key= to GITHUB_OUTPUT")
+
+if res_s.get("uses") != want_restore or sav_s.get("uses") != want_save:
+    sys.exit("restore/save action pin mismatches install-cgo-libs")
+cache_id = res_s.get("id") or ""
+if not cache_id:
+    sys.exit("restore step lacks id")
+
+res_w = res_s.get("with") or {}
+sav_w = sav_s.get("with") or {}
+if "restore-keys" in res_w or "restore-keys" in sav_w:
+    sys.exit("restore-keys must not be set")
+if set(res_w) != {"path", "key"} or set(sav_w) != {"path", "key"}:
+    sys.exit("cache steps must set only path and key")
+
+want_key_expr = f"${{{{ steps.{key_id}.outputs.key }}}}"
+if res_w.get("key") != want_key_expr or sav_w.get("key") != want_key_expr:
+    sys.exit(f"cache steps must use {want_key_expr}")
+
+cache_path = str(res_w.get("path", ""))
+if cache_path != sav_w.get("path"):
+    sys.exit("restore and save paths differ")
+if not re.fullmatch(r"~/\.cache/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*", cache_path) or ".." in cache_path.split("/"):
+    sys.exit(f"cache path must be below ~/.cache/: {cache_path}")
+
+subpath = cache_path[2:]
+val_env = val_s.get("env") or {}
+if "KUBECONFORM_SCHEMA_DIR" in val_env:
+    sys.exit("validate step must not set unexpanded KUBECONFORM_SCHEMA_DIR in YAML env")
+want_run = f'KUBECONFORM_SCHEMA_DIR="$HOME/{subpath}" bash scripts/ci/kubeconform.sh'
+if str(val_s.get("run", "")).strip() != want_run:
+    sys.exit(f"validate step run must equal {want_run!r}")
+
+want_if = f"success() && steps.{cache_id}.outputs.cache-hit != 'true'"
+if str(sav_s.get("if", "")).strip() != want_if:
+    sys.exit(f"save step if must equal {want_if!r}")
+PY
+)"
+readonly workflow_cache_check
+
+# Parses job kubeconform and install-cgo-libs with yq and validates schema cache invariants.
+check_workflow_kubeconform_cache() {
+	local workflow="$1"
+	local ref_action="$2"
+	local yq_bin="${YQ_BIN:-}"
+	if [[ -z "$yq_bin" ]]; then
+		yq_bin="$(command -v yq)" || {
+			printf 'yq is required to check workflow cache wiring\n' >&2
+			return 1
+		}
+	fi
+	local job_json="$suite_root/kubeconform-job.json"
+	local ref_json="$suite_root/install-cgo-libs.json"
+	"$yq_bin" -e -o=json '.jobs.kubeconform' "$workflow" >"$job_json" || return 1
+	"$yq_bin" -e -o=json '.' "$ref_action" >"$ref_json" || return 1
+	python3 -B -c "$workflow_cache_check" "$job_json" "$ref_json" "$workflow" "$ref_action"
+}
+
+# Mutates ci.yml with yq and asserts check_workflow_kubeconform_cache rejects the broken workflow.
+reject_workflow_mutation() {
+	local yq_bin="$1" wf="$2" ref="$3" expr="$4" expected="$5"
+	local mut="$suite_root/ci-mutated.yml"
+	"$yq_bin" "$expr" "$wf" >"$mut"
+	expect_failure "$expected" check_workflow_kubeconform_cache "$mut" "$ref"
+}
+
+# Verifies ci.yml kubeconform schema cache wiring and planted negative workflow mutations.
+test_workflow_cache_wiring() {
+	local wf="$repo_root/.github/workflows/ci.yml"
+	local ref="$repo_root/.github/actions/install-cgo-libs/action.yml"
+	check_workflow_kubeconform_cache "$wf" "$ref"
+
+	local yq_bin="${YQ_BIN:-}"
+	[[ -n "$yq_bin" ]] || yq_bin="$(command -v yq)"
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@"))).with.path = "~/.cache/other"' \
+		'restore and save paths differ'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/(restore|save)@"))).with.path = "~/other"' \
+		'below ~/.cache/'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/restore@"))).with."restore-keys" = "kubeconform-"' \
+		'restore-keys must not be set'
+	# shellcheck disable=SC2016 # Match literal GitHub Actions expression substring.
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@"))).with.key = "literal"' \
+		'must use ${{ steps.'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.run // "") | test("kubeconform\\.sh$"))).run = "bash scripts/ci/kubeconform.sh"' \
+		'validate step run'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.run // "") | test("kubeconform\\.sh$"))).env.KUBECONFORM_SCHEMA_DIR = "~/.cache/kubeconform-schemas"' \
+		'unexpanded KUBECONFORM_SCHEMA_DIR'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'del(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@")).if)' \
+		'save step if must equal'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@"))).if = "steps.schema-cache.outputs.cache-hit != '\''true'\''"' \
+		'save step if must equal'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@"))).if = "success()"' \
+		'save step if must equal'
+	# shellcheck disable=SC2016 # Plant literal command substitution inside GITHUB_OUTPUT write.
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select(.id == "schema-key")).run = "echo \"key=$(bash scripts/ci/kubeconform.sh --cache-key)\" >> \"$GITHUB_OUTPUT\""' \
+		'command substitution inside output write'
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'.jobs.kubeconform.steps = ([.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@") | not)] + [.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@"))])' \
+		'bad step order'
+}
+
 # Verifies static manifest filtering, deleted-file skipping, work_root lifecycle, and Git/sort error refusal.
 test_static_manifest_selection() {
 	local skip_root fake_log="$suite_root/fake.log"
@@ -936,6 +1167,8 @@ test_schema_publish_races
 test_schema_interrupted_fill
 test_validator_cmd
 test_cli_guards
+test_cache_key
+test_workflow_cache_wiring
 test_static_manifest_selection
 test_static_manifest_modes
 test_shared_schema_contract

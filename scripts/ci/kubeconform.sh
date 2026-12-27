@@ -24,10 +24,28 @@ resolve_scan_root() {
 		return 0
 	fi
 	if (($# != 2)) || [[ "$1" != --root ]]; then
-		printf 'usage: %s [--root PATH]\n' "$0" >&2
+		printf 'usage: %s [--root PATH | --cache-key]\n' "$0" >&2
 		return 2
 	fi
 	(cd "$2" && pwd)
+}
+
+# Prints the immutable schema cache key from tools/tool-versions.env without invoking Git or Helm.
+print_cache_key() {
+	local repo_root="$1"
+	unset KUBERNETES_SCHEMA_VERSION KUBERNETES_SCHEMA_COMMIT CRD_SCHEMA_COMMIT KUBECONFORM_VERSION
+	# shellcheck source=/dev/null
+	. "$repo_root/tools/tool-versions.env"
+	local name
+	for name in KUBERNETES_SCHEMA_VERSION KUBERNETES_SCHEMA_COMMIT CRD_SCHEMA_COMMIT KUBECONFORM_VERSION; do
+		if [[ -z "${!name:-}" ]]; then
+			printf 'missing required schema cache pin: %s\n' "$name" >&2
+			return 1
+		fi
+	done
+	printf 'kubeconform-schemas-%s-%s-%s-%s\n' \
+		"$KUBERNETES_SCHEMA_VERSION" "$KUBERNETES_SCHEMA_COMMIT" \
+		"$CRD_SCHEMA_COMMIT" "$KUBECONFORM_VERSION"
 }
 
 # Excludes non-Kubernetes YAML and deleted paths (1) while letting grep surface read errors (2).
@@ -341,9 +359,13 @@ drop_git_hook_env() {
 
 # Orchestrates manifest discovery, offline schema staging, and strict kubeconform validation.
 main() {
-	drop_git_hook_env
 	local repo_root scan_root
 	repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+	if (($# == 1)) && [[ "$1" == --cache-key ]]; then
+		print_cache_key "$repo_root"
+		return 0
+	fi
+	drop_git_hook_env
 	scan_root="$(resolve_scan_root "$repo_root" "$@")"
 	# shellcheck source=/dev/null
 	. "$repo_root/tools/tool-versions.env"
