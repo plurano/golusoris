@@ -15,7 +15,9 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
+	"go.uber.org/fx"
 
+	"github.com/golusoris/golusoris/core/clock"
 	"github.com/golusoris/golusoris/httpx/internal/secretparam"
 )
 
@@ -167,12 +169,49 @@ func TestRedactedQueryPrintableASCIINames(t *testing.T) {
 	}
 }
 
-// TestRedactedQueryLongQuestionMarks verifies linear scanning across a long run of '?' separators.
+// TestRedactedQueryLongQuestionMarks verifies scanning across many '?' separators stays linear within a wall-clock bound.
+// The bound leaves wide headroom for race-detector overhead and loaded runners while still rejecting quadratic rescanning.
+//
+//nolint:paralleltest // WHY: the wall-clock limit needs a run without parallel tests of this package.
 func TestRedactedQueryLongQuestionMarks(t *testing.T) {
-	t.Parallel()
-	query := strings.Repeat("?", 200000)
-	got, changed := redactedQuery(query, NewSecretParams("custom?key").withDefaults())
+	const limit = 2 * time.Second
+	var wallClock clock.Clock
+	if err := fx.New(fx.NopLogger, clock.Module, fx.Populate(&wallClock)).Err(); err != nil {
+		t.Fatal(err)
+	}
+	query := strings.Repeat("?"+strings.Repeat("q", 31), 205000)
+	secrets := NewSecretParams("custom?key").withDefaults()
+	start := wallClock.Now()
+	got, changed := redactedQuery(query, secrets)
+	elapsed := wallClock.Since(start)
 	if changed || got != "" {
 		t.Fatalf("redactedQuery() = (%q, %v), want (\"\", false)", got, changed)
+	}
+	if elapsed > limit {
+		t.Fatalf("redactedQuery() took %v, limit %v", elapsed, limit)
+	}
+}
+
+// TestRedactedQueryBareQuestionMarkName verifies a valueless '?' secret name masks through ';' up to the next '&'.
+func TestRedactedQueryBareQuestionMarkName(t *testing.T) {
+	t.Parallel()
+	secrets := NewSecretParams("custom?key").withDefaults()
+	for _, test := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{name: "semicolon suffix", query: "custom?key;x=hidden", want: "custom?key=REDACTED"},
+		{name: "ampersand suffix", query: "custom?key&q=1", want: "custom?key=REDACTED&q=1"},
+		{name: "bare alone", query: "custom?key", want: "custom?key=REDACTED"},
+		{name: "surrounded bare semicolon", query: "q=1&custom?key;x=hidden&z=2", want: "q=1&custom?key=REDACTED&z=2"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			got, changed := redactedQuery(test.query, secrets)
+			if !changed || got != test.want {
+				t.Fatalf("redactedQuery(%q) = (%q, %v), want (%q, true)", test.query, got, changed, test.want)
+			}
+		})
 	}
 }
