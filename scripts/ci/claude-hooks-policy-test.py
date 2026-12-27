@@ -146,6 +146,7 @@ def _validate_hook_command(
 
 
 def check_settings(data: dict, root: Path) -> list[str]:
+    """Report every hook command that is neither an engine hook nor a guard script of this repository."""
     if not isinstance(data, dict):
         return ["settings root must be a dict"]
 
@@ -182,6 +183,7 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
         self.assertEqual(problems, [], f"settings validation failed: {problems}")
 
     def test_hooks_run_from_outside_checkout(self) -> None:
+        """Every configured guard hook runs when the working directory is not the checkout."""
         settings = load_settings(SETTINGS_PATH)
         entries, _ = _collect_command_entries(settings)
         self.assertGreater(len(entries), 0, "no hook commands configured")
@@ -235,6 +237,7 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, failure_msg)
 
     def test_engine_hooks_reach_the_engine(self) -> None:
+        """Each allowed engine hook passes its arguments and input to praetorctl."""
         entries, _ = _collect_command_entries(load_settings(SETTINGS_PATH))
         engine_entries = [entry for entry in entries if entry in ENGINE_HOOKS]
         self.assertEqual(set(engine_entries), ENGINE_HOOKS)
@@ -269,6 +272,7 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
                 self.assertEqual(stdin, payload)
 
     def test_checker_accepts_only_the_exact_engine_hook(self) -> None:
+        """A near variant of the engine hook, or the hook under another event, is refused."""
         command = "praetorctl hook claude pre-tool"
         matcher = "^AskUserQuestion$"
         self.assertEqual(
