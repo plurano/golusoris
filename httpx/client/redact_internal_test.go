@@ -142,3 +142,37 @@ func TestRedactedURLOpaqueWithoutSecret(t *testing.T) {
 		t.Fatalf("redacted URL = %q, changed = %v, want unchanged", got, changed)
 	}
 }
+
+// TestRedactedQueryPrintableASCIINames verifies NewSecretParams masks printable ASCII parameter names.
+func TestRedactedQueryPrintableASCIINames(t *testing.T) {
+	t.Parallel()
+	type asciiCase struct {
+		name  string
+		query string
+	}
+	cases := make([]asciiCase, 0, '~'-' '+1)
+	for ch := byte(' '); ch <= '~'; ch++ {
+		if strings.IndexByte("&;=%+#_-", ch) >= 0 {
+			continue
+		}
+		param := string([]byte{'a', ch, 'b'})
+		cases = append(cases, asciiCase{name: param, query: param + "=hidden&q=1"})
+	}
+	for _, test := range cases {
+		got, changed := redactedQuery(test.query, NewSecretParams(test.name).withDefaults())
+		want := test.name + "=REDACTED&q=1"
+		if !changed || got != want {
+			t.Errorf("name %q: redactedQuery(%q) = (%q, %v), want (%q, true)", test.name, test.query, got, changed, want)
+		}
+	}
+}
+
+// TestRedactedQueryLongQuestionMarks verifies linear scanning across a long run of '?' separators.
+func TestRedactedQueryLongQuestionMarks(t *testing.T) {
+	t.Parallel()
+	query := strings.Repeat("?", 200000)
+	got, changed := redactedQuery(query, NewSecretParams("custom?key").withDefaults())
+	if changed || got != "" {
+		t.Fatalf("redactedQuery() = (%q, %v), want (\"\", false)", got, changed)
+	}
+}

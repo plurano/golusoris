@@ -76,6 +76,33 @@ func TestURLFullRedactsSecrets(t *testing.T) {
 	}
 }
 
+// TestURLFullRedactsQuestionMarkNames verifies configured secret names containing '?' stay masked in url.full.
+func TestURLFullRedactsQuestionMarkNames(t *testing.T) {
+	t.Parallel()
+	extra := []string{"custom?key"}
+	for _, test := range []urlTraceCase{
+		{name: "question name alone", query: "custom?key=hidden", want: "custom?key=REDACTED", extra: extra},
+		{name: "encoded question name alone", query: "custom%3Fkey=hidden", want: "custom%3Fkey=REDACTED", extra: extra},
+		{name: "upper question name alone", query: "CUSTOM?KEY=hidden", want: "CUSTOM?KEY=REDACTED", extra: extra},
+		{name: "question name after param", query: "api_key=dummy&custom?key=hidden", want: "api_key=REDACTED&custom?key=REDACTED", extra: extra},
+		{name: "encoded question name after param", query: "api_key=dummy&custom%3Fkey=hidden", want: "api_key=REDACTED&custom%3Fkey=REDACTED", extra: extra},
+		{name: "upper question name after param", query: "api_key=dummy&CUSTOM?KEY=hidden", want: "api_key=REDACTED&CUSTOM?KEY=REDACTED", extra: extra},
+		{name: "question name before param", query: "custom?key=hidden&q=1", want: "custom?key=REDACTED&q=1", extra: extra},
+		{name: "encoded question name before param", query: "custom%3Fkey=hidden&q=1", want: "custom%3Fkey=REDACTED&q=1", extra: extra},
+		{name: "upper question name before param", query: "CUSTOM?KEY=hidden&q=1", want: "CUSTOM?KEY=REDACTED&q=1", extra: extra},
+		{name: "question name middle", query: "api_key=dummy&custom?key=hidden&q=1", want: "api_key=REDACTED&custom?key=REDACTED&q=1", extra: extra},
+		{name: "question name behind question", query: "x?custom?key=hidden", want: "x?custom?key=REDACTED", extra: extra},
+		{name: "question name behind semicolon", query: "x=1;custom?key=hidden", want: "x=1;custom?key=REDACTED", extra: extra},
+		{name: "question name split parts unmasked", query: "custom=1&key=2", want: "custom=1&key=2", extra: extra},
+		{name: "question name prefix mismatch unmasked", query: "custom?other=keep", want: "custom?other=keep", extra: extra},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			checkURLTrace(t, test)
+		})
+	}
+}
+
 func checkURLTrace(t *testing.T, test urlTraceCase) {
 	t.Helper()
 	received := make(chan string, 1)
