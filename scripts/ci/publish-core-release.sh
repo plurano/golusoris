@@ -26,16 +26,18 @@ validate_release_args() {
 	fi
 }
 
-# validate_poll_env verifies bounded polling configuration and GITHUB_REPOSITORY presence.
+# validate_poll_env verifies canonical decimal polling bounds and GITHUB_REPOSITORY presence.
 validate_poll_env() {
 	local poll_attempts="$1"
 	local poll_interval="$2"
-	if [[ ! "$poll_attempts" =~ ^[0-9]+$ ]] || ((poll_attempts < 1 || poll_attempts > 10)); then
+	local attempts_pattern='^([1-9]|10)$'
+	local interval_pattern='^([0-9]|[1-5][0-9]|60)$'
+	if [[ "$poll_attempts" == *[$'\r\n']* || ! "$poll_attempts" =~ $attempts_pattern ]]; then
 		printf '::error::POLL_ATTEMPTS must be an integer between 1 and 10; got %s\n' \
 			"$poll_attempts" >&2
 		return 1
 	fi
-	if [[ ! "$poll_interval" =~ ^[0-9]+$ ]] || ((poll_interval < 0 || poll_interval > 60)); then
+	if [[ "$poll_interval" == *[$'\r\n']* || ! "$poll_interval" =~ $interval_pattern ]]; then
 		printf '::error::POLL_INTERVAL_SECONDS must be an integer between 0 and 60; got %s\n' \
 			"$poll_interval" >&2
 		return 1
@@ -149,9 +151,10 @@ verify_release_readback() {
 	fi
 }
 
-# verify_latest_not_core ensures releases/latest exists and does not point to a core tag.
-verify_latest_not_core() {
+# verify_latest_is_root ensures releases/latest exists and names a canonical root release tag.
+verify_latest_is_root() {
 	local latest_out
+	local root_tag_pattern='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 	if ! latest_out="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" \
 		--jq '.tag_name')"; then
 		printf '::error::failed to read releases/latest for %s.\n' "$GITHUB_REPOSITORY" >&2
@@ -163,8 +166,8 @@ verify_latest_not_core() {
 			"$GITHUB_REPOSITORY" >&2
 		return 1
 	fi
-	if [[ "$latest_out" == core/* ]]; then
-		printf '::error::releases/latest names core tag %s; expected a root release.\n' \
+	if [[ "$latest_out" == *[$'\r\n']* || ! "$latest_out" =~ $root_tag_pattern ]]; then
+		printf '::error::releases/latest names %s; expected a root release tag vMAJOR.MINOR.PATCH.\n' \
 			"$latest_out" >&2
 		return 1
 	fi
@@ -188,7 +191,7 @@ main() {
 	page_state="$(wait_for_release_state "$tag" "$poll_attempts" "$poll_interval")"
 	publish_if_draft "$tag" "$page_state"
 	verify_release_readback "$tag"
-	verify_latest_not_core
+	verify_latest_is_root
 }
 
 main "$@"

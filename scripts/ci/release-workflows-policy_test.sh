@@ -207,7 +207,6 @@ on:
   push:
     tags:
       - 'v*.*.*'
-      # A core tag gates on green CI and depth evidence, then publishes its draft release page without moving releases/latest.
       - 'core/v*.*.*'
 permissions:
   contents: read
@@ -392,16 +391,31 @@ def check_line_characters(lineno, line):
         )
 
 
-def normalise(text):
+def skip_comment(lineno, stripped, indent, in_jobs, comment_line):
+    """Classify comments, enforcing job-step comment rules once jobs: begins."""
+    # Safe before jobs:: YAML ignores comments outside block scalars, and exact comparison of non-comment lines forbids opening one.
+    if not in_jobs:
+        return stripped.startswith("#"), 0
+    if indent <= 4 and stripped.startswith("#"):
+        return True, comment_line or lineno
+    if comment_line and indent >= 8:
+        raise PolicyError(
+            f"release workflow has a comment inside a job step at line {comment_line}"
+        )
+    return False, 0
+
+
+def normalise(text, *, allow_placeholder=False):
     """Normalise workflow text into [(lineno, line), ...] and total physical line count."""
     raw_lines = split_raw_lines(text)
     kept = []
     digests = {}
     last_line = ""
+    in_jobs = False
     comment_line = 0
     for lineno, line in enumerate(raw_lines[:MAX_LINES], start=1):
         check_line_characters(lineno, line)
-        if "<sha>" in line:
+        if not allow_placeholder and "<sha>" in line:
             raise PolicyError(
                 f"release workflow contains the placeholder <sha> at line {lineno}"
             )
@@ -409,15 +423,13 @@ def normalise(text):
         stripped = line.lstrip(" ")
         if not stripped and not last_line.endswith("\\"):
             continue
-        indent = len(line) - len(stripped)
-        if indent <= 4 and stripped.startswith("#"):
-            comment_line = comment_line or lineno
+        skip, comment_line = skip_comment(
+            lineno, stripped, len(line) - len(stripped), in_jobs, comment_line
+        )
+        if skip:
             continue
-        if comment_line and indent >= 8:
-            raise PolicyError(
-                f"release workflow has a comment inside a job step at line {comment_line}"
-            )
-        comment_line = 0
+        if line == "jobs:":
+            in_jobs = True
         last_line = normalise_uses(line, digests)
         kept.append((lineno, last_line))
     return kept, len(raw_lines)
@@ -450,14 +462,20 @@ def compare(actual, total_lines, expected):
 
 
 def main():
-    """Normalise the workflow, compare against expected text, and report any policy error."""
+    """Normalise actual and expected workflow texts, compare them, and report errors."""
     workflow_path = sys.argv[1]
     expected_path = sys.argv[2]
     try:
         actual, total_lines = normalise(read_raw_text(workflow_path))
-        expected = split_raw_lines(read_raw_text(expected_path))
     except PolicyError as err:
         report(str(err), workflow_path)
+    try:
+        expected_kept, _ = normalise(
+            read_raw_text(expected_path), allow_placeholder=True
+        )
+    except PolicyError as err:
+        report(str(err), expected_path)
+    expected = [line for _, line in expected_kept[:MAX_LINES]]
     mismatch = compare(actual, total_lines, expected)
     if mismatch is not None:
         report(mismatch, workflow_path)
@@ -1086,6 +1104,29 @@ expect_failure 'fixture expected one match' \
 expect_failure 'fixture expected one match' \
 	rewrite_workflow_fixture "$core_caller_base" "$negative_core" 'actions/checkout@' 'actions/other@'
 
+six_space_changed="$suite_root/six-space-tag-comment-changed.yml"
+rewrite_workflow_fixture "$release" "$six_space_changed" \
+	'^      # A core tag gates .*$' \
+	'      # Core tags publish their draft page without moving releases/latest.'
+check_core_release_caller "$six_space_changed"
+
+six_space_deleted="$suite_root/six-space-tag-comment-deleted.yml"
+rewrite_workflow_fixture "$release" "$six_space_deleted" \
+	'^      # A core tag gates .*\n' ''
+check_core_release_caller "$six_space_deleted"
+
+indent_eight_header="$suite_root/indent-eight-comment-before-jobs.yml"
+rewrite_workflow_fixture "$release" "$indent_eight_header" \
+	'^jobs:$' \
+	'        # Indent-eight header note.\njobs:'
+check_core_release_caller "$indent_eight_header"
+
+indent_two_then_eight_header="$suite_root/indent-two-then-eight-comment-before-jobs.yml"
+rewrite_workflow_fixture "$release" "$indent_two_then_eight_header" \
+	'^jobs:$' \
+	'  # Indent-two header note.\n        # Indent-eight header note.\njobs:'
+check_core_release_caller "$indent_two_then_eight_header"
+
 # refuse_core_caller_change mutates core_caller_base and asserts check_core_release_caller fails with reason.
 refuse_core_caller_change() {
 	local reason="$1"
@@ -1106,7 +1147,7 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 	'^on:$' "on:\n  workflow_dispatch:"
 refuse_core_caller_change 'release caller differs from the expected workflow: expected     tags:, got   tags:' \
 	'^    tags:$' '  tags:'
-refuse_core_caller_change 'release caller differs from the expected workflow: expected       # A core tag gates' \
+refuse_core_caller_change "release caller differs from the expected workflow: expected       - 'core/v*.*.*', got     tags:" \
 	"^      - 'v\\*\\.\\*\\.\\*'$" "      - 'v*.*.*'\n    tags:"
 refuse_core_caller_change 'release caller differs from the expected workflow: expected     tags:, got     branches:' \
 	'^  push:$' "  push:\n    branches:"
@@ -1120,6 +1161,15 @@ refuse_core_caller_change "release caller differs from the expected workflow: ex
 	"^      - 'core/v\\*\\.\\*\\.\\*'\n" ''
 refuse_core_caller_change "release caller differs from the expected workflow: expected permissions:, got       - 'other/v*.*.*'" \
 	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n      - 'other/v*.*.*'"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected permissions:, got     branches:' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n    branches:\n      - main"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got   jobs:' \
+	'^jobs:$' '  jobs:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got jobs: # x' \
+	'^jobs:$' 'jobs: # x'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected             # A checker error leaves no coverage line; the section then says the run did not finish., got             # Changed comment inside run block.' \
+	'^            # A checker error leaves no coverage line.*$' \
+	'            # Changed comment inside run block.'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected       - '\''core/v*.*.*'\'', got       - "core/v*.*.*"' \
 	"^      - 'core/v\\*\\.\\*\\.\\*'$" '      - "core/v*.*.*"'
 

@@ -14,6 +14,7 @@ if (($# != 1)) || [[ -z "$1" ]]; then
 fi
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY names the repository whose releases are listed}"
 
+# Why: --limit runs before the v* filter, and a small cap lets newer core/* releases hide the last root release.
 RELEASE_TAG="$1" gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
-	--exclude-pre-releases --limit 20 --json tagName \
+	--exclude-pre-releases --limit 1000 --json tagName \
 	--jq '[.[].tagName | select(startswith("v") and . != env.RELEASE_TAG)][0] // ""'

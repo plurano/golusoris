@@ -337,6 +337,21 @@ POLL_ATTEMPTS=11 expect_run 'poll attempts over bound' 1 'POLL_ATTEMPTS must be 
 assert_calls 'poll attempts over bound' </dev/null
 
 reset_case
+POLL_ATTEMPTS=08 expect_run 'poll attempts invalid octal 08' 1 'POLL_ATTEMPTS must be an integer between 1 and 10' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll attempts invalid octal 08' </dev/null
+
+reset_case
+POLL_ATTEMPTS=010 expect_run 'poll attempts octal 010' 1 'POLL_ATTEMPTS must be an integer between 1 and 10' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll attempts octal 010' </dev/null
+
+reset_case
+POLL_ATTEMPTS=18446744073709551617 expect_run 'poll attempts 64-bit wrap' 1 'POLL_ATTEMPTS must be an integer between 1 and 10' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll attempts 64-bit wrap' </dev/null
+
+reset_case
 POLL_ATTEMPTS=1 expect_run 'poll attempts lower bound' 0 '' \
 	run_publisher 'core/v0.14.1' "$good_sha"
 {
@@ -346,6 +361,17 @@ POLL_ATTEMPTS=1 expect_run 'poll attempts lower bound' 0 '' \
 	expected_readback_view 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'poll attempts lower bound'
+
+reset_case
+POLL_ATTEMPTS=10 expect_run 'poll attempts upper bound' 0 '' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'poll attempts upper bound'
 
 reset_case
 POLL_INTERVAL_SECONDS=-1 expect_run 'poll interval negative' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
@@ -361,6 +387,21 @@ reset_case
 POLL_INTERVAL_SECONDS=61 expect_run 'poll interval over bound' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
 	run_publisher 'core/v0.14.1' "$good_sha"
 assert_calls 'poll interval over bound' </dev/null
+
+reset_case
+POLL_INTERVAL_SECONDS=09 expect_run 'poll interval invalid octal 09' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll interval invalid octal 09' </dev/null
+
+reset_case
+POLL_INTERVAL_SECONDS=060 expect_run 'poll interval octal 060' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll interval octal 060' </dev/null
+
+reset_case
+POLL_INTERVAL_SECONDS=18446744073709551617 expect_run 'poll interval 64-bit wrap' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll interval 64-bit wrap' </dev/null
 
 reset_case
 POLL_INTERVAL_SECONDS=60 expect_run 'poll interval upper bound' 0 '' \
@@ -426,7 +467,7 @@ STUB_READBACK=$'core/v0.14.1\tfalse\tfalse' \
 	expected_readback_view 'core/v0.14.1'
 } | assert_calls 'read-back not immutable'
 
-# 10. releases/latest names a core tag (and a failed or empty read).
+# 10. releases/latest names a non-root tag (and a failed or empty read).
 reset_case
 STUB_LATEST_TAG='' \
 	expect_run 'latest empty tag_name' 1 'returned an empty tag_name' \
@@ -452,8 +493,44 @@ STUB_LATEST_TAG='null' \
 } | assert_calls 'latest null tag_name'
 
 reset_case
+STUB_LATEST_TAG='tools/v1.0.0' \
+	expect_run 'latest is tools/v1.0.0' 1 'releases/latest names tools/v1.0.0; expected a root release tag vMAJOR.MINOR.PATCH.' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'latest is tools/v1.0.0'
+
+reset_case
+STUB_LATEST_TAG='v1.0' \
+	expect_run 'latest is v1.0' 1 'releases/latest names v1.0; expected a root release tag vMAJOR.MINOR.PATCH.' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'latest is v1.0'
+
+reset_case
+STUB_LATEST_TAG='v01.0.0' \
+	expect_run 'latest is v01.0.0' 1 'releases/latest names v01.0.0; expected a root release tag vMAJOR.MINOR.PATCH.' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'latest is v01.0.0'
+
+reset_case
 STUB_LATEST_TAG='core/v0.14.1' \
-	expect_run 'latest is core tag' 1 'releases/latest names core tag core/v0.14.1' \
+	expect_run 'latest is core tag' 1 'releases/latest names core/v0.14.1; expected a root release tag vMAJOR.MINOR.PATCH.' \
 	run_publisher 'core/v0.14.1' "$good_sha"
 {
 	expected_ls_remote 'core/v0.14.1'
