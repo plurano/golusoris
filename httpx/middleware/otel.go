@@ -5,7 +5,9 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 
 	"github.com/go-chi/chi/v5"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -16,9 +18,18 @@ import (
 	"github.com/golusoris/golusoris/core/validate"
 )
 
+type (
+	originalURLKey struct{}
+	strippedURL    struct {
+		stripped *url.URL
+		original *url.URL
+	}
+)
+
 // OTel wraps next with the upstream otelhttp middleware using the named
 // operation for span naming. Pass an explicit TracerProvider; nil falls back
 // to the OTel global (which is a no-op unless an app registers a real one).
+// The query string is not recorded on server spans.
 //
 // Installed with chi's Use, it also records the matched route pattern as
 // http.route on the request span and metrics. chi sets Request.Pattern only
@@ -30,8 +41,40 @@ func OTel(operation string, tp trace.TracerProvider) Middleware {
 		tp = otel.GetTracerProvider()
 	}
 	return func(next http.Handler) http.Handler {
-		return otelhttp.NewHandler(routeLabel(next), operation, otelhttp.WithTracerProvider(tp))
+		inner := restoreQuery(routeLabel(next))
+		return stripQuery(otelhttp.NewHandler(inner, operation, otelhttp.WithTracerProvider(tp)))
 	}
+}
+
+// stripQuery hands otelhttp a shallow request copy with an empty query when a query is present.
+func stripQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL == nil || r.URL.RawQuery == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		cleanURL := *r.URL
+		cleanURL.RawQuery = ""
+		// WHY: samplers and span processors read start attributes before inner handlers run.
+		ctx := context.WithValue(r.Context(), originalURLKey{}, strippedURL{
+			stripped: &cleanURL,
+			original: r.URL,
+		})
+		stripped := r.WithContext(ctx)
+		stripped.URL = &cleanURL
+		next.ServeHTTP(w, stripped)
+	})
+}
+
+// restoreQuery puts the caller's URL back onto otelhttp's request before routing or handlers run.
+func restoreQuery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if pair, ok := r.Context().Value(originalURLKey{}).(strippedURL); ok && r.URL == pair.stripped {
+			// WHY: set URL in place so ServeMux Pattern writes on r stay visible to otelhttp.
+			r.URL = pair.original
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // routeLabel adds chi's route pattern once routing finished; outside a chi

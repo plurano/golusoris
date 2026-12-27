@@ -81,7 +81,7 @@ type Options struct {
 	// breaker still wrap it. nil uses a private clone of http.DefaultTransport.
 	Transport http.RoundTripper
 
-	// SecretParams adds case-insensitive names to the shared secret query defaults.
+	// SecretParams adds case-insensitive names to the built-in secret and signed-URL query defaults.
 	SecretParams SecretParams
 }
 

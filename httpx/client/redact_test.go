@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -157,5 +158,114 @@ func shutdownTraceProvider(t *testing.T, provider *trace.TracerProvider) {
 	defer cancel()
 	if err := provider.Shutdown(ctx); err != nil {
 		t.Error(err)
+	}
+}
+
+type signedURLTraceCase struct {
+	name    string
+	query   string
+	want    string
+	secrets []string
+}
+
+// TestSignedURLRedaction verifies client.New redacts signed-URL credentials across all recorded span attributes.
+func TestSignedURLRedaction(t *testing.T) {
+	t.Parallel()
+	const allQuery = "X-Amz-Signature=amz-sig-v&X-Amz-Credential=amz-cred-v&X-Amz-Security-Token=amz-sts-v" +
+		"&sig=azure-sig-v&X-Goog-Signature=goog-sig-v&X-Goog-Credential=goog-cred-v&partNumber=2"
+	const allWant = "X-Amz-Signature=REDACTED&X-Amz-Credential=REDACTED&X-Amz-Security-Token=REDACTED" +
+		"&sig=REDACTED&X-Goog-Signature=REDACTED&X-Goog-Credential=REDACTED&partNumber=2"
+	for _, test := range []signedURLTraceCase{
+		{
+			name:    "all signature parameters",
+			query:   allQuery,
+			want:    allWant,
+			secrets: []string{"amz-sig-v", "amz-cred-v", "amz-sts-v", "azure-sig-v", "goog-sig-v", "goog-cred-v"},
+		},
+		{
+			name:    "signature alone",
+			query:   "X-Amz-Signature=solo-sig-v",
+			want:    "X-Amz-Signature=REDACTED",
+			secrets: []string{"solo-sig-v"},
+		},
+		{
+			name:    "signature with token",
+			query:   "token=shared-token-val&X-Goog-Signature=goog-sig-paired-val&page=3",
+			want:    "token=REDACTED&X-Goog-Signature=REDACTED&page=3",
+			secrets: []string{"shared-token-val", "goog-sig-paired-val"},
+		},
+		{
+			name:    "percent-encoded sig",
+			query:   "%73ig=encoded-sig-v&format=json",
+			want:    "%73ig=REDACTED&format=json",
+			secrets: []string{"encoded-sig-v"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			checkSignedURLTrace(t, test)
+		})
+	}
+}
+
+// checkSignedURLTrace sends one request through client.New and checks upstream query delivery and recorded spans.
+func checkSignedURLTrace(t *testing.T, test signedURLTraceCase) {
+	t.Helper()
+	received := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		received <- req.URL.RawQuery
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+	recorder := tracetest.NewSpanRecorder()
+	provider := trace.NewTracerProvider(trace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { shutdownTraceProvider(t, provider) })
+	c := client.New(client.Options{TracerProvider: provider})
+	t.Cleanup(c.CloseIdleConnections)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/?"+test.query, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-received:
+		if got != test.query {
+			t.Fatalf("upstream query = %q, want %q", got, test.query)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	checkRecordedSpanRedaction(t, recorder, server.URL+"/?"+test.want, test.secrets)
+}
+
+// checkRecordedSpanRedaction asserts url.full matches want and no recorded span attribute leaks a secret value.
+func checkRecordedSpanRedaction(t *testing.T, recorder *tracetest.SpanRecorder, want string, secrets []string) {
+	t.Helper()
+	spans := recorder.Ended()
+	if len(spans) != 1 {
+		t.Fatalf("recorded spans = %d, want 1", len(spans))
+	}
+	var gotURLFull string
+	for _, attr := range spans[0].Attributes() {
+		rendered := attr.Value.String()
+		for _, secret := range secrets {
+			if strings.Contains(rendered, secret) {
+				t.Fatalf("span attribute %q = %q leaks %q", attr.Key, rendered, secret)
+			}
+		}
+		if attr.Key == "url.full" {
+			gotURLFull = attr.Value.AsString()
+		}
+	}
+	if gotURLFull != want {
+		t.Fatalf("url.full = %q, want %q", gotURLFull, want)
 	}
 }

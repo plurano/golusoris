@@ -23,7 +23,7 @@ type SecretParams struct {
 	names *map[string]struct{}
 }
 
-// NewSecretParams canonicalizes case-insensitive names added to the shared defaults.
+// NewSecretParams canonicalizes case-insensitive names added to the built-in defaults.
 func NewSecretParams(names ...string) SecretParams {
 	if len(names) == 0 {
 		return SecretParams{}
@@ -32,8 +32,9 @@ func NewSecretParams(names ...string) SecretParams {
 	return SecretParams{names: &set}
 }
 
+// withDefaults combines shared secret defaults, signed-URL names, and caller extras.
 func (s SecretParams) withDefaults() map[string]struct{} {
-	set := secretparam.Set(secretparam.Defaults(), nil)
+	set := secretparam.Set(secretparam.Defaults(), secretparam.SignatureNames())
 	if s.names != nil {
 		maps.Copy(set, *s.names)
 	}
