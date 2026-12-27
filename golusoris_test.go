@@ -6,6 +6,7 @@ package golusoris_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"go.uber.org/fx/fxtest"
 
 	"github.com/golusoris/golusoris"
+	"github.com/golusoris/golusoris/otel"
 )
 
 // TestCoreStartsAndStops asserts that golusoris.Core can be wired into an fx
@@ -42,4 +44,16 @@ func ExampleCore() {
 	)
 	_ = app // app.Run() in production
 	// Output:
+}
+
+// ExampleHTTP demonstrates composing an HTTP app with OpenTelemetry.
+func ExampleHTTP() {
+	app := fx.New(
+		fx.NopLogger,
+		golusoris.Core,
+		golusoris.HTTP,
+		otel.Module,
+	)
+	fmt.Println(app.Err()) // app.Run() in production
+	// Output: <nil>
 }

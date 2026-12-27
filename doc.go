@@ -24,25 +24,14 @@
 //
 // Apps that import this root package pick the groupings they need:
 //
-//	package main
+//	fx.New(
+//	    golusoris.Core, // config + log + clock + id + validate + crypto
+//	    // golusoris.DB,   // pgx pool + migrations
+//	    // golusoris.HTTP, // chi router + HTTP server
+//	    // golusoris.Jobs, // river client + worker registry
+//	).Run()
 //
-//	import (
-//	    "go.uber.org/fx"
-//
-//	    "github.com/golusoris/golusoris"
-//	    "github.com/golusoris/golusoris/otel"
-//	)
-//
-//	func main() {
-//	    fx.New(
-//	        golusoris.Core, // config + log + clock + id + validate + crypto
-//	        // golusoris.DB,   // pgx pool + migrations
-//	        // otel.Module,    // tracer + meter + logs + OTLP exporter
-//	        // golusoris.HTTP, // chi router + HTTP server
-//	        // golusoris.Jobs, // river client + worker registry
-//	        // ... pick what you need
-//	    ).Run()
-//	}
+// ExampleCore and ExampleHTTP show complete, compiled compositions.
 //
 // # Subpackages
 //

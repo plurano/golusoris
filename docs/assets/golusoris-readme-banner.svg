@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 120" width="1200" height="120" role="img" aria-label="golusoris — composable Go framework built on Uber Fx">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 120" width="1200" height="120" role="img" aria-label="golusoris — Go framework for production backends: pick the modules you need">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0b1020"/>
@@ -54,7 +54,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
   <text x="44" y="74" font-family="ui-sans-serif,Segoe UI,Helvetica,Arial,sans-serif"
         font-size="54" font-weight="700" fill="#f8fafc" letter-spacing="-1">golu<tspan fill="url(#accent)">soris</tspan></text>
   <g font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="14" fill="#94a3b8">
-    <text x="300" y="52">Composable Go framework · Uber Fx modules</text>
-    <text x="300" y="76">HISS-21 lattice · Power of 10 · 31 Go modules</text>
+    <text x="300" y="52">Go framework for production backends</text>
+    <text x="300" y="76">Pick the modules you need</text>
   </g>
 </svg>
