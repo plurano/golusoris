@@ -271,8 +271,10 @@ check_symlink_base() {
 
 # Fails unless the fault-recovery job exports CI_SCOPE_BASE to all steps.
 check_job_scope() {
-	local workflow="$TEST_DIR/../../.github/workflows/ci.yml" header
-	header="$(awk '/^  fault-recovery:$/ { inside = 1; next } inside && /^  [a-z]/ { exit } inside { print }' "$workflow")"
+	local workflow="${1:-$TEST_DIR/../../.github/workflows/ci.yml}" header resolved
+	resolved="$(python3 -B "$TEST_DIR/workflow_aliases.py" "$workflow")" ||
+		fail "cannot write out the aliases of $workflow"
+	header="$(awk '/^  fault-recovery:$/ { inside = 1; next } inside && /^  [a-z]/ { exit } inside { print }' <<<"$resolved")"
 	header="${header%%    steps:*}"
 	if ! grep -Fq '    env:' <<<"$header" ||
 		! grep -Fq \
@@ -280,6 +282,23 @@ check_job_scope() {
 			<<<"$header"; then
 		fail "fault-recovery job does not pass CI_SCOPE_BASE to its steps"
 	fi
+}
+
+# Value aliases: an alias to the right value passes; a wrong value and an unknown alias fail.
+check_job_scope_aliases() {
+	local file="$suite_root/scope-alias.yml" good name value alias want got
+	good="\${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}"
+	for name in good wrong unknown; do
+		value="$good" alias=base want=1
+		[[ "$name" == good ]] && want=0
+		[[ "$name" == wrong ]] && value=main
+		[[ "$name" == unknown ]] && alias=missing
+		printf 'jobs:\n  lint:\n    env:\n      CI_SCOPE_BASE: &base %s\n  fault-recovery:\n    env:\n      CI_SCOPE_BASE: *%s\n    steps:\n' \
+			"$value" "$alias" >"$file"
+		got=0
+		(check_job_scope "$file") >/dev/null 2>&1 || got=1
+		[[ "$got" == "$want" ]] || fail "job scope reader: $name alias gave status $got"
+	done
 }
 
 # Writes a passing test so a scanned fixture module exits 0.
@@ -456,6 +475,7 @@ main() {
 	check_symlink_base
 	check_trap_quoting
 	check_job_scope
+	check_job_scope_aliases
 	check_scope_selection
 	printf 'fault-recovery policy: ok\n'
 }

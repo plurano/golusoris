@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.14.0](https://github.com/plurano/golusoris/compare/core/v0.13.0...core/v0.14.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** core/codec/yaml follows yaml v4.
+
+### Features
+
+* **core:** let retry callers set the delay and observe retries ([#1746](https://github.com/plurano/golusoris/issues/1746)) ([92a2f98](https://github.com/plurano/golusoris/commit/92a2f98b3c062c682f426332a5bb7f672217f7f2))
+
+
+### Bug Fixes
+
+* **core:** move the YAML codec to go.yaml.in/yaml/v4 ([f85ecd6](https://github.com/plurano/golusoris/commit/f85ecd68e29bdec9bdff88e104d7167672e91fa7)), closes [#1698](https://github.com/plurano/golusoris/issues/1698)
+* **deps:** update the open Go module updates in one branch ([#1691](https://github.com/plurano/golusoris/issues/1691)) ([3e9b8f2](https://github.com/plurano/golusoris/commit/3e9b8f265c8efb5cbf6acc49cf9420cc797c808a))
+
 ## [0.13.0](https://github.com/plurano/golusoris/compare/core/v0.12.5...core/v0.13.0) (2026-12-17)
 
 

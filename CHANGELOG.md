@@ -15,6 +15,30 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.23.0](https://github.com/plurano/golusoris/compare/v0.22.9...v0.23.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** core/codec/yaml follows yaml v4.
+
+### Bug Fixes
+
+* **ci:** audit only the image a sidecar or trainer release pushes ([8e52f50](https://github.com/plurano/golusoris/commit/8e52f507bb42204e05888da8cfebd0245eb60d6b))
+* **ci:** guard empty array expansions for Bash 3.2 nounset ([#1711](https://github.com/plurano/golusoris/issues/1711)) ([76aecd0](https://github.com/plurano/golusoris/commit/76aecd0af9cfba887a216e24867e5898283f56e3))
+* **ci:** read pip-audit ignores from the OpenVEX file ([#1726](https://github.com/plurano/golusoris/issues/1726)) ([ebaef96](https://github.com/plurano/golusoris/commit/ebaef9603ca4a12286e1c1fe00c5cb3557d24407))
+* **core:** move the YAML codec to go.yaml.in/yaml/v4 ([f85ecd6](https://github.com/plurano/golusoris/commit/f85ecd68e29bdec9bdff88e104d7167672e91fa7)), closes [#1698](https://github.com/plurano/golusoris/issues/1698)
+* **deps:** update goenvoy modules ([#1731](https://github.com/plurano/golusoris/issues/1731)) ([d10bd1a](https://github.com/plurano/golusoris/commit/d10bd1abb44086464bfdb85cc3243768f4be5521))
+* **deps:** update module github.com/chromedp/cdproto to v0.162.4 ([#1723](https://github.com/plurano/golusoris/issues/1723)) ([453a443](https://github.com/plurano/golusoris/commit/453a443d98d80eecba59804e517d6b8935a77997))
+* **deps:** update the open Go module updates in one branch ([#1691](https://github.com/plurano/golusoris/issues/1691)) ([3e9b8f2](https://github.com/plurano/golusoris/commit/3e9b8f265c8efb5cbf6acc49cf9420cc797c808a))
+* **robotics:** catch early interrupts and roll back failed starts ([#1687](https://github.com/plurano/golusoris/issues/1687)) ([8670f57](https://github.com/plurano/golusoris/commit/8670f5752e72e0334c89be279e45562c7c8bd9bd))
+* **udev:** drain go-udev until it goes idle ([#1727](https://github.com/plurano/golusoris/issues/1727)) ([12a068d](https://github.com/plurano/golusoris/commit/12a068d51de1bf942d6bdf4eb8fea98b6f369e00)), closes [#1636](https://github.com/plurano/golusoris/issues/1636)
+
+
+### Code Refactoring
+
+* share repeated Python test and sidecar code ([b8fe7dc](https://github.com/plurano/golusoris/commit/b8fe7dc3a955c24714dcafb8e753c64506cc24f2))
+
 ## [0.22.9](https://github.com/plurano/golusoris/compare/v0.22.8...v0.22.9) (2026-12-21)
 
 

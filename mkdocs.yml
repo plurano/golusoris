@@ -95,6 +95,7 @@ nav:
       - "v0.13.0": migrations/v0.13.0.md
       - "v0.18.0": migrations/v0.18.0.md
       - "v0.21.0": migrations/v0.21.0.md
+      - "v0.23.0": migrations/v0.23.0.md
   - Upstream Snapshots:
       - Overview: upstream/README.md
       - go.uber.org/fx: upstream/fx/README.md

@@ -1,0 +1,27 @@
+2026-12-26T06:31:09+00:00 substitute: core/v0.14.0 -> v0.13.1-0.20261226054225-92a2f98b3c06 (commit 92a2f98b3c062c682f426332a5bb7f672217f7f2)
+2026-12-26T06:31:09+00:00 go version: go version go1.27.5 linux/amd64
+2026-12-26T06:31:09+00:00 from: core/v0.13.0
+2026-12-26T06:31:09+00:00 to: core/v0.14.0
+2026-12-26T06:31:09+00:00 data: data.yaml (string, int, float, list, map, multiline script)
+go: creating new go.mod: module example.com/yamlupgrade
+go: to add module requirements and sums:
+	go mod tidy
+go: downloading github.com/golusoris/golusoris v0.13.0
+go: added github.com/golusoris/golusoris/core v0.13.0
+2026-12-26T06:31:11+00:00 go.mod before: github.com/golusoris/golusoris/core v0.13.0
+2026-12-26T06:31:14+00:00 before value {Name:depth Port:8443 Rate:2.5 Tags:[search export] Labels:map[team:infra tier:1] Script:set -e
+2026-12-26T06:31:14+00:00 before echo hello
+2026-12-26T06:31:14+00:00 before }
+2026-12-26T06:31:14+00:00 before digest ede30ea41191ecd40f075e4dde86f400c3eada89dfb71c70edc0eea8317106ae
+go: upgraded github.com/golusoris/golusoris/core v0.13.0 => v0.13.1-0.20261226054225-92a2f98b3c06
+2026-12-26T06:31:14+00:00 go.mod after: github.com/golusoris/golusoris/core v0.13.1-0.20261226054225-92a2f98b3c06
+2026-12-26T06:31:17+00:00 after value {Name:depth Port:8443 Rate:2.5 Tags:[search export] Labels:map[team:infra tier:1] Script:set -e
+2026-12-26T06:31:17+00:00 after echo hello
+2026-12-26T06:31:17+00:00 after }
+2026-12-26T06:31:17+00:00 after digest ede30ea41191ecd40f075e4dde86f400c3eada89dfb71c70edc0eea8317106ae
+2026-12-26T06:31:17+00:00 check: same values and same written file after the upgrade; rc=0
+2026-12-26T06:31:17+00:00 check: file written by core/v0.13.0 reads the same; rc=0
+time=2026-12-26T06:31:17.718Z level=ERROR msg="upgrade app failed" err="read: fraction.yaml: yaml: decode: yaml: construct errors: line 2: cannot construct !!float `8443.5` into int"
+2026-12-26T06:31:17+00:00 negative case: port 8443.5 truncated by core/v0.13.0, refused by the new version as documented
+2026-12-26T06:31:17+00:00 negative case: planted data change detected
+2026-12-26T06:31:17+00:00 result: PASS

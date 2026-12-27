@@ -205,7 +205,7 @@ def _env_runs_interpreter(args: list[dict[str, Any]], budget: _Budget) -> bool:
 
 
 def _call_runs_interpreter(cmd: dict[str, Any], budget: _Budget) -> bool:
-    """Return whether a CallExpr runs bash, sh, python3, or a disallowed env call."""
+    """Return whether a CallExpr runs bash, sh, python3, or env beyond plain assignments."""
     args = cmd.get("Args", ())
     if not args:
         return False

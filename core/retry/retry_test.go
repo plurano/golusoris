@@ -352,3 +352,98 @@ func TestDoDelayStillRequiresAttempts(t *testing.T) {
 		t.Fatalf("Do = %v, called = %v; want ErrInvalidPolicy without a call", err, called)
 	}
 }
+
+// instantClock fires every timer as soon as Do starts it.
+type instantClock struct {
+	*clockwork.FakeClock
+}
+
+// NewTimer starts a timer for d and immediately advances past it.
+func (c *instantClock) NewTimer(d time.Duration) clockwork.Timer {
+	t := c.FakeClock.NewTimer(d)
+	c.Advance(d)
+	return t
+}
+
+// TestDoJitterShortensWait verifies full jitter draws below the unjittered backoff.
+func TestDoJitterShortensWait(t *testing.T) {
+	t.Parallel()
+	const (
+		capWait  = time.Hour
+		attempts = 21
+	)
+	waits := make([]time.Duration, 0, attempts-1)
+	p := retry.Policy{
+		Initial:     capWait,
+		Max:         capWait,
+		Multiplier:  1,
+		Jitter:      1,
+		MaxAttempts: attempts,
+		OnRetry:     func(_ int, _ error, d time.Duration) { waits = append(waits, d) },
+	}
+	var calls int
+	err := retry.Do(t.Context(), func(context.Context) error {
+		calls++
+		return errFlaky
+	}, p, &instantClock{FakeClock: clock.NewFake()})
+	if !errors.Is(err, retry.ErrExhausted) || calls != attempts || len(waits) != attempts-1 {
+		t.Fatalf("Do = %v after %d calls and %d waits, want ErrExhausted after %d and %d", err, calls, len(waits), attempts, attempts-1)
+	}
+	for i, w := range waits {
+		if w < 0 || w > capWait {
+			t.Fatalf("wait[%d] = %v, want within [0, %v]", i, w, capWait)
+		}
+	}
+	// P(wait == 1h) = P(r < 1ns/1h) = 2502/2^53 (~2.78e-13); 20 waits: (2502/2^53)^20 ~ 7.5e-252 << 1e-9.
+	if !slices.ContainsFunc(waits, func(w time.Duration) bool { return w < capWait }) {
+		t.Fatalf("all %d waits equaled %v; jitter did not shorten any wait", len(waits), capWait)
+	}
+}
+
+// TestDoOnRetryRunsWhenOperationCancelsContext pins that OnRetry runs once before Do exits on a context canceled in fn.
+func TestDoOnRetryRunsWhenOperationCancelsContext(t *testing.T) {
+	t.Parallel()
+	t.Run("positive wait", func(t *testing.T) {
+		t.Parallel()
+		assertOnRetryBeforeCancelExit(t, exactPolicy(3), 100*time.Millisecond)
+	})
+	t.Run("zero delay", func(t *testing.T) {
+		t.Parallel()
+		assertOnRetryBeforeCancelExit(t, retry.Policy{
+			MaxAttempts: 3,
+			Delay:       func(int) time.Duration { return 0 },
+		}, 0)
+	})
+}
+
+// assertOnRetryBeforeCancelExit runs Do with an operation that cancels ctx and checks OnRetry.
+func assertOnRetryBeforeCancelExit(t *testing.T, p retry.Policy, wantWait time.Duration) {
+	t.Helper()
+	type retryCall struct {
+		attempt int
+		err     error
+		wait    time.Duration
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	retries := make([]retryCall, 0, 1)
+	p.OnRetry = func(attempt int, err error, d time.Duration) {
+		retries = append(retries, retryCall{attempt: attempt, err: err, wait: d})
+	}
+	var calls int
+	err := retry.Do(ctx, func(context.Context) error {
+		calls++
+		cancel()
+		return errFlaky
+	}, p, clock.NewFake())
+	if !errors.Is(err, context.Canceled) || !errors.Is(err, errFlaky) {
+		t.Fatalf("Do = %v, want context.Canceled wrapping %v", err, errFlaky)
+	}
+	if calls != 1 || len(retries) != 1 {
+		t.Fatalf("calls = %d, OnRetry calls = %d; want 1, 1", calls, len(retries))
+	}
+	got := retries[0]
+	if got.attempt != 1 || !errors.Is(got.err, errFlaky) || got.wait != wantWait {
+		t.Fatalf("OnRetry = (%d, %v, %v), want (1, %v, %v)", got.attempt, got.err, got.wait, errFlaky, wantWait)
+	}
+}
