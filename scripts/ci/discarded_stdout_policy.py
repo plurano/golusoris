@@ -9,20 +9,18 @@ sorted order. Decides each statement's redirections by a fixed allow-list: <, <<
 fd 1 plus unnumbered &>, &>> and >&word to a target that is not /dev/null send stdout to a
 file; >&2 and 1>&2 pass when the same statement sends fd 2 nowhere to /dev/null; any
 /dev/null output target and every other form, >&- and 1>&- included, are reported on calls
-that run bash, sh or python3 directly, by path basename, through env (accepting only known
-coreutils env options, splitting plain static -S and --split-string values on blanks, and
-failing closed on unknown long options, dynamic -S or --split-string values, \\, quotes,
-$, # or nested -S), or inside a redirected subshell, { } block, && or || chain, loop, if
-or case whose inner statement does not send stdout to a file or pipe it. Excludes
-conditions of if, elif, while and until, negated (!) statements, and the left side of ||
-whose right side is a single NAME=$? or NAME="$?" assignment. Outside its reach: shell
-functions, eval, exec, command, coproc, other wrapper programs, command words from a
-variable or with a $'...' escape, a process substitution that drops its input, a target
-that reaches /dev/null through a variable or another spelling such as /dev/stderr, a call
-behind time inside a redirected construct (block, subshell or if), and a block or subshell
-whose fd 2 alone goes to /dev/null around a call that writes to it; behind a dynamic env
-word, every later word that holds the literal name of an interpreter is reported, and
-nothing else is.
+that run bash, sh or python3 directly, by path basename, through env, or inside a
+redirected subshell, { } block, && or || chain, loop, if or case whose inner statement
+does not send stdout to a file or pipe it. A call through env is accepted only as env,
+plain NAME=value words, and a plain command name that is neither an interpreter nor env;
+any other env call is reported. Excludes conditions of if, elif, while and until, negated
+(!) statements, and the left side of || whose right side is a single NAME=$? or NAME="$?"
+assignment. Outside its reach: shell functions, eval, exec, command, coproc, other wrapper
+programs, command words from a variable or with a $'...' escape (for calls without env), a
+process substitution that drops its input, a target that reaches /dev/null through a
+variable or another spelling such as /dev/stderr, a call behind time inside a redirected
+construct (block, subshell or if), and a block or subshell whose fd 2 alone goes to
+/dev/null around a call that writes to it.
 """
 
 from __future__ import annotations
@@ -50,22 +48,9 @@ STDOUT_FILE_REDIRS = frozenset(
 )
 DUP_FD_RE = re.compile(r"[0-9]+-?")
 DBL_QUOTE_ESCAPES = frozenset({"$", "`", '"', "\\"})
-ENV_SHORT_VALUE_CHARS = frozenset({"u", "C", "a"})
-ENV_LONG_VALUE_OPTS = frozenset({"--argv0", "--chdir", "--env0-from", "--unset"})
-ENV_LONG_SIGNAL_OPTS = frozenset({"--block-signal", "--default-signal", "--ignore-signal"})
-ENV_LONG_FLAG_OPTS = frozenset(
-    {
-        "--debug", "--help", "--ignore-environment",
-        "--list-signal-handling", "--null", "--version",
-    }
-)
-ENV_LONG_EQ_OPTS = ENV_LONG_VALUE_OPTS | ENV_LONG_SIGNAL_OPTS
-ENV_LONG_BARE_OPTS = ENV_LONG_SIGNAL_OPTS | ENV_LONG_FLAG_OPTS
-ENV_SPLIT_UNSAFE_CHARS = frozenset({"\\", "'", '"', "$", "#"})
-INTERPRETER_WORD_RE = re.compile(
-    r"(?:^|\s)(?:-\w*S|--split-string=)?(?:[^\s=]*/)?(?:bash|sh|python3)(?:\s|$)"
-)
-ASCII_BLANKS_RE = re.compile(r"[^ \t\n\r\f\v]+")
+PLAIN_WORD_RE = re.compile(r"[A-Za-z0-9_./:,@%+=-]+")
+ASSIGN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+DISALLOWED_ENV_COMMANDS = INTERPRETERS | {"env"}
 COMPOUND_STMTS_KEY = {
     "Subshell": "Stmts",
     "Block": "Stmts",
@@ -201,125 +186,26 @@ def _command_name(exact: str | None) -> str:
     return (exact or "").rsplit("/", 1)[-1]
 
 
-def _step_long_env_option(
-    prefix: str, exact: str | None
-) -> tuple[int | None, bool, str | None]:
-    """Return (extra_words_or_None, is_split, inline_split) for a --long env option."""
-    if exact == "--split-string":
-        return 1, True, None
-    if prefix.startswith("--split-string="):
-        val = None if exact is None else exact.removeprefix("--split-string=")
-        return 0, True, val
-    if "=" in prefix:
-        ok = prefix.partition("=")[0] in ENV_LONG_EQ_OPTS
-        return (0 if ok else None), False, None
-    if exact in ENV_LONG_VALUE_OPTS:
-        return 1, False, None
-    return (0 if exact in ENV_LONG_BARE_OPTS else None), False, None
-
-
-def _step_env_option(
-    prefix: str, exact: str | None
-) -> tuple[int | None, bool, str | None]:
-    """Return (extra_words_or_None, is_split, inline_split) for one env option word."""
-    if prefix.startswith("--"):
-        return _step_long_env_option(prefix, exact)
-    for pos, ch in enumerate(prefix[1 : MAX_AST_NODES + 1], start=1):
-        if ch == "S":
-            if exact is None:
-                return 0, True, None
-            if pos == len(exact) - 1:
-                return 1, True, None
-            return 0, True, exact[pos + 1 :]
-        if ch in ENV_SHORT_VALUE_CHARS:
-            separate = exact is not None and pos == len(exact) - 1
-            return int(separate), False, None
-    return 0, False, None
-
-
-def _pop_env_word(
-    pending: list[tuple[dict[str, Any] | str, bool]], budget: _Budget
-) -> tuple[str, str | None, bool]:
-    """Pop one pending env token and return (prefix, exact, from_split)."""
-    raw, from_split = pending.pop()
-    if isinstance(raw, str):
-        budget.step()
-        return raw, raw, from_split
-    return (*_word_value(raw, budget), from_split)
-
-
-def _push_split_words(
-    pending: list[tuple[dict[str, Any] | str, bool]],
-    extra: int,
-    inline_split: str | None,
-    budget: _Budget,
-) -> bool:
-    """Expand an env -S string onto pending; return False when fail-closed."""
-    split_val = inline_split
-    if extra == 1:
-        if not pending:
-            return False
-        _prefix, split_val, _nested = _pop_env_word(pending, budget)
-    if split_val is None or any(ch in ENV_SPLIT_UNSAFE_CHARS for ch in split_val):
-        return False
-    words = ASCII_BLANKS_RE.findall(split_val)
-    pending.extend((word, True) for word in reversed(words))
-    return True
-
-
-def _consume_env_option(
-    prefix: str,
-    exact: str | None,
-    from_split: bool,
-    pending: list[tuple[dict[str, Any] | str, bool]],
-    budget: _Budget,
-) -> tuple[bool, bool]:
-    """Process one env option; return (still_in_opts, must_report_fail_closed)."""
-    if exact in {"--", "-"}:
-        return False, False
-    extra, is_split, inline_split = _step_env_option(prefix, exact)
-    if extra is None:
-        return True, True
-    if is_split:
-        if from_split:
-            return True, True
-        ok = _push_split_words(pending, extra, inline_split, budget)
-        return True, not ok
-    if extra == 1 and pending:
-        _pop_env_word(pending, budget)
-    return True, False
-
-
 def _env_runs_interpreter(args: list[dict[str, Any]], budget: _Budget) -> bool:
-    """Return whether arguments after env invoke bash, sh, python3, or unsafe options."""
-    pending: list[tuple[dict[str, Any] | str, bool]] = [(arg, False) for arg in reversed(args)]
-    in_opts = True
-    after_dynamic = False
-    for _ in range(MAX_AST_NODES + 1):
-        if not pending:
-            break
-        prefix, exact, from_split = _pop_env_word(pending, budget)
-        if after_dynamic:  # the dynamic word may be an option, so any later word may be the command
-            if INTERPRETER_WORD_RE.search(exact or ""):
-                return True
+    """Return False only for optional plain NAME=value words and an optional allowed command."""
+    for arg in args[: MAX_AST_NODES + 1]:
+        budget.step()
+        _prefix, exact = _word_value(arg, budget)
+        if exact is None or PLAIN_WORD_RE.fullmatch(exact) is None:
+            return True
+        name, sep, _val = exact.partition("=")
+        if sep and ASSIGN_NAME_RE.fullmatch(name) is not None:
             continue
-        if in_opts and prefix.startswith("-"):
-            in_opts, report = _consume_env_option(prefix, exact, from_split, pending, budget)
-            if report:
-                return True
-            continue
-        in_opts = False
-        if "=" in prefix:
-            continue
-        if exact is None:
-            after_dynamic = True
-            continue
-        return _command_name(exact) in INTERPRETERS
+        return (
+            bool(sep)
+            or exact.startswith("-")
+            or _command_name(exact) in DISALLOWED_ENV_COMMANDS
+        )
     return False
 
 
 def _call_runs_interpreter(cmd: dict[str, Any], budget: _Budget) -> bool:
-    """Return whether a CallExpr runs bash, sh, python3, or env with one of them."""
+    """Return whether a CallExpr runs bash, sh, python3, or a disallowed env call."""
     args = cmd.get("Args", ())
     if not args:
         return False
@@ -381,7 +267,7 @@ def _expand_compound_cmd(
 
 
 def _cmd_runs_interpreter(root_cmd: dict[str, Any], budget: _Budget) -> bool:
-    """Return whether root_cmd runs an interpreter without redirecting or piping stdout."""
+    """Return whether root_cmd runs an interpreter or disallowed env call unredirected."""
     stack: list[tuple[str, dict[str, Any]]] = [("cmd", root_cmd)]
     for _ in range(MAX_AST_NODES + 1):
         if not stack:
