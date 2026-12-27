@@ -169,26 +169,41 @@ func TestRedactedQueryPrintableASCIINames(t *testing.T) {
 	}
 }
 
-// TestRedactedQueryLongQuestionMarks verifies scanning across many '?' separators stays linear within a wall-clock bound.
-// The bound leaves wide headroom for race-detector overhead and loaded runners while still rejecting quadratic rescanning.
+// TestRedactedQueryLongQuestionMarks verifies scanning across many '?' separators stays linear.
+// It compares two lengths in one run, so the result does not depend on the machine, the race detector or coverage.
 //
-//nolint:paralleltest // WHY: the wall-clock limit needs a run without parallel tests of this package.
+//nolint:paralleltest // WHY: the time comparison needs a run without parallel tests of this package.
 func TestRedactedQueryLongQuestionMarks(t *testing.T) {
-	const limit = 2 * time.Second
+	const (
+		rounds   = 3
+		segments = 1 << 15
+		growth   = 8
+		// A linear scan takes about growth times as long, a rescan about growth*growth times.
+		limit = 2 * growth
+	)
 	var wallClock clock.Clock
 	if err := fx.New(fx.NopLogger, clock.Module, fx.Populate(&wallClock)).Err(); err != nil {
 		t.Fatal(err)
 	}
-	query := strings.Repeat("?"+strings.Repeat("q", 31), 205000)
-	secrets := NewSecretParams("custom?key").withDefaults()
-	start := wallClock.Now()
-	got, changed := redactedQuery(query, secrets)
-	elapsed := wallClock.Since(start)
-	if changed || got != "" {
-		t.Fatalf("redactedQuery() = (%q, %v), want (\"\", false)", got, changed)
+	// WHY: no secret names, so the scan is not hidden behind the cost of comparing names.
+	measure := func(query string) time.Duration {
+		start := wallClock.Now()
+		got, changed := redactedQuery(query, nil)
+		elapsed := wallClock.Since(start)
+		if changed || got != "" {
+			t.Fatalf("redactedQuery() = (%q, %v), want (\"\", false)", got, changed)
+		}
+		return elapsed
 	}
-	if elapsed > limit {
-		t.Fatalf("redactedQuery() took %v, limit %v", elapsed, limit)
+	short, long := strings.Repeat("?q", segments), strings.Repeat("?q", growth*segments)
+	shortest, longest := measure(short), measure(long)
+	for range rounds - 1 {
+		shortest, longest = min(shortest, measure(short)), min(longest, measure(long))
+	}
+	t.Logf("short %v, long %v", shortest, longest)
+	if longest > limit*shortest {
+		t.Fatalf("redactedQuery() took %v for %d segments and %v for %d, want at most %d times as long",
+			shortest, segments, longest, growth*segments, limit)
 	}
 }
 
