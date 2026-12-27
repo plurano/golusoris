@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import http.client
+import ssl
 import sys
 import urllib.error
 from collections.abc import Callable
@@ -15,12 +16,27 @@ DOWNLOAD_ATTEMPTS = 3
 RETRY_DELAYS = (2.0, 4.0)
 
 
+def require_complete_body(announced: str | None, received: int) -> None:
+    """Require received byte count to reach an announced decimal Content-Length."""
+    if announced is None:
+        return
+    if not announced.isascii() or not announced.isdigit():
+        raise ValueError(f"invalid Content-Length header: {announced!r}")
+    expected = int(announced)
+    if received < expected:
+        raise http.client.HTTPException(
+            f"incomplete response body: received {received} of {expected} bytes"
+        )
+
+
 def is_transient_download_error(error: BaseException) -> bool:
     """Allow-list transient network errors eligible for download retry."""
     if isinstance(error, urllib.error.HTTPError):
         return error.code == 408 or error.code == 429 or error.code >= 500
     if isinstance(error, urllib.error.URLError):
-        return True
+        return not isinstance(error.reason, ssl.SSLCertVerificationError)
+    if isinstance(error, http.client.InvalidURL):
+        return False
     return isinstance(
         error, (TimeoutError, ConnectionError, http.client.HTTPException)
     )

@@ -26,6 +26,7 @@ from typing import BinaryIO
 from download_retry import (
     DOWNLOAD_ATTEMPTS,
     is_transient_download_error,
+    require_complete_body,
     retry_download,
 )
 
@@ -135,14 +136,14 @@ def verify_pact_go_pin(module: Path) -> None:
         )
 
 
-def copy_bounded(source: BinaryIO, target: BinaryIO, limit: int, label: str) -> None:
-    """Copy through a scalar byte and iteration bound."""
+def copy_bounded(source: BinaryIO, target: BinaryIO, limit: int, label: str) -> int:
+    """Copy through a scalar byte and iteration bound and return bytes copied."""
     total = 0
     chunks = (limit // CHUNK_BYTES) + 2
     for _ in range(chunks):
         chunk = source.read(CHUNK_BYTES)
         if not chunk:
-            return
+            return total
         total += len(chunk)
         if total > limit:
             raise InstallError(f"Pact FFI {label} exceeds {limit} bytes")
@@ -178,14 +179,17 @@ def download_attempt(asset: Asset, directory: Path) -> Path:
         url = f"{RELEASE_BASE}/{asset.filename}"
         with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed HTTPS release origin and locked asset names.  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- RELEASE_BASE is a fixed HTTPS origin and asset names come from the lock
             with temporary:
-                copy_bounded(response, temporary, MAX_ARCHIVE_BYTES, "archive")
+                received = copy_bounded(
+                    response, temporary, MAX_ARCHIVE_BYTES, "archive"
+                )
+            require_complete_body(response.headers.get("Content-Length"), received)
         actual = archive_digest(archive)
         if actual != asset.sha256:
             raise InstallError(
                 f"Pact FFI digest mismatch: expected {asset.sha256}, got {actual}"
             )
         complete = True
-    except (InstallError, OSError, http.client.HTTPException) as error:
+    except (InstallError, OSError, ValueError, http.client.HTTPException) as error:
         failure = error
     except BaseException:
         cleanup_temporary(temporary, archive, remove=True)
@@ -204,7 +208,7 @@ def download_archive(asset: Asset, directory: Path) -> Path:
             "pact-ffi",
             SLEEP,
         )
-    except (OSError, http.client.HTTPException) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         if is_transient_download_error(error):
             raise InstallError(
                 f"Pact FFI download failed after {DOWNLOAD_ATTEMPTS} attempts: {error}"

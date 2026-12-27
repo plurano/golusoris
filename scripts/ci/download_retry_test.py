@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import gzip
 import hashlib
 import http.client
 import io
+import socket
+import ssl
+import tempfile
 import unittest
 import unittest.mock
 import urllib.error
@@ -18,10 +22,14 @@ from email.message import Message
 from pathlib import Path
 
 import download_retry
+import pact_ffi
 import regenerate
+from http_response_fakes import http_response, incomplete_chunked_response
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE_ENTRY = "scripts/ci/download_retry_test.py"
+ASSET_URL = "https://example.com/release/tool.tar.gz"
+PRESET_TEST_URL = "https://raw.githubusercontent.com/example/preset/HEAD/default.json"
 
 
 def _make_http_error(
@@ -45,21 +53,16 @@ def _assert_runner_registers_suite(runner_text: str) -> None:
         raise AssertionError(f"missing {SUITE_ENTRY} in python-tests.sh")
 
 
-class _MidStreamBreak(io.BufferedIOBase):
-    """Yield one partial chunk, then fail mid-body with IncompleteRead."""
-
-    def __init__(self, prefix: bytes) -> None:
-        """Store the prefix emitted before the stream breaks."""
-        self._prefix = prefix
-        self._reads = 0
-
-    def read(self, size: int | None = -1) -> bytes:
-        """Return prefix on the first read and raise IncompleteRead next."""
-        del size
-        self._reads += 1
-        if self._reads == 1:
-            return self._prefix
-        raise http.client.IncompleteRead(b"")
+def _pact_fixture() -> tuple[bytes, bytes, pact_ffi.Asset]:
+    """Return raw library bytes, their gzip archive, and a matching Asset lock."""
+    payload = b"verified pact ffi binary payload"
+    compressed = gzip.compress(payload)
+    asset = pact_ffi.Asset(
+        filename="fixture.so.gz",
+        sha256=hashlib.sha256(compressed).hexdigest(),
+        library="libpact_ffi.so",
+    )
+    return payload, compressed, asset
 
 
 class DownloadRetryTests(unittest.TestCase):
@@ -198,13 +201,13 @@ class DownloadRetryTests(unittest.TestCase):
         self,
     ) -> None:
         """Start a fresh SHA-256 digest in regenerate.fetch_sha256 after a broken response body."""
-        url = "https://example.com/release/tool.tar.gz"
         payload = b"clean second attempt payload"
-        responses: list[io.BufferedIOBase] = [
-            _MidStreamBreak(b"corrupted-first-attempt-prefix"),
-            io.BytesIO(payload),
+        responses = [
+            incomplete_chunked_response(b"a" * regenerate.DIGEST_CHUNK_BYTES),
+            http_response(payload),
         ]
         sleeps: list[float] = []
+        stderr_buf = io.StringIO()
         opener = unittest.mock.Mock()
         opener.open.side_effect = responses
         with (
@@ -212,12 +215,17 @@ class DownloadRetryTests(unittest.TestCase):
                 regenerate, "_https_opener", return_value=opener
             ),
             unittest.mock.patch.object(regenerate, "SLEEP", side_effect=sleeps.append),
-            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stderr(stderr_buf),
         ):
-            digest = regenerate.fetch_sha256(url)
+            digest = regenerate.fetch_sha256(ASSET_URL)
         self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
         self.assertEqual(opener.open.call_count, 2)
         self.assertEqual(sleeps, [2.0])
+        self.assertTrue(
+            stderr_buf.getvalue().startswith(
+                f"regenerate: {ASSET_URL}: download attempt 1/3 failed:"
+            )
+        )
 
     def test_boundary_is_transient_download_error_allow_list(self) -> None:
         """Accept only allow-listed HTTP statuses and network error types."""
@@ -239,8 +247,14 @@ class DownloadRetryTests(unittest.TestCase):
                 self.assertIs(
                     download_retry.is_transient_download_error(err), expected
                 )
+        cert_err = ssl.SSLCertVerificationError(1, "certificate verify failed")
+        dns_err = socket.gaierror(-3, "temporary failure in name resolution")
         other_cases: tuple[tuple[BaseException, bool], ...] = (
             (urllib.error.URLError("dns temporary failure"), True),
+            (urllib.error.URLError(dns_err), True),
+            (urllib.error.URLError(cert_err), False),
+            (cert_err, False),
+            (http.client.InvalidURL("URL can't contain control characters"), False),
             (TimeoutError("socket timed out"), True),
             (ConnectionResetError("peer reset"), True),
             (http.client.IncompleteRead(b""), True),
@@ -262,6 +276,348 @@ class DownloadRetryTests(unittest.TestCase):
         mutant = runner.replace(f"'{SUITE_ENTRY}'", "")
         with self.assertRaises(AssertionError):
             _assert_runner_registers_suite(mutant)
+
+
+class CompleteBodyDownloadTests(unittest.TestCase):
+    """Verify real HTTPResponse Content-Length truncation handling across all three callers."""
+
+    def _run_sha256(
+        self,
+        steps: list[http.client.HTTPResponse | BaseException],
+        *,
+        limit: int = regenerate.MAX_DIGEST_BYTES,
+    ) -> tuple[int, list[float], str, str | Exception]:
+        """Run regenerate.fetch_sha256 with scripted responses and capture calls and sleeps."""
+        opener = unittest.mock.Mock()
+        opener.open.side_effect = list(steps)
+        sleeps: list[float] = []
+        stderr_buf = io.StringIO()
+        with (
+            unittest.mock.patch.object(
+                regenerate, "_https_opener", return_value=opener
+            ),
+            unittest.mock.patch.object(regenerate, "SLEEP", side_effect=sleeps.append),
+            unittest.mock.patch.object(regenerate, "MAX_DIGEST_BYTES", limit),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            try:
+                outcome: str | Exception = regenerate.fetch_sha256(ASSET_URL)
+            except Exception as error:
+                outcome = error
+        return opener.open.call_count, sleeps, stderr_buf.getvalue(), outcome
+
+    def _run_preset(
+        self,
+        steps: list[http.client.HTTPResponse | BaseException],
+        *,
+        limit: int = regenerate.MAX_PRESET_BYTES,
+    ) -> tuple[int, list[float], str, bytes | Exception]:
+        """Run regenerate.fetch_preset with scripted responses and capture calls and sleeps."""
+        opener = unittest.mock.Mock()
+        opener.open.side_effect = list(steps)
+        sleeps: list[float] = []
+        stderr_buf = io.StringIO()
+        with (
+            unittest.mock.patch.object(
+                regenerate, "_https_opener", return_value=opener
+            ),
+            unittest.mock.patch.object(regenerate, "SLEEP", side_effect=sleeps.append),
+            unittest.mock.patch.object(regenerate, "MAX_PRESET_BYTES", limit),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            try:
+                outcome: bytes | Exception = regenerate.fetch_preset(PRESET_TEST_URL)
+            except Exception as error:
+                outcome = error
+        return opener.open.call_count, sleeps, stderr_buf.getvalue(), outcome
+
+    def _run_pact(
+        self,
+        asset: pact_ffi.Asset,
+        directory: Path,
+        steps: list[http.client.HTTPResponse | BaseException],
+        *,
+        limit: int = pact_ffi.MAX_ARCHIVE_BYTES,
+    ) -> tuple[int, list[float], str, Path | Exception]:
+        """Run pact_ffi.download_archive with scripted responses and capture calls and sleeps."""
+        sleeps: list[float] = []
+        stderr_buf = io.StringIO()
+        with (
+            unittest.mock.patch.object(
+                pact_ffi.urllib.request, "urlopen", side_effect=list(steps)
+            ) as urlopen,
+            unittest.mock.patch.object(pact_ffi, "SLEEP", side_effect=sleeps.append),
+            unittest.mock.patch.object(pact_ffi, "MAX_ARCHIVE_BYTES", limit),
+            contextlib.redirect_stderr(stderr_buf),
+        ):
+            try:
+                outcome: Path | Exception = pact_ffi.download_archive(asset, directory)
+            except Exception as error:
+                outcome = error
+        return urlopen.call_count, sleeps, stderr_buf.getvalue(), outcome
+
+    def test_unit_require_complete_body_bounds_and_headers(self) -> None:
+        """Accept missing or exact Content-Length, retry short bodies, and reject non-decimal values."""
+        download_retry.require_complete_body(None, 0)
+        download_retry.require_complete_body(None, 25)
+        download_retry.require_complete_body("0", 0)
+        download_retry.require_complete_body("25", 25)
+        with self.assertRaises(http.client.HTTPException) as short_ctx:
+            download_retry.require_complete_body("2000", 1000)
+        with self.assertRaises(http.client.HTTPException):
+            download_retry.require_complete_body("2000", 1999)
+        self.assertIn("1000", str(short_ctx.exception))
+        self.assertIn("2000", str(short_ctx.exception))
+        self.assertTrue(
+            download_retry.is_transient_download_error(short_ctx.exception)
+        )
+        malformed = ("abc", "", "-1", "+5", "1_0", " 5", "5 ", "10, 10", "\u0661\u0660")
+        for header in malformed[:16]:
+            with self.subTest(header=header):
+                with self.assertRaises(ValueError) as bad_ctx:
+                    download_retry.require_complete_body(header, 5)
+                self.assertFalse(
+                    download_retry.is_transient_download_error(bad_ctx.exception)
+                )
+
+    def test_positive_short_body_recovers_on_second_attempt_all_three_paths(
+        self,
+    ) -> None:
+        """Retry a truncated real HTTPResponse once with 2.0s sleep across all three callers."""
+        payload = b"complete release asset bytes"
+        opens, sleeps, stderr_text, sha_out = self._run_sha256(
+            [
+                http_response(b"x" * 1000, content_length=2000),
+                http_response(payload),
+            ]
+        )
+        self.assertEqual(sha_out, hashlib.sha256(payload).hexdigest())
+        self.assertEqual((opens, sleeps), (2, [2.0]))
+        self.assertIn(f"regenerate: {ASSET_URL}: download attempt 1/3 failed:", stderr_text)
+        self.assertIn("1000", stderr_text)
+        self.assertIn("2000", stderr_text)
+
+        preset = b'{"minimumReleaseAge": "3 days"}\n'
+        opens, sleeps, stderr_text, pre_out = self._run_preset(
+            [
+                http_response(b'{"min', content_length=200),
+                http_response(preset),
+            ]
+        )
+        self.assertEqual(pre_out, preset)
+        self.assertEqual((opens, sleeps), (2, [2.0]))
+        self.assertIn(
+            f"regenerate: {PRESET_TEST_URL}: download attempt 1/3 failed:", stderr_text
+        )
+
+        lib_bytes, compressed, asset = _pact_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            opens, sleeps, stderr_text, pact_out = self._run_pact(
+                asset,
+                root,
+                [
+                    http_response(compressed[:8], content_length=len(compressed) + 50),
+                    http_response(compressed),
+                ],
+            )
+            self.assertIsInstance(pact_out, Path)
+            if isinstance(pact_out, Path):
+                self.assertEqual(pact_out.read_bytes(), compressed)
+                extracted = pact_ffi.extract_archive(pact_out, root, asset)
+                self.assertEqual(extracted.read_bytes(), lib_bytes)
+            self.assertEqual((opens, sleeps), (2, [2.0]))
+            self.assertIn("pact-ffi: download attempt 1/3 failed:", stderr_text)
+
+    def test_negative_three_short_responses_refused_all_three_paths(self) -> None:
+        """Fail with CheckError or InstallError after three short responses and sleeps 2.0, 4.0."""
+        short_sha = [http_response(b"x" * 1000, content_length=2000) for _ in range(3)]
+        opens, sleeps, _stderr, sha_out = self._run_sha256(short_sha)
+        self.assertIsInstance(sha_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps), (3, [2.0, 4.0]))
+
+        short_pre = [http_response(b'{"min', content_length=200) for _ in range(3)]
+        opens, sleeps, _stderr, pre_out = self._run_preset(short_pre)
+        self.assertIsInstance(pre_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps), (3, [2.0, 4.0]))
+
+        _lib, compressed, asset = _pact_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            short_pact = [
+                http_response(compressed[:8], content_length=len(compressed) + 50)
+                for _ in range(3)
+            ]
+            opens, sleeps, _stderr, pact_out = self._run_pact(asset, root, short_pact)
+            self.assertIsInstance(pact_out, pact_ffi.InstallError)
+            self.assertIn("failed after 3 attempts", str(pact_out))
+            self.assertEqual((opens, sleeps), (3, [2.0, 4.0]))
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_boundary_missing_and_exact_content_length_accepted_all_paths(self) -> None:
+        """Accept responses without Content-Length and with exact Content-Length on attempt 1."""
+        payload = b"complete release asset bytes"
+        preset = b'{"minimumReleaseAge": "3 days"}\n'
+        _lib, compressed, asset = _pact_fixture()
+        modes: tuple[str | None, ...] = (None, "auto")
+        for mode in modes[:4]:
+            with self.subTest(content_length=mode):
+                opens, sleeps, _err, sha_out = self._run_sha256(
+                    [http_response(payload, content_length=mode)]
+                )
+                self.assertEqual(sha_out, hashlib.sha256(payload).hexdigest())
+                self.assertEqual((opens, sleeps), (1, []))
+
+                opens, sleeps, _err, pre_out = self._run_preset(
+                    [http_response(preset, content_length=mode)]
+                )
+                self.assertEqual(pre_out, preset)
+                self.assertEqual((opens, sleeps), (1, []))
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    opens, sleeps, _err, pact_out = self._run_pact(
+                        asset,
+                        root,
+                        [http_response(compressed, content_length=mode)],
+                    )
+                    self.assertIsInstance(pact_out, Path)
+                    if isinstance(pact_out, Path):
+                        self.assertEqual(pact_out.read_bytes(), compressed)
+                    self.assertEqual((opens, sleeps), (1, []))
+
+    def test_negative_invalid_content_length_abc_refused_at_once_all_paths(self) -> None:
+        """Refuse Content-Length: abc immediately on attempt 1 without sleeping or retrying."""
+        opens, sleeps, stderr_text, sha_out = self._run_sha256(
+            [http_response(b"payload", content_length="abc")]
+        )
+        self.assertIsInstance(sha_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+
+        opens, sleeps, stderr_text, pre_out = self._run_preset(
+            [http_response(b"{}", content_length="abc")]
+        )
+        self.assertIsInstance(pre_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+
+        _lib, compressed, asset = _pact_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            opens, sleeps, stderr_text, pact_out = self._run_pact(
+                asset,
+                root,
+                [http_response(compressed, content_length="abc")],
+            )
+            self.assertIsInstance(pact_out, pact_ffi.InstallError)
+            self.assertNotIn("after 3 attempts", str(pact_out))
+            self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_negative_oversized_body_with_large_content_length_refused_at_once(
+        self,
+    ) -> None:
+        """Refuse oversized bodies with Content-Length above limit at once with today's message."""
+        limit = 16
+        oversized = b"x" * 24
+        opens, sleeps, stderr_text, sha_out = self._run_sha256(
+            [http_response(oversized, content_length=32)], limit=limit
+        )
+        self.assertIsInstance(sha_out, regenerate.CheckError)
+        self.assertEqual(str(sha_out), f"release asset exceeds {limit} bytes")
+        self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+
+        opens, sleeps, stderr_text, pre_out = self._run_preset(
+            [http_response(oversized, content_length=32)], limit=limit
+        )
+        self.assertIsInstance(pre_out, regenerate.CheckError)
+        self.assertEqual(
+            str(pre_out), f"Renovate preset {PRESET_TEST_URL} exceeds {limit} bytes"
+        )
+        self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+
+        _lib, _compressed, asset = _pact_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            opens, sleeps, stderr_text, pact_out = self._run_pact(
+                asset,
+                root,
+                [http_response(oversized, content_length=32)],
+                limit=limit,
+            )
+            self.assertIsInstance(pact_out, pact_ffi.InstallError)
+            self.assertEqual(str(pact_out), f"Pact FFI archive exceeds {limit} bytes")
+            self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_negative_three_incomplete_reads_raise_check_error_and_install_error(
+        self,
+    ) -> None:
+        """Wrap three IncompleteRead failures in CheckError or InstallError after retries."""
+        sha_steps = [incomplete_chunked_response(b"part") for _ in range(3)]
+        opens, sleeps, _err, sha_out = self._run_sha256(sha_steps)
+        self.assertIsInstance(sha_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps), (3, [2.0, 4.0]))
+
+        pre_steps = [incomplete_chunked_response(b"part") for _ in range(3)]
+        opens, sleeps, _err, pre_out = self._run_preset(pre_steps)
+        self.assertIsInstance(pre_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps), (3, [2.0, 4.0]))
+
+        _lib, _compressed, asset = _pact_fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pact_steps = [incomplete_chunked_response(b"part") for _ in range(3)]
+            opens, sleeps, _err, pact_out = self._run_pact(asset, root, pact_steps)
+            self.assertIsInstance(pact_out, pact_ffi.InstallError)
+            self.assertEqual((opens, sleeps), (3, [2.0, 4.0]))
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_negative_pact_body_error_with_unlink_failure_combines_install_error(
+        self,
+    ) -> None:
+        """Keep the body error and the cleanup failure in one InstallError without retry."""
+        _lib, _compressed, asset = _pact_fixture()
+        for announced, expected in ((50, "of 50 bytes"), ("abc", "abc")):
+            with self.subTest(announced=announced), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                with unittest.mock.patch.object(
+                    Path, "unlink", side_effect=OSError("unlink denied")
+                ):
+                    opens, sleeps, _err, pact_out = self._run_pact(
+                        asset,
+                        root,
+                        [http_response(b"short", content_length=announced)],
+                    )
+                self.assertIsInstance(pact_out, pact_ffi.InstallError)
+                self.assertIn(expected, str(pact_out))
+                self.assertIn("unlink denied", str(pact_out))
+                self.assertEqual((opens, sleeps), (1, []))
+
+    def test_boundary_cert_and_invalid_url_stop_at_once_while_dns_error_retries(
+        self,
+    ) -> None:
+        """Do not retry SSLCertVerificationError or InvalidURL, while retrying DNS URLError."""
+        cert_url_err = urllib.error.URLError(
+            ssl.SSLCertVerificationError(1, "certificate verify failed")
+        )
+        opens, sleeps, stderr_text, cert_out = self._run_sha256([cert_url_err])
+        self.assertIsInstance(cert_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+
+        bad_url_err = http.client.InvalidURL("URL can't contain control characters")
+        opens, sleeps, stderr_text, url_out = self._run_sha256([bad_url_err])
+        self.assertIsInstance(url_out, regenerate.CheckError)
+        self.assertEqual((opens, sleeps, stderr_text), (1, [], ""))
+
+        payload = b"recovered after transient dns failure"
+        dns_url_err = urllib.error.URLError(
+            socket.gaierror(-3, "temporary failure in name resolution")
+        )
+        opens, sleeps, _err, dns_out = self._run_sha256(
+            [dns_url_err, http_response(payload)]
+        )
+        self.assertEqual(dns_out, hashlib.sha256(payload).hexdigest())
+        self.assertEqual((opens, sleeps), (2, [2.0]))
 
 
 if __name__ == "__main__":
