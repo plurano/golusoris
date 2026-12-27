@@ -20,6 +20,14 @@ MAX_HOOK_ENTRIES = 64
 HOOK_COMMAND_PATTERN = re.compile(
     r'^(?:python3 )?"\$CLAUDE_PROJECT_DIR"/(?P<rel>[^"\'\s]+)$'
 )
+# The engine writes this row with a bare program name; a client without praetorctl runs on.
+ENGINE_HOOKS = frozenset(
+    {("PreToolUse", "^AskUserQuestion$", "praetorctl hook claude pre-tool")}
+)
+RECORDING_STUB = '''#!/bin/sh
+printf '%s\\n' "$@" > "$HOME/argv"
+cat > "$HOME/stdin"
+'''
 
 
 def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -146,18 +154,20 @@ def check_settings(data: dict, root: Path) -> list[str]:
         return problems
 
     # Validate each collected command against repository policy.
-    for event_name, _matcher, command in entries:
+    for event_name, matcher, command in entries:
+        if (event_name, matcher, command) in ENGINE_HOOKS:
+            continue
         problems.extend(_validate_hook_command(event_name, command, root))
 
     return problems
 
 
-def planted_settings(command: str) -> dict:
+def planted_settings(command: str, matcher: str = "Bash") -> dict:
     return {
         "hooks": {
             "PreToolUse": [
                 {
-                    "matcher": "Bash",
+                    "matcher": matcher,
                     "hooks": [{"type": "command", "command": command}],
                 }
             ]
@@ -185,6 +195,8 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
             }
             # Execute each hook from outside checkout with benign input envelope.
             for event_name, matcher, command in entries:
+                if (event_name, matcher, command) in ENGINE_HOOKS:
+                    continue
                 if matcher == "Bash":
                     payload = {
                         "tool_name": "Bash",
@@ -221,6 +233,64 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
                         f"stderr: {result.stderr}"
                     )
                     self.assertEqual(result.returncode, 0, failure_msg)
+
+    def test_engine_hooks_reach_the_engine(self) -> None:
+        entries, _ = _collect_command_entries(load_settings(SETTINGS_PATH))
+        engine_entries = [entry for entry in entries if entry in ENGINE_HOOKS]
+        self.assertEqual(set(engine_entries), ENGINE_HOOKS)
+
+        for event_name, matcher, command in engine_entries:
+            with (
+                self.subTest(event=event_name, matcher=matcher, command=command),
+                tempfile.TemporaryDirectory() as tmp_str,
+            ):
+                tmp_path = Path(tmp_str)
+                stub = tmp_path / "bin/praetorctl"
+                stub.parent.mkdir()
+                stub.write_text(RECORDING_STUB, encoding="utf-8")
+                stub.chmod(0o755)
+                payload = json.dumps({"tool_name": "AskUserQuestion"})
+                result = subprocess.run(  # noqa: S603 - fixed system shell on runner PATH.
+                    ["sh", "-c", command],  # noqa: S607 - sh executable on runner PATH.
+                    cwd=tmp_str,
+                    env={
+                        "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
+                        "HOME": tmp_str,
+                    },
+                    input=payload,
+                    text=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                argv = (tmp_path / "argv").read_text(encoding="utf-8").split("\n")
+                self.assertEqual(argv, ["hook", "claude", "pre-tool", ""])
+                stdin = (tmp_path / "stdin").read_text(encoding="utf-8")
+                self.assertEqual(stdin, payload)
+
+    def test_checker_accepts_only_the_exact_engine_hook(self) -> None:
+        command = "praetorctl hook claude pre-tool"
+        matcher = "^AskUserQuestion$"
+        self.assertEqual(
+            check_settings(planted_settings(command, matcher), REPO_ROOT), []
+        )
+        refused = (
+            (command, "Bash"),
+            (f"{command}; true", matcher),
+            (f"{command} ", matcher),
+            ("praetorctl hook claude post-tool", matcher),
+            ("other hook claude pre-tool", matcher),
+        )
+        for planted, planted_matcher in refused:
+            with self.subTest(command=planted, matcher=planted_matcher):
+                problems = check_settings(
+                    planted_settings(planted, planted_matcher), REPO_ROOT
+                )
+                self.assertEqual(len(problems), 1, problems)
+
+        moved = planted_settings(command, matcher)
+        moved["hooks"]["PostToolUse"] = moved["hooks"].pop("PreToolUse")
+        self.assertEqual(len(check_settings(moved, REPO_ROOT)), 1)
 
     def test_checker_refuses_planted_commands(self) -> None:
         problems = check_settings(
