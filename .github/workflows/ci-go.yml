@@ -528,21 +528,26 @@ jobs:
         run: go test -race -count=1 -timeout=${{ inputs.test-timeout }} -coverprofile=coverage.out -covermode=atomic ./...
       - name: Run tests (macOS — skip Docker-requiring packages)
         if: runner.os != 'Linux'
+        shell: bash
         run: |
           # macOS runners lack a Docker daemon; exclude testcontainers-backed
           # packages so this portability leg passes instead of failing on infra.
-          # macOS ships bash 3.2 (no mapfile); word-split is safe — Go import
-          # paths never contain spaces.
+          # macOS ships bash 3.2 (no mapfile), so a read loop fills the array.
           all_pkgs=$(go list ./...)
           # grep exits 1 when every package is filtered out; only exit 2 or higher is an error.
           filter_status=0
-          PKGS=$(printf '%s\n' "$all_pkgs" | grep -vE '/testutil(/|$)|/testutil/pg') || filter_status=$?
+          kept=$(printf '%s\n' "$all_pkgs" | grep -vE '/testutil(/|$)|/testutil/pg') || filter_status=$?
           if [ "$filter_status" -gt 1 ]; then
             echo "::error::package filter failed with status $filter_status"
             exit "$filter_status"
           fi
-          # shellcheck disable=SC2086 # Go package paths cannot contain spaces; deliberate list expansion.
-          go test -race -count=1 -timeout=${{ inputs.test-timeout }} $PKGS
+          if [ -z "$kept" ]; then
+            echo "::error::no package is left to test without Docker"
+            exit 1
+          fi
+          packages=()
+          while IFS= read -r package; do packages+=("$package"); done <<<"$kept"
+          go test -race -count=1 -timeout=${{ inputs.test-timeout }} "${packages[@]##-*}"
       - name: Check coverage threshold
         if: ${{ matrix.primary && inputs.coverage-threshold > 0 }}
         run: |

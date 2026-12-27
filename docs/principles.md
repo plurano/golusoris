@@ -167,7 +167,7 @@ References:
 Each line names the file or command that enforces it; [`.github/workflows/ci.yml`](https://github.com/plurano/golusoris/blob/main/.github/workflows/ci.yml) wires them.
 
 - `golangci-lint` with 30+ linters per [`.golangci.yml`](https://github.com/plurano/golusoris/blob/main/.golangci.yml): `make lint-all`
-- `govulncheck`: `make vuln-all`
+- `govulncheck`: `make vuln-all`; an exception for one vulnerability needs the pinned module checksum, the hash of the patched source and a policy test that fails closed
 - `go test -race -count=1`: `make test-all`, through [`scripts/ci/go-modules.sh`](https://github.com/plurano/golusoris/blob/main/scripts/ci/go-modules.sh); full runs cover every module, pull requests cover the changed modules and their dependents when `CI_SCOPE_BASE` is set, unless a change to a [`GLOBAL_TRIGGERS`](https://github.com/plurano/golusoris/blob/main/scripts/ci/ci_scope.py) path (CI scripts, workflows, actions, `Makefile`, tool pins, lint configs) selects full scope; the merged coverage gate is 70% (`Check coverage threshold (70%)` step in `ci.yml`); the security-critical target is 85%
 - Ruff 0.16.8 from a digest-pinned image ([`tools/tool-versions.env`](https://github.com/plurano/golusoris/blob/main/tools/tool-versions.env)): `make python-lint`, running [`scripts/ci/python-lint.sh`](https://github.com/plurano/golusoris/blob/main/scripts/ci/python-lint.sh); diff-scoped on pull requests, where `CI_SCOPE_BASE` is set, and full-tree when it is empty or a change to a [`GLOBAL_TRIGGERS`](https://github.com/plurano/golusoris/blob/main/scripts/ci/ci_scope.py) path (CI scripts, workflows, actions, `Makefile`, tool pins, lint configs) selects full scope
 - Python 3.12+ regression suites: `make python-test`
@@ -178,6 +178,22 @@ Each line names the file or command that enforces it; [`.github/workflows/ci.yml
 - Docker Hub pulls go through the shared [`docker-hub-mirror`](https://github.com/plurano/horistes/tree/main/actions/docker-hub-mirror) action of Horistes, pinned by commit (mirror.gcr.io, same digests), because anonymous Hub pulls hit the rate limit (#739). The mirror step runs after checkout and before any step that sets up QEMU or Buildx, builds an image or runs a pulling `docker` command; only the steps on the allow-list in [`scripts/ci/docker_mirror_order.py`](https://github.com/plurano/golusoris/blob/main/scripts/ci/docker_mirror_order.py) may run before it, such as the CI scope gate whose result the mirror step reads. The check skips workflows that only `workflow_call` starts; `rebuild-on-base.yml` and `release-go.yml` do not call the mirror yet and still pull from Docker Hub directly (#1632)
 
 ---
+
+### Common tasks
+
+The repository ships a skill or a command for each recurring change, so a coding client and a person follow the same steps.
+
+| Task | Command or skill |
+| :--- | :--- |
+| Add an fx module | `/wire-fx-module` |
+| Add an ogen handler stub | `/scaffold-ogen-handler` |
+| Add a river worker | `/add-river-worker` |
+| Add a database migration | `/add-migration` |
+| Move an app to a newer golusoris | `/bump-golusoris` or `golusoris bump <version>` |
+| See every skill | [`.claude/skills/`](https://github.com/plurano/golusoris/tree/main/.claude/skills) |
+| Change or add a module | Update the module list in `README.md`; for a new top-level package also the layout in the root `AGENTS.md`; give each new package its own `AGENTS.md` |
+| Open a research or hardening pull request | Update the `AGENTS.md` of each touched module, add a short record of the decision or the benchmark, and update the private work state |
+| See every hook | [`.claude/hooks/README.md`](https://github.com/plurano/golusoris/blob/main/.claude/hooks/README.md) |
 
 ## 2.8 Testing standards
 

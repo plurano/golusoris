@@ -506,12 +506,11 @@ rules:
           No positive fixture exists because every mechanism above decides a repository-global
           property -- the lockfile, the pinned digest, the signed attestation -- that no single
           source file can exhibit; stating that is more useful than inventing a fixture that
-          would prove nothing. Two real gaps are recorded instead.
+          would prove nothing. A real gap is recorded instead:
           gap/go-generate-floating-tool.go fetches a codegen tool at @latest from a
           //go:generate line: no gate pins go:generate tool versions.
-          gap/unpinned-action.yml is a workflow step on a mutable tag; Renovate rewrites that
-          shape in .github/workflows/, but nothing FAILS on it, so one introduced by hand
-          between Renovate runs merges unreported. scripts/ci/govulncheck-policy_test.sh
+          The workflow-yaml claim below holds the gap for mutable action tags.
+          scripts/ci/govulncheck-policy_test.sh
           measures the vulnerability path: a clean stream and imported-but-uncalled module or
           package findings pass, while every reachable finding (a GO-2026-6452-shaped Excelize
           trace included), invalid, empty, missing, duplicated or drifted scanner
@@ -519,6 +518,16 @@ rules:
           version drift each fail closed. Mutants of govulncheck.sh that ignore findings,
           skip the trace or configuration check, or count uncalled findings each fail that
           test. The real 31-module sweep reports zero reachable vulnerabilities.
+      - language: workflow-yaml
+        state: partial
+        runner: ci
+        mechanism: >-
+          renovate.json extends helpers:pinGitHubActionDigests with pinDigest enabled, so
+          Renovate rewrites a tag in .github/workflows/ to a commit digest.
+        rationale: >-
+          gap/unpinned-action.yml is a workflow step on a mutable tag. Renovate rewrites that
+          shape, but nothing FAILS on it, so one introduced by hand between Renovate runs
+          merges unreported.
   - id: HISS-12
     title: Secret Leak Prevention
     coverage:
@@ -641,7 +650,7 @@ rules:
   - id: HISS-16
     title: "Canonical AGENTS.md & Server Gates"
     coverage:
-      - language: go
+      - language: markdown
         state: partial
         runner: compile-context
         mechanism: >-
@@ -732,8 +741,8 @@ rules:
           No positive fixture exists because the corpus IS this rule's evidence: the meta-rule
           is satisfied exactly when the claims of the other twenty invariants survive their own fixtures, and a
           file demonstrating "an undeclared mechanism" would be a copy of this catalogue rather
-          than a source file. partial, not enforced, for two measured reasons. First, of the 40
-          claims declared here only 15 are replayed by the verifier; the other 25 name a tool
+          than a source file. partial, not enforced, for two measured reasons. First, of the 41
+          claims declared here only 15 are replayed by the verifier; the other 26 name a tool
           it does not run, so for those it checks the attribution and the rationale carries the
           measurement instead. Second, four claims (HISS-11, HISS-12, HISS-16 and HISS-20
           itself) are backed by a named mechanism and a measured gap but by no positive

@@ -496,6 +496,49 @@ def test_localstack_hold(config: dict[str, object]) -> bool:
     return True
 
 
+ENGINE_PIN_RULE = {
+    "matchDepNames": ["praetor-workflow-engine-pin"],
+    "addLabels": ["hold"],
+    "automerge": False,
+}
+
+
+def engine_pin_hold_valid(config: dict[str, object]) -> bool:
+    """Require one rule that keeps an engine pin bump waiting for its adoption, with no later automerge."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+        return False
+    own = [
+        index
+        for index, rule in enumerate(rules)
+        if {key: value for key, value in rule.items() if key != "description"} == ENGINE_PIN_RULE
+    ]
+    return len(own) == 1 and not any(rule.get("automerge") for rule in rules[own[0] :])
+
+
+def test_engine_pin_hold(config: dict[str, object]) -> bool:
+    """Report an engine pin that can land alone and prove the check refuses each way to allow it."""
+    if not engine_pin_hold_valid(config):
+        print("renovate.json must hold praetor-workflow-engine-pin for the adoption pull request", file=sys.stderr)
+        return False
+    rules = config["packageRules"]
+    others = [rule for rule in rules if rule.get("matchDepNames") != ENGINE_PIN_RULE["matchDepNames"]]
+    weakened = {
+        "rule removed": others,
+        "automerge on": [*others, {**ENGINE_PIN_RULE, "automerge": True}],
+        "label missing": [*others, {**ENGINE_PIN_RULE, "addLabels": []}],
+        "narrowed": [*others, {**ENGINE_PIN_RULE, "matchUpdateTypes": ["major"]}],
+        "later automerge": [*rules, {"matchUpdateTypes": ["digest"], "automerge": True}],
+        "duplicate": [*rules, ENGINE_PIN_RULE],
+    }
+    accepted = [
+        label for label, mutated in weakened.items() if engine_pin_hold_valid({**config, "packageRules": mutated})
+    ]
+    if accepted:
+        print(f"engine pin hold negative control was accepted: {accepted}", file=sys.stderr)
+    return not accepted
+
+
 K8S_HOLD_MODULES = [
     "k8s.io/api",
     "k8s.io/apiextensions-apiserver",
@@ -1736,6 +1779,7 @@ def main() -> int:
         test_negative_controls(config, contents),
         test_core_indirect_rule(config, core_gomod),
         test_localstack_hold(config),
+        test_engine_pin_hold(config),
         test_k8s_hold(config, (ROOT / "go.mod").read_text(encoding="utf-8")),
         test_own_module_rule(config),
         test_own_module_worktree_ignored(),

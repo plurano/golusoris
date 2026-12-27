@@ -318,8 +318,10 @@ jobs:
       # local gate stays cheap; this step is where it runs.
       - name: Run the ClamAV integration suite
         if: matrix.primary && env.CI_GATED != 'skip'
+        shell: bash
         timeout-minutes: 15
         env:
+          GOFLAGS: -mod=readonly
           RYUK_RECONNECTION_TIMEOUT: 30m
         run: |
           set -euo pipefail
@@ -332,7 +334,10 @@ jobs:
           fi
       - name: Run the envtest suite
         if: matrix.primary && env.CI_GATED != 'skip'
+        shell: bash
         timeout-minutes: 15
+        env:
+          GOFLAGS: -mod=readonly
         run: |
           set -euo pipefail
           . tools/tool-versions.env
@@ -355,8 +360,10 @@ jobs:
           fi
       - name: Run the stripe-mock integration suite
         if: matrix.primary && env.CI_GATED != 'skip'
+        shell: bash
         timeout-minutes: 10
         env:
+          GOFLAGS: -mod=readonly
           RYUK_RECONNECTION_TIMEOUT: 30m
         run: |
           set -euo pipefail
@@ -369,8 +376,10 @@ jobs:
           fi
       - name: Run the Bugsink integration suite
         if: matrix.primary && env.CI_GATED != 'skip'
+        shell: bash
         timeout-minutes: 15
         env:
+          GOFLAGS: -mod=readonly
           RYUK_RECONNECTION_TIMEOUT: 30m
         run: |
           set -euo pipefail
