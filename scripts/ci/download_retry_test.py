@@ -69,8 +69,8 @@ class DownloadRetryTests(unittest.TestCase):
     """Exercise transient retry backoff, immediate non-transient refusal, and cleanup."""
 
     def _run_scripted(
-        self, steps: list[bytes | BaseException]
-    ) -> tuple[int, list[float], str, bytes | BaseException]:
+        self, steps: list[bytes | Exception]
+    ) -> tuple[int, list[float], str, bytes | Exception]:
         """Run retry_download against scripted steps and capture calls, sleeps, and stderr."""
         queue = list(steps)
         calls = 0
@@ -82,16 +82,16 @@ class DownloadRetryTests(unittest.TestCase):
             nonlocal calls
             calls += 1
             item = queue.pop(0)
-            if isinstance(item, BaseException):
+            if isinstance(item, Exception):
                 raise item
             return item
 
         with contextlib.redirect_stderr(stderr_buf):
             try:
-                outcome: bytes | BaseException = download_retry.retry_download(
+                outcome: bytes | Exception = download_retry.retry_download(
                     one_attempt, "test-download", sleeps.append
                 )
-            except BaseException as error:
+            except Exception as error:
                 outcome = error
         return calls, sleeps, stderr_buf.getvalue(), outcome
 
@@ -249,7 +249,7 @@ class DownloadRetryTests(unittest.TestCase):
                 )
         cert_err = ssl.SSLCertVerificationError(1, "certificate verify failed")
         dns_err = socket.gaierror(-3, "temporary failure in name resolution")
-        other_cases: tuple[tuple[BaseException, bool], ...] = (
+        other_cases: tuple[tuple[Exception, bool], ...] = (
             (urllib.error.URLError("dns temporary failure"), True),
             (urllib.error.URLError(dns_err), True),
             (urllib.error.URLError(cert_err), False),
@@ -283,7 +283,7 @@ class CompleteBodyDownloadTests(unittest.TestCase):
 
     def _run_sha256(
         self,
-        steps: list[http.client.HTTPResponse | BaseException],
+        steps: list[http.client.HTTPResponse | Exception],
         *,
         limit: int = regenerate.MAX_DIGEST_BYTES,
     ) -> tuple[int, list[float], str, str | Exception]:
@@ -308,7 +308,7 @@ class CompleteBodyDownloadTests(unittest.TestCase):
 
     def _run_preset(
         self,
-        steps: list[http.client.HTTPResponse | BaseException],
+        steps: list[http.client.HTTPResponse | Exception],
         *,
         limit: int = regenerate.MAX_PRESET_BYTES,
     ) -> tuple[int, list[float], str, bytes | Exception]:
@@ -335,7 +335,7 @@ class CompleteBodyDownloadTests(unittest.TestCase):
         self,
         asset: pact_ffi.Asset,
         directory: Path,
-        steps: list[http.client.HTTPResponse | BaseException],
+        steps: list[http.client.HTTPResponse | Exception],
         *,
         limit: int = pact_ffi.MAX_ARCHIVE_BYTES,
     ) -> tuple[int, list[float], str, Path | Exception]:
