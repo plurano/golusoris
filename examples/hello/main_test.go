@@ -93,8 +93,26 @@ func doGet(ctx context.Context, t *testing.T, client *http.Client, url string) (
 	return resp.StatusCode, string(body)
 }
 
-// TestHello starts the shared composition on a free local port, checks GET / and stops via fxtest.
+// TestHello starts the shared composition on a free local port across APP_LOG_LEVEL values.
 func TestHello(t *testing.T) {
+	tests := []struct {
+		name  string
+		level string
+	}{
+		{name: "info", level: "info"},
+		{name: "error", level: "error"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("APP_LOG_LEVEL", tc.level)
+			runHello(t)
+		})
+	}
+}
+
+// runHello starts the shared composition on a free local port, checks GET / and stops via fxtest.
+func runHello(t *testing.T) {
+	t.Helper()
 	prev := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	t.Setenv("APP_HTTP_ADDR", "127.0.0.1:0")
@@ -106,6 +124,8 @@ func TestHello(t *testing.T) {
 		fx.StartTimeout(testTimeout),
 		fx.StopTimeout(testTimeout),
 		fx.Decorate(func(o log.Options) log.Options {
+			// Keep Info enabled so APP_LOG_LEVEL above info does not filter out the listening record.
+			o.Level = slog.LevelInfo
 			o.Output = io.Discard
 			return o
 		}),
