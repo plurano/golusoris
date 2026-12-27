@@ -30,7 +30,7 @@ resolve_scan_root() {
 	(cd "$2" && pwd)
 }
 
-# Excludes non-Kubernetes YAML such as Pulumi stack files that lack resource headers.
+# Excludes non-Kubernetes YAML and deleted paths (1) while letting grep surface read errors (2).
 has_resource_headers() {
 	local path="$1"
 	[[ -f "$path" ]] &&
@@ -38,31 +38,64 @@ has_resource_headers() {
 		grep -Eq '^kind:[[:space:]]*[^[:space:]]+' "$path"
 }
 
-# Selects tracked and non-ignored untracked static manifests while refusing symlinks.
+# Stages NUL-delimited Git file listings to files so process substitution cannot mask Git or sort errors.
+list_static_candidates() {
+	local root="$1"
+	if [[ -z "$work_root" ]]; then
+		trap cleanup_work_dirs EXIT
+		work_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-kubeconform.XXXXXX")"
+	fi
+	local raw_list="$work_root/static-raw.nul"
+	local ls_err="$work_root/static-ls.err"
+	sorted_candidates="$work_root/static-sorted.nul"
+	if ! git -C "$root" ls-files -z --cached --others --exclude-standard -- \
+		'deploy/*.yaml' 'deploy/*.yml' 'deploy/**/*.yaml' 'deploy/**/*.yml' \
+		>"$raw_list" 2>"$ls_err" || [[ -s "$ls_err" ]]; then
+		printf 'failed to list static manifests under %s: %s\n' "$root" "$(<"$ls_err")" >&2
+		return 1
+	fi
+	if ! sort -z -u <"$raw_list" >"$sorted_candidates"; then
+		printf 'failed to sort static manifests under %s\n' "$root" >&2
+		return 1
+	fi
+}
+
+# Appends one readable non-Helm Kubernetes manifest while refusing symlinks and header-probe read errors.
+append_static_manifest() {
+	local root="$1"
+	local relative="$2"
+	case "$relative" in
+	deploy/helm/*) return 0 ;;
+	esac
+	if [[ -L "$root/$relative" ]]; then
+		printf 'kubeconform refuses symlink input: %s\n' "$relative" >&2
+		return 1
+	fi
+	local header_rc=0
+	has_resource_headers "$root/$relative" || header_rc=$?
+	if ((header_rc == 0)); then
+		static_files+=("$relative")
+	elif ((header_rc != 1)); then
+		printf 'kubeconform cannot read manifest: %s\n' "$relative" >&2
+		return 1
+	fi
+}
+
+# Selects tracked and non-ignored untracked static manifests while refusing symlinks and unreadable paths.
 collect_static_manifests() {
 	local root="$1"
 	if [[ ! -d "$root/deploy" || ! -d "$root/deploy/helm" ]]; then
 		printf 'Kubernetes validation requires deploy/ and deploy/helm/: %s\n' "$root" >&2
 		return 1
 	fi
+	local sorted_candidates=""
+	list_static_candidates "$root"
 	local -a candidates=()
-	mapfile -d '' candidates < <(
-		git -C "$root" ls-files -z --cached --others --exclude-standard -- \
-			'deploy/*.yaml' 'deploy/*.yml' 'deploy/**/*.yaml' 'deploy/**/*.yml' | sort -z -u
-	)
+	mapfile -d '' candidates <"$sorted_candidates"
 	static_files=()
 	local relative
 	for relative in ${candidates[@]+"${candidates[@]}"}; do
-		case "$relative" in
-		deploy/helm/*) continue ;;
-		esac
-		if [[ -L "$root/$relative" ]]; then
-			printf 'kubeconform refuses symlink input: %s\n' "$relative" >&2
-			return 1
-		fi
-		if has_resource_headers "$root/$relative"; then
-			static_files+=("$relative")
-		fi
+		append_static_manifest "$root" "$relative"
 	done
 	if ((${#static_files[@]} == 0 || ${#static_files[@]} > 1024)); then
 		printf 'static Kubernetes manifest count outside bound 1..1024: %d\n' \
@@ -143,16 +176,15 @@ collect_crd_groups() {
 verify_schema_tree() {
 	local tree="$1"
 	local commit="$2"
-	local -a git_cmd=(git -C "$tree" --git-dir="$tree/.git" --work-tree="$tree")
+	local -a git_cmd=(git --no-optional-locks -C "$tree" --git-dir="$tree/.git" --work-tree="$tree")
 	local head others
 	if ! head="$(GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" rev-parse --verify HEAD 2>/dev/null)"; then
 		head=none
 	fi
 	if [[ "$head" != "$commit" ]] ||
-		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" update-index -q --refresh >/dev/null 2>&1 ||
-		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" diff-files --quiet >/dev/null 2>&1 ||
+		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" diff --quiet --no-ext-diff --no-textconv --ignore-submodules=none >/dev/null 2>&1 ||
 		! GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" diff-index --cached --quiet HEAD >/dev/null 2>&1 ||
-		! others="$(GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" ls-files -o 2>/dev/null)" ||
+		! others="$(GIT_ALLOW_PROTOCOL=none "${git_cmd[@]}" ls-files -o 2>&1)" ||
 		[[ -n "$others" ]]; then
 		printf 'cached schema tree %s must be clean at %s (HEAD=%s)\n' \
 			"$tree" "$commit" "$head" >&2
@@ -325,8 +357,6 @@ main() {
 	collect_static_manifests "$scan_root"
 	resolve_kubeconform_bin
 
-	work_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-kubeconform.XXXXXX")"
-	trap cleanup_work_dirs EXIT
 	local stage="$work_root/manifests"
 	stage_manifests "$scan_root" "$stage"
 	prepare_schemas "$core_schema_repo" "$crd_schema_repo"

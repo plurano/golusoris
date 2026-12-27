@@ -109,6 +109,35 @@ expect_exit() {
 	fi
 }
 
+# Restores path permissions right after running a command so failed assertions never leave 000 trees.
+expect_exit_with_chmod() {
+	local target_path="$1"
+	local restore_mode="$2"
+	local want_rc="$3"
+	local expected="$4"
+	shift 4
+	local output="" rc=0
+	output="$("$@" 2>&1)" || rc=$?
+	chmod "$restore_mode" "$target_path"
+	if ((rc != want_rc)); then
+		printf 'expected exit %d, got %d for %s: %s\n' "$want_rc" "$rc" "$*" "$output" >&2
+		exit 1
+	fi
+	if [[ "$output" != *"$expected"* ]]; then
+		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
+		exit 1
+	fi
+}
+
+# Reports when uid 0 must skip chmod-based unreadable-path checks because root bypasses mode 000.
+is_root_uid() {
+	if [[ "$(id -u)" -eq 0 ]]; then
+		printf 'skipping %s: uid 0 bypasses mode 000 read restrictions\n' "$1"
+		return 0
+	fi
+	return 1
+}
+
 # Commits fixture trees deterministically without ambient user or GPG configuration.
 commit_fixture() {
 	local root="$1"
@@ -187,6 +216,19 @@ set -euo pipefail
 printf '%s\n' "$*" >>"${FAKE_SLEEP_LOG:?}"
 EOF
 	chmod +x "$fake_bin/sleep"
+
+	local real_sort
+	real_sort="$(command -v sort)"
+	cat >"$fake_bin/sort" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${FAKE_SORT_FAIL:-0}" == 1 ]]; then
+	printf 'deploy/static.yaml\0'
+	exit 2
+fi
+exec '$real_sort' "\$@"
+EOF
+	chmod +x "$fake_bin/sort"
 }
 
 # Appends fault-injection and race-publication branches to the fake Git wrapper script.
@@ -196,7 +238,9 @@ if [[ -n "${FAKE_GIT_RACE_SRC:-}" && "$subcmd" == fetch && -d "$FAKE_GIT_RACE_SR
 	mv "$FAKE_GIT_RACE_SRC" "$FAKE_GIT_RACE_DST"
 fi
 if [[ -n "${FAKE_GIT_FAIL_SUBCMD:-}" && "$subcmd" == "$FAKE_GIT_FAIL_SUBCMD" ]]; then
-	printf 'fatal: synthetic git %s failure\n' "$subcmd" >&2
+	if [[ "${FAKE_GIT_QUIET_FAIL:-0}" != 1 ]]; then
+		printf 'fatal: synthetic git %s failure\n' "$subcmd" >&2
+	fi
 	exit 128
 fi
 if [[ "${FAKE_GIT_MODE:-}" == fetch_then_checkout ]]; then
@@ -251,7 +295,7 @@ fi
 subcmd=""
 for tok in "\$@"; do
 	case "\$tok" in
-	init | config | sparse-checkout | fetch | checkout | rev-parse | status | update-index | diff-files | diff-index | ls-files)
+	init | config | sparse-checkout | fetch | checkout | rev-parse | status | diff | update-index | diff-files | diff-index | ls-files)
 		subcmd="\$tok"
 		break
 		;;
@@ -272,10 +316,11 @@ set -euo pipefail
 . "$CALL_ROOT/scripts/ci/kubeconform.sh"
 work_root="${CALL_WORK_ROOT:-}"
 staged_files=(${CALL_MANIFEST:+"$CALL_MANIFEST"})
+static_files=()
 crd_patterns=()
 validator_cmd=()
 "$@"
-printf '%s\n' ${crd_patterns[@]+"${crd_patterns[@]}"} ${validator_cmd[@]+"${validator_cmd[@]}"}
+printf '%s\n' ${static_files[@]+"${static_files[@]}"} ${crd_patterns[@]+"${crd_patterns[@]}"} ${validator_cmd[@]+"${validator_cmd[@]}"}
 EOF
 	chmod +x "$call"
 	export CALL_ROOT="$repo_root"
@@ -476,6 +521,11 @@ test_schema_preparation() {
 	if ! grep -Fq 'proto=none ' "$warm_git_log" || grep -Fq 'proto=unset ' "$warm_git_log"; then
 		fail_case "verify_schema_tree must enforce GIT_ALLOW_PROTOCOL=none: $(<"$warm_git_log")"
 	fi
+	if grep -Fvq 'args=--no-optional-locks ' "$warm_git_log" ||
+		! grep -Fq 'diff --quiet --no-ext-diff --no-textconv --ignore-submodules=none' "$warm_git_log" ||
+		! grep -Fq 'diff-index --cached --quiet HEAD' "$warm_git_log"; then
+		fail_case "verify_schema_tree must run lockless diff checks: $(<"$warm_git_log")"
+	fi
 
 	expect_exit 1 "$cache_dir/core" "${cached[@]}" KUBERNETES_SCHEMA_COMMIT="$origin_commit" \
 		CRD_SCHEMA_COMMIT="$crd_stub_sha" "$call" prepare_schemas x y
@@ -519,15 +569,54 @@ test_schema_tree_cleanliness() {
 	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
 }
 
+# Verifies shared tree reuse under held index.lock, touched timestamps, mode drift, and unreadable folders.
+test_schema_tree_locks_and_modes() {
+	local -a cached=(env SCHEMA_FETCH_DELAY_SECONDS=0 KUBECONFORM_SCHEMA_DIR="$cache_dir"
+		KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION"
+		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha")
+	local tracked="$cache_dir/crds/unrequested.io/other_v1.json"
+
+	touch -t 202102030405 "$tracked"
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	chmod +x "$tracked"
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	git -C "$cache_dir/crds" checkout -q -- .
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	: >"$cache_dir/core/.git/index.lock"
+	: >"$cache_dir/crds/.git/index.lock"
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+	require_file "$cache_dir/core/.git/index.lock" 'core index.lock untouched'
+	printf '{"tampered":true}\n' >"$tracked"
+	expect_exit 1 'must be clean at' "${cached[@]}" "$call" prepare_schemas x y
+	rm -f "$cache_dir/core/.git/index.lock" "$cache_dir/crds/.git/index.lock"
+	git -C "$cache_dir/crds" checkout -q -- .
+	run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+
+	if ! is_root_uid 'unreadable extra schema folder'; then
+		local extra_locked="$cache_dir/core/extra-locked"
+		mkdir -p "$extra_locked"
+		: >"$extra_locked/hidden.json"
+		chmod 000 "$extra_locked"
+		expect_exit_with_chmod "$extra_locked" 0700 1 'must be clean at' \
+			"${cached[@]}" "$call" prepare_schemas x y
+		rm -rf "$extra_locked"
+		run_quiet "${cached[@]}" "$call" prepare_schemas file:///nonexistent file:///nonexistent
+	fi
+}
+
 # Verifies refusal on Git plumbing errors, unborn repositories without commits, and uninitialized nested folders.
 test_schema_tree_invalid_git() {
 	local -a pins=(SCHEMA_FETCH_DELAY_SECONDS=0 KUBERNETES_SCHEMA_VERSION="$KUBERNETES_SCHEMA_VERSION"
 		KUBERNETES_SCHEMA_COMMIT="$core_stub_sha" CRD_SCHEMA_COMMIT="$crd_stub_sha")
 	local subcmd
-	for subcmd in update-index ls-files; do
+	for subcmd in diff ls-files; do
 		expect_exit 1 'must be clean at' env KUBECONFORM_SCHEMA_DIR="$cache_dir" "${pins[@]}" \
 			PATH="$fake_bin:$PATH" FAKE_GIT_FAIL_SUBCMD="$subcmd" "$call" prepare_schemas x y
 	done
+	expect_exit 1 'must be clean at' env KUBECONFORM_SCHEMA_DIR="$cache_dir" "${pins[@]}" \
+		PATH="$fake_bin:$PATH" FAKE_GIT_FAIL_SUBCMD=ls-files FAKE_GIT_QUIET_FAIL=1 "$call" prepare_schemas x y
 
 	mkdir -p "$core_stub/nested-cache/core"
 	expect_exit 1 'HEAD=none' env KUBECONFORM_SCHEMA_DIR="$core_stub/nested-cache" "${pins[@]}" \
@@ -672,6 +761,76 @@ test_cli_guards() {
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$symlink_root"
 }
 
+# Verifies static manifest filtering, deleted-file skipping, work_root lifecycle, and Git/sort error refusal.
+test_static_manifest_selection() {
+	local skip_root fake_log="$suite_root/fake.log"
+	skip_root="$(new_fixture skip-cases negative/clean-configmap.yaml)"
+	printf 'config:\n  env: dev\n' >"$skip_root/deploy/no-headers.yaml"
+	printf 'apiVersion: v1\n\n' >"$skip_root/deploy/no-kind.yml"
+	cp "$skip_root/deploy/static.yaml" "$skip_root/deploy/deleted.yaml"
+	git -C "$skip_root" add deploy/no-headers.yaml deploy/no-kind.yml deploy/deleted.yaml
+	commit_fixture "$skip_root" 'track headerless and soon-deleted files'
+	rm -f "$skip_root/deploy/deleted.yaml"
+	cp "$skip_root/deploy/static.yaml" "$skip_root/deploy/untracked.yml"
+	assert_eq "$("$call" collect_static_manifests "$skip_root" | tr '\n' ',')" \
+		'deploy/static.yaml,deploy/untracked.yml,' \
+		'headerless and tracked-deleted files skipped while valid manifests remain'
+	assert_eq "$(dir_entries "$TMPDIR")" '' 'direct caller work_root removed on exit'
+
+	local preset_work="$suite_root/preset-work"
+	mkdir -p "$preset_work"
+	assert_eq "$(CALL_WORK_ROOT="$preset_work" "$call" collect_static_manifests "$skip_root" | tr '\n' ',')" \
+		'deploy/static.yaml,deploy/untracked.yml,' 'preset work_root direct call'
+	require_file "$preset_work/static-sorted.nul" 'preset work_root reused'
+	assert_eq "$(dir_entries "$TMPDIR")" '' 'preset work_root creates no extra temp folder'
+
+	expect_exit 1 'fatal: synthetic git ls-files failure' \
+		env PATH="$fake_bin:$PATH" FAKE_GIT_FAIL_SUBCMD=ls-files \
+		FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$skip_root"
+	expect_exit 1 "failed to list static manifests under $skip_root" \
+		env PATH="$fake_bin:$PATH" FAKE_GIT_FAIL_SUBCMD=ls-files FAKE_GIT_QUIET_FAIL=1 \
+		"$call" collect_static_manifests "$skip_root"
+	expect_exit 1 "failed to sort static manifests under $skip_root" \
+		env PATH="$fake_bin:$PATH" FAKE_SORT_FAIL=1 \
+		"$call" collect_static_manifests "$skip_root"
+	assert_eq "$(dir_entries "$TMPDIR")" '' 'failed listing work_root removed on exit'
+}
+
+# Verifies unreadable deploy folders and unreadable tracked manifests fail closed and name the path.
+test_static_manifest_modes() {
+	if is_root_uid 'unreadable static manifest and folder checks'; then
+		return 0
+	fi
+	local fake_log="$suite_root/fake.log"
+
+	local folder_root
+	folder_root="$(new_fixture unreadable-folder negative/clean-configmap.yaml)"
+	mkdir -p "$folder_root/deploy/locked-dir"
+	cp "$folder_root/deploy/static.yaml" "$folder_root/deploy/locked-dir/hidden.yaml"
+	chmod 000 "$folder_root/deploy/locked-dir"
+	expect_exit_with_chmod "$folder_root/deploy/locked-dir" 0700 1 'deploy/locked-dir' \
+		"$call" collect_static_manifests "$folder_root"
+	chmod 000 "$folder_root/deploy/locked-dir"
+	expect_exit_with_chmod "$folder_root/deploy/locked-dir" 0700 1 'deploy/locked-dir' \
+		env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$folder_root"
+
+	local file_root
+	file_root="$(new_fixture unreadable-manifest negative/clean-configmap.yaml)"
+	cp "$file_root/deploy/static.yaml" "$file_root/deploy/locked-manifest.yaml"
+	git -C "$file_root" add deploy/locked-manifest.yaml
+	commit_fixture "$file_root" 'track unreadable manifest next to readable one'
+	chmod 000 "$file_root/deploy/locked-manifest.yaml"
+	expect_exit_with_chmod "$file_root/deploy/locked-manifest.yaml" 0600 1 'deploy/locked-manifest.yaml' \
+		"$call" collect_static_manifests "$file_root"
+	chmod 000 "$file_root/deploy/locked-manifest.yaml"
+	expect_exit_with_chmod "$file_root/deploy/locked-manifest.yaml" 0600 1 'deploy/locked-manifest.yaml' \
+		env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
+		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$file_root"
+	assert_eq "$(dir_entries "$TMPDIR")" '' 'mode-failure work_root removed on exit'
+}
+
 # Populates shared KUBECONFORM_SCHEMA_DIR once and checks required arguments, failure, and drift guards.
 test_shared_schema_contract() {
 	shared_schemas="$suite_root/shared-schemas"
@@ -771,11 +930,14 @@ test_fetch_retries
 test_crd_group_extraction
 test_schema_preparation
 test_schema_tree_cleanliness
+test_schema_tree_locks_and_modes
 test_schema_tree_invalid_git
 test_schema_publish_races
 test_schema_interrupted_fill
 test_validator_cmd
 test_cli_guards
+test_static_manifest_selection
+test_static_manifest_modes
 test_shared_schema_contract
 test_shared_schema_failed_fetch_cleanup
 test_shared_schema_live_cases
