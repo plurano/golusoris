@@ -228,9 +228,10 @@ A maintainer:
 2. On merge, release-please creates `vX.Y.Z` (a draft root release,
    `force-tag-creation: true`, published by `release.yml` after GoReleaser
    fills it) and, when the `core` sub-module changed in that release, creates
-   `core/vX.Y.Z` with the release App token as a draft release
-   (`force-tag-creation: true`, so it does not claim `releases/latest` at
-   creation time), and relabels the PR `autorelease: tagged`.
+   `core/vX.Y.Z` with the release App token as a draft release (`draft: true`
+   keeps it from claiming `releases/latest` at creation time;
+   `force-tag-creation: true` creates the Git tag even though the page is a
+   draft), and relabels the PR `autorelease: tagged`.
 3. Pushing the root `vX.Y.Z` tag triggers two workflows:
    - [`release.yml`](.github/workflows/release.yml) — calls reusable
      [`release-build.yml`](.github/workflows/release-build.yml) which builds,

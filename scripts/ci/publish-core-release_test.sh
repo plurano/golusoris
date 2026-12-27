@@ -50,6 +50,12 @@ ambiguous)
 		"$STUB_REMOTE_SHA" "$4" \
 		"$STUB_TAG_OBJ_SHA" "$4"
 	;;
+duplicate-peeled)
+	printf '%s\t%s\n%s\t%s\n%s\t%s\n' \
+		"$STUB_TAG_OBJ_SHA" "$4" \
+		"$STUB_REMOTE_SHA" "$5" \
+		"$STUB_REMOTE_SHA" "$5"
+	;;
 *)
 	printf 'unknown STUB_GIT_MODE: %s\n' "${STUB_GIT_MODE:-}" >&2
 	exit 64
@@ -74,7 +80,7 @@ printf 'hint: unrelated notice\n' >&2
 if [[ "${1:-}" == "release" && "${2:-}" == "view" ]]; then
 	if [[ "$*" == *"tagName,isDraft,isImmutable"* ]]; then
 		printf '%s\n' "$STUB_READBACK"
-		exit 0
+		exit "${STUB_READBACK_RC:-0}"
 	fi
 	count=0
 	if [[ -f "$STUB_VIEW_COUNTER" ]]; then
@@ -115,23 +121,28 @@ reset_case() {
 }
 
 # run_publisher invokes publish-core-release.sh with stubbed git and gh first on PATH.
-run_publisher() {
-	PATH="$stub_bin:$PATH" \
-		STUB_CALL_LOG="$call_log" \
-		STUB_VIEW_COUNTER="$view_counter" \
-		STUB_TAG_OBJ_SHA="$tag_obj_sha" \
-		STUB_REMOTE_SHA="${STUB_REMOTE_SHA:-$good_sha}" \
-		STUB_GIT_MODE="${STUB_GIT_MODE:-peeled}" \
-		STUB_MISSING_TRIES="${STUB_MISSING_TRIES:-0}" \
-		STUB_INITIAL_STATE="${STUB_INITIAL_STATE:-$'core/v0.14.1\ttrue'}" \
-		STUB_READBACK="${STUB_READBACK:-$'core/v0.14.1\tfalse\ttrue'}" \
-		STUB_LATEST_TAG="${STUB_LATEST_TAG:-v0.22.2}" \
-		STUB_LATEST_RC="${STUB_LATEST_RC:-0}" \
-		STUB_LATEST_ERR="${STUB_LATEST_ERR:-}" \
-		GITHUB_REPOSITORY="$repo_slug" \
-		POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-0}" \
-		bash "$script" "$@"
-}
+run_publisher() (
+	export PATH="$stub_bin:$PATH"
+	export STUB_CALL_LOG="$call_log"
+	export STUB_VIEW_COUNTER="$view_counter"
+	export STUB_TAG_OBJ_SHA="$tag_obj_sha"
+	export STUB_REMOTE_SHA="${STUB_REMOTE_SHA:-$good_sha}"
+	export STUB_GIT_MODE="${STUB_GIT_MODE:-peeled}"
+	export STUB_MISSING_TRIES="${STUB_MISSING_TRIES:-0}"
+	export STUB_INITIAL_STATE="${STUB_INITIAL_STATE:-$'core/v0.14.1\ttrue'}"
+	export STUB_READBACK="${STUB_READBACK:-$'core/v0.14.1\tfalse\ttrue'}"
+	export STUB_READBACK_RC="${STUB_READBACK_RC:-0}"
+	export STUB_LATEST_TAG="${STUB_LATEST_TAG-v0.22.2}"
+	export STUB_LATEST_RC="${STUB_LATEST_RC:-0}"
+	export STUB_LATEST_ERR="${STUB_LATEST_ERR:-}"
+	export POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-0}"
+	if [[ "${STUB_UNSET_REPO:-0}" == "1" ]]; then
+		unset GITHUB_REPOSITORY
+	else
+		export GITHUB_REPOSITORY="$repo_slug"
+	fi
+	bash "$script" "$@"
+)
 
 # assert_calls compares recorded git and gh invocations against stdin line for line.
 assert_calls() {
@@ -268,12 +279,18 @@ STUB_GIT_MODE=missing \
 	run_publisher 'core/v0.14.1' "$good_sha"
 expected_ls_remote 'core/v0.14.1' | assert_calls 'missing tag'
 
-# Boundary: ambiguous remote tag.
+# Boundary: ambiguous remote tag (duplicate direct ref and duplicate peeled ref).
 reset_case
 STUB_GIT_MODE=ambiguous \
 	expect_run 'ambiguous tag' 1 'remote identity is ambiguous' \
 	run_publisher 'core/v0.14.1' "$good_sha"
 expected_ls_remote 'core/v0.14.1' | assert_calls 'ambiguous tag'
+
+reset_case
+STUB_GIT_MODE=duplicate-peeled \
+	expect_run 'duplicate peeled tag' 1 'remote identity is ambiguous' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+expected_ls_remote 'core/v0.14.1' | assert_calls 'duplicate peeled tag'
 
 # 7. Root tag refused.
 reset_case
@@ -305,15 +322,88 @@ expect_run 'bad commit sha' 1 'expected commit SHA is invalid' \
 assert_calls 'bad commit sha' </dev/null
 
 reset_case
+POLL_ATTEMPTS=0 expect_run 'poll attempts under bound' 1 'POLL_ATTEMPTS must be an integer between 1 and 10' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll attempts under bound' </dev/null
+
+reset_case
+POLL_ATTEMPTS='1+1' expect_run 'poll attempts non-integer' 1 'POLL_ATTEMPTS must be an integer between 1 and 10' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll attempts non-integer' </dev/null
+
+reset_case
 POLL_ATTEMPTS=11 expect_run 'poll attempts over bound' 1 'POLL_ATTEMPTS must be an integer between 1 and 10' \
 	run_publisher 'core/v0.14.1' "$good_sha"
 assert_calls 'poll attempts over bound' </dev/null
 
 reset_case
+POLL_ATTEMPTS=1 expect_run 'poll attempts lower bound' 0 '' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'poll attempts lower bound'
+
+reset_case
+POLL_INTERVAL_SECONDS=-1 expect_run 'poll interval negative' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll interval negative' </dev/null
+
+reset_case
+POLL_INTERVAL_SECONDS='1+1' expect_run 'poll interval non-integer' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll interval non-integer' </dev/null
+
+reset_case
+POLL_INTERVAL_SECONDS=61 expect_run 'poll interval over bound' 1 'POLL_INTERVAL_SECONDS must be an integer between 0 and 60' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'poll interval over bound' </dev/null
+
+reset_case
+POLL_INTERVAL_SECONDS=60 expect_run 'poll interval upper bound' 0 '' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'poll interval upper bound'
+
+reset_case
+STUB_UNSET_REPO=1 expect_run 'unset GITHUB_REPOSITORY' 1 'GITHUB_REPOSITORY is required' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+assert_calls 'unset GITHUB_REPOSITORY' </dev/null
+
+reset_case
 expect_run 'missing arguments' 1 'usage:' run_publisher 'core/v0.14.1'
 assert_calls 'missing arguments' </dev/null
 
-# 9. Read-back still draft (and read-back not immutable).
+# 9. Read-back command fails, wrong tagName, still draft, or not immutable.
+reset_case
+STUB_READBACK_RC=1 \
+	expect_run 'read-back command failure' 1 'failed to read back release' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+} | assert_calls 'read-back command failure'
+
+reset_case
+STUB_READBACK=$'core/v0.14.0\tfalse\ttrue' \
+	expect_run 'read-back wrong tag' 1 'read-back mismatch' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+} | assert_calls 'read-back wrong tag'
 reset_case
 STUB_READBACK=$'core/v0.14.1\ttrue\ttrue' \
 	expect_run 'read-back still draft' 1 'read-back mismatch' \
@@ -337,6 +427,30 @@ STUB_READBACK=$'core/v0.14.1\tfalse\tfalse' \
 } | assert_calls 'read-back not immutable'
 
 # 10. releases/latest names a core tag (and a failed or empty read).
+reset_case
+STUB_LATEST_TAG='' \
+	expect_run 'latest empty tag_name' 1 'returned an empty tag_name' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'latest empty tag_name'
+
+reset_case
+STUB_LATEST_TAG='null' \
+	expect_run 'latest null tag_name' 1 'returned an empty tag_name' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_latest_api
+} | assert_calls 'latest null tag_name'
+
 reset_case
 STUB_LATEST_TAG='core/v0.14.1' \
 	expect_run 'latest is core tag' 1 'releases/latest names core tag core/v0.14.1' \

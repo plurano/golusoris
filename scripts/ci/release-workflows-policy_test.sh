@@ -197,22 +197,42 @@ check_release_caller() {
 	fi
 }
 
-core_release_caller_check="$(
-	cat <<'PY'
+core_release_caller_check="$suite_root/core-release-caller-check.py"
+readonly core_release_caller_check
+cat >"$core_release_caller_check" <<'PY'
 import re
 import sys
 
 MAX_LINES = 20000
+KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
+EXPECTED_SECTIONS = ("", "name: release", "on:", "permissions:", "concurrency:", "jobs:")
+EXPECTED_CORE_PROPS = {
+    "name": "Publish core release",
+    "if": "${{ startsWith(github.ref_name, 'core/v') }}",
+    "runs-on": "ubuntu-26.04",
+    "timeout-minutes": "10",
+}
+EXPECTED_PUBLISH_PROPS = {
+    "name": "Publish verified immutable core release",
+    "shell": "bash",
+    "run": 'bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA"',
+}
+EXPECTED_PUBLISH_ENV = {
+    "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+    "RELEASE_TAG": "${{ github.ref_name }}",
+    "SOURCE_SHA": "${{ github.sha }}",
+}
 
 
 def fail(message):
+    """Exit non-zero with policy failure message and workflow path."""
     sys.exit(f"{message}: {sys.argv[1]}")
 
 
-def read_jobs(path):
-    jobs = {}
-    in_jobs = False
-    current = None
+def read_sections(path):
+    """Read top-level workflow sections as {header: [(indent, line), ...]}."""
+    sections = {"": []}
+    current = ""
     with open(path, encoding="utf-8") as handle:
         for index, raw in enumerate(handle):
             if index >= MAX_LINES:
@@ -223,148 +243,296 @@ def read_jobs(path):
             indent = len(raw) - len(stripped)
             line = stripped.partition(" #")[0].rstrip()
             if indent == 0:
-                in_jobs = line == "jobs:"
-                current = None
-            elif in_jobs and indent == 2 and line.endswith(":"):
-                current = line[:-1]
-                jobs[current] = []
-            elif in_jobs and indent > 2 and current is not None:
-                jobs[current].append((indent, line))
+                if line in sections:
+                    fail(f"duplicate top-level section {line}")
+                current = line
+                sections[current] = []
+            else:
+                sections[current].append((indent, line))
+    return sections
+
+
+def check_workflow_level(sections):
+    """Refuse workflow-level env, defaults, or write permissions, which every job inherits."""
+    for header in sections:
+        if header not in EXPECTED_SECTIONS:
+            fail(f"release caller has unexpected top-level section {header}")
+    if sections.get("permissions:") != [(2, "contents: read")]:
+        fail("release caller permissions must be only contents: read")
+
+
+def check_on_triggers(on_lines):
+    """Require on to hold only push.tags with exact v*.*.* and core/v*.*.* patterns."""
+    if on_lines is None:
+        fail("release caller lacks on trigger block")
+    state = "on"
+    tags = []
+    for indent, line in on_lines:
+        if (indent, state, line) == (2, "on", "push:"):
+            state = "push"
+        elif (indent, state, line) == (4, "push", "tags:"):
+            state = "tags"
+        elif indent == 6 and state == "tags" and line.startswith("- "):
+            tags.append(re.sub(r"^(['\"])(.*)\1$", r"\2", line[2:].strip()))
+        else:
+            fail(f"release caller on has unexpected trigger line: {line}")
+    if sorted(tags) != ["core/v*.*.*", "v*.*.*"]:
+        fail(f"release caller on.push.tags must be v*.*.* and core/v*.*.*, got {tags}")
+
+
+def parse_jobs_block(lines):
+    """Split jobs section lines into {job_name: [(indent, line), ...]}."""
+    jobs = {}
+    current = None
+    for indent, line in lines:
+        if indent == 2 and line.endswith(":"):
+            current = line[:-1]
+            if current in jobs:
+                fail(f"duplicate job {current}")
+            jobs[current] = []
+        elif indent > 2 and current is not None:
+            jobs[current].append((indent, line))
+        else:
+            fail(f"unexpected jobs line: {line}")
     return jobs
 
 
 def parse_job(lines):
+    """Parse non-publish-core job keys, permissions map, and step-level lines."""
     props = {}
-    maps = {}
-    lists = {}
+    permissions = {}
     steps = []
-    in_steps = False
-    section = None
+    mode = ""
     for indent, line in lines:
         if indent == 4:
-            in_steps = line == "steps:"
             key, _, val = line.partition(":")
-            val = val.lstrip()
-            props[key] = val
-            section = key if not val and not in_steps else None
-            if section:
-                maps[section] = {}
-                lists[section] = []
-        elif in_steps:
-            if indent == 6 and line.startswith("- "):
-                steps.append([(8, line[2:].lstrip())])
-            elif indent > 6 and steps:
-                steps[-1].append((indent, line))
-        elif section and indent == 6:
-            if line.startswith("- "):
-                lists[section].append(line[2:].strip())
-            else:
-                k, _, v = line.partition(":")
-                maps[section][k.strip()] = v.strip()
-    return props, maps, lists, steps
+            props[key] = val.lstrip()
+            mode = key
+        elif mode == "steps" and indent == 6:
+            steps.append([line.removeprefix("-").lstrip()])
+        elif mode == "steps" and indent == 8:
+            steps[-1].append(line)
+        elif mode == "permissions":
+            k, _, v = line.partition(":")
+            permissions[k.strip()] = v.strip()
+    return props, permissions, steps
 
 
-def parse_needs(props, lists):
-    raw = props.get("needs", "")
-    if raw.startswith("[") and raw.endswith("]"):
-        return [item.strip() for item in raw[1:-1].split(",") if item.strip()]
-    if raw:
-        return [raw.strip()]
-    return lists.get("needs", [])
+def check_gate_job(jobs, job_name):
+    """Require gate job to exist without if or continue-on-error at job or step level."""
+    lines = jobs.get(job_name)
+    if lines is None:
+        fail(f"release caller lacks {job_name} job")
+    props, _, steps = parse_job(lines)
+    for forbidden in ("if", "continue-on-error"):
+        if forbidden in props:
+            fail(f"{job_name} must run for core tags without {forbidden}")
+    for step in steps:
+        step_keys = {sline.partition(":")[0].strip() for sline in step}
+        for forbidden in ("if", "continue-on-error"):
+            if forbidden in step_keys:
+                fail(f"{job_name} step must run for core tags without {forbidden}")
+    return steps
 
 
-def unwrap_if(expr):
-    expr = expr.strip()
-    if expr.startswith("${{") and expr.endswith("}}"):
-        return expr[3:-2].strip()
-    return expr
+def parse_kv(scope, line, seen):
+    """Parse 'key: value' inside scope, refusing malformed lines or duplicate keys."""
+    key, sep, val = line.partition(":")
+    if not sep or not KEY_RE.fullmatch(key):
+        fail(f"{scope} has unrecognized line: {line}")
+    if key in seen:
+        fail(f"{scope} has duplicate key {key}")
+    seen.add(key)
+    return key, val.lstrip(" ")
 
 
-jobs = read_jobs(sys.argv[1])
-green = jobs.get("require-green-ci")
-if green is None:
-    fail("release caller lacks require-green-ci job")
-green_props, _, _, _ = parse_job(green)
-if "if" in green_props:
-    fail("require-green-ci must run for core tags")
+def start_job_entry(props, maps, key, val):
+    """Record one indent-4 publish-core entry and return active child mode."""
+    if val:
+        props[key] = val
+        return None, set()
+    if key == "steps":
+        return "steps", set()
+    maps[key] = {}
+    return key, set()
 
-rb = jobs.get("release-build")
-if rb is None:
-    fail("release caller lacks release-build job")
-rb_props, _, _, _ = parse_job(rb)
-rb_if = unwrap_if(rb_props.get("if", ""))
-rb_terms = [term.strip() for term in rb_if.split("&&")]
-if "||" in rb_if or "startsWith(github.ref_name, 'v')" not in rb_terms:
-    fail("release-build can run for a core tag")
 
-core = jobs.get("publish-core")
-if core is None:
-    fail("release caller lacks core publish job")
-core_props, core_maps, core_lists, core_steps = parse_job(core)
-core_if = unwrap_if(core_props.get("if", ""))
-if core_if != "startsWith(github.ref_name, 'core/v')":
-    fail("release caller lacks core publish job")
+def append_step_line(raw_steps, indent, line):
+    """Collect one line inside publish-core steps, refusing lines before the first step."""
+    if indent == 6 and line.startswith("- "):
+        raw_steps.append([(8, line[2:])])
+    elif raw_steps:
+        raw_steps[-1].append((indent, line))
+    else:
+        fail(f"publish-core steps has unrecognized line: {line}")
 
-needs = parse_needs(core_props, core_lists)
-if "require-green-ci" not in needs:
-    fail("publish-core lacks require-green-ci need")
-if "depth-evidence" not in needs:
-    fail("publish-core lacks depth-evidence need")
 
-if core_maps.get("permissions") != {"contents": "write"}:
-    fail("publish-core permissions must be only contents: write")
-for other_name, other_lines in jobs.items():
-    if other_name in ("release-build", "publish-core"):
-        continue
-    _, other_maps, _, _ = parse_job(other_lines)
-    if other_maps.get("permissions", {}).get("contents") == "write":
-        fail(f"unexpected contents: write on {other_name}")
-
-timeout = core_props.get("timeout-minutes", "")
-if not re.fullmatch(r"[1-9][0-9]*", timeout):
-    fail("publish-core lacks timeout-minutes")
-
-depth_checkout = None
-for step in parse_job(jobs.get("depth-evidence", []))[3]:
-    for _, sline in step:
-        if sline.startswith("uses: actions/checkout@"):
-            depth_checkout = sline.partition("uses:")[2].strip()
-if not depth_checkout or not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", depth_checkout):
-    fail("depth-evidence lacks commit-pinned checkout")
-
-has_checkout = False
-has_publish = False
-for step in core_steps:
-    step_dict = {}
-    with_dict = {}
-    in_with = False
-    for indent, sline in step:
+def parse_strict_step(index, raw_lines):
+    """Parse one publish-core step [(indent, line), ...] into (props, maps)."""
+    scope = f"publish-core step {index}"
+    seen = set()
+    props = {}
+    maps = {}
+    submap = None
+    subseen = set()
+    for indent, line in raw_lines:
         if indent == 8:
-            in_with = sline == "with:"
-            k, _, v = sline.partition(":")
-            step_dict[k.strip()] = v.strip()
-        elif in_with and indent == 10:
-            k, _, v = sline.partition(":")
-            with_dict[k.strip()] = v.strip()
-    if step_dict.get("uses") == depth_checkout:
-        if with_dict.get("ref") != "${{ github.sha }}":
-            fail("publish-core checkout must bind ref to github.sha")
-        if with_dict.get("persist-credentials") != "false":
-            fail("publish-core checkout must set persist-credentials: false")
-        has_checkout = True
-    if "scripts/ci/publish-core-release.sh" in "\n".join(s for _, s in step):
-        has_publish = True
-if not has_checkout:
-    fail("publish-core lacks pinned checkout step")
-if not has_publish:
-    fail("release caller lacks core publish job")
+            key, val = parse_kv(scope, line, seen)
+            if val:
+                props[key] = val
+                submap = None
+            else:
+                maps[key] = {}
+                submap = key
+                subseen = set()
+        elif indent == 10 and submap is not None:
+            k, v = parse_kv(f"{scope} {submap}", line, subseen)
+            maps[submap][k] = v
+        else:
+            fail(f"{scope} has unrecognized line: {line}")
+    return props, maps
+
+
+def parse_strict_job(lines):
+    """Parse publish-core lines strictly into (props, maps, steps)."""
+    seen = set()
+    props = {}
+    maps = {}
+    mode = None
+    subseen = set()
+    raw_steps = []
+    for indent, line in lines:
+        if indent == 4:
+            key, val = parse_kv("publish-core", line, seen)
+            mode, subseen = start_job_entry(props, maps, key, val)
+        elif mode == "steps":
+            append_step_line(raw_steps, indent, line)
+        elif mode is not None and indent == 6:
+            k, v = parse_kv(f"publish-core {mode}", line, subseen)
+            maps[mode][k] = v
+        else:
+            fail(f"publish-core has unrecognized line: {line}")
+    steps = [parse_strict_step(i + 1, s) for i, s in enumerate(raw_steps)]
+    return props, maps, steps
+
+
+def require_exact_keys(scope, actual, expected_keys):
+    """Refuse any missing or unexpected key in actual relative to expected_keys."""
+    for key in expected_keys:
+        if key not in actual:
+            fail(f"{scope} missing key {key}")
+    for key in actual:
+        if key not in expected_keys:
+            fail(f"{scope} has unexpected key {key}")
+
+
+def require_exact_map(scope, actual, expected):
+    """Refuse any missing, unexpected, or changed key-value entry in actual."""
+    for key, want in expected.items():
+        if key not in actual:
+            fail(f"missing key {key}: {scope} must set {key}: {want}")
+    for key in actual:
+        if key not in expected:
+            fail(f"{scope} has unexpected key {key}")
+    for key, want in expected.items():
+        if actual[key] != want:
+            fail(f"changed key {key}: {scope} must set {key}: {want}, got {actual[key]}")
+
+
+def check_core_needs(raw):
+    """Require publish-core needs to name exact jobs require-green-ci and depth-evidence."""
+    if not (raw.startswith("[") and raw.endswith("]")):
+        fail("publish-core needs must be a bracketed job list")
+    needs = [item.strip() for item in raw[1:-1].split(",")]
+    if "require-green-ci" not in needs:
+        fail("publish-core lacks require-green-ci need")
+    if "depth-evidence" not in needs:
+        fail("publish-core lacks depth-evidence need")
+    if len(needs) != 2:
+        extra = next((n for n in needs if n not in ("require-green-ci", "depth-evidence")), needs[0])
+        fail(f"publish-core has unexpected need {extra}")
+
+
+def check_publish_core(core_lines, depth_checkout):
+    """Verify publish-core job keys, needs, permissions, and exact two-step allow-list."""
+    core_props, core_maps, core_steps = parse_strict_job(core_lines)
+    if "needs" not in core_props:
+        fail("publish-core missing key needs")
+    scalar_props = dict(core_props)
+    check_core_needs(scalar_props.pop("needs"))
+    require_exact_map("publish-core", scalar_props, EXPECTED_CORE_PROPS)
+    require_exact_keys("publish-core", core_maps, ("permissions",))
+    require_exact_map("publish-core permissions", core_maps["permissions"], {"contents": "write"})
+    if len(core_steps) != 2:
+        fail(f"publish-core must have 2 steps, got {len(core_steps)}")
+    checkout_props, checkout_maps = core_steps[0]
+    require_exact_map("publish-core checkout", checkout_props, {"uses": depth_checkout})
+    require_exact_keys("publish-core checkout", checkout_maps, ("with",))
+    require_exact_map(
+        "publish-core checkout",
+        checkout_maps["with"],
+        {"ref": "${{ github.sha }}", "persist-credentials": "false"},
+    )
+    publish_props, publish_maps = core_steps[1]
+    require_exact_map("publish-core publish step", publish_props, EXPECTED_PUBLISH_PROPS)
+    require_exact_keys("publish-core publish step", publish_maps, ("env",))
+    require_exact_map("publish-core publish env", publish_maps["env"], EXPECTED_PUBLISH_ENV)
+
+
+def check_release_build_and_permissions(jobs):
+    """Require release-build root-tag guard and forbid contents: write on non-publishers."""
+    rb = jobs.get("release-build")
+    if rb is None:
+        fail("release caller lacks release-build job")
+    rb_props, _, _ = parse_job(rb)
+    rb_if = rb_props.get("if", "").strip().removeprefix("${{").removesuffix("}}").strip()
+    rb_terms = [term.strip() for term in rb_if.split("&&")]
+    if "||" in rb_if or "startsWith(github.ref_name, 'v')" not in rb_terms:
+        fail("release-build can run for a core tag")
+    for other_name, other_lines in jobs.items():
+        if other_name in ("release-build", "publish-core"):
+            continue
+        other_props, other_perms, _ = parse_job(other_lines)
+        if other_props.get("permissions"):
+            fail(f"{other_name} permissions must be a block map")
+        if other_perms.get("contents") == "write":
+            fail(f"unexpected contents: write on {other_name}")
+
+
+def find_depth_checkout(depth_steps):
+    """Extract and verify the 40-hex commit-pinned checkout reference from depth-evidence."""
+    depth_checkout = ""
+    for step in depth_steps:
+        for sline in step:
+            if sline.startswith("uses: actions/checkout@"):
+                depth_checkout = sline.partition("uses:")[2].strip()
+    if not re.fullmatch(r"actions/checkout@[0-9a-f]{40}", depth_checkout):
+        fail("depth-evidence lacks commit-pinned checkout")
+    return depth_checkout
+
+
+def main():
+    """Verify release.yml trigger, gate jobs, release-build guard, and publish-core allow-list."""
+    sections = read_sections(sys.argv[1])
+    check_on_triggers(sections.get("on:"))
+    check_workflow_level(sections)
+    jobs = parse_jobs_block(sections.get("jobs:", []))
+    check_gate_job(jobs, "require-green-ci")
+    depth_steps = check_gate_job(jobs, "depth-evidence")
+    check_release_build_and_permissions(jobs)
+    depth_checkout = find_depth_checkout(depth_steps)
+    core = jobs.get("publish-core")
+    if core is None:
+        fail("release caller lacks core publish job")
+    check_publish_core(core, depth_checkout)
+
+
+main()
 PY
-)"
-readonly core_release_caller_check
 
 # check_core_release_caller verifies that release.yml gates and publishes core tags while isolating release-build to root tags.
 check_core_release_caller() {
-	python3 -B -c "$core_release_caller_check" "$1"
+	python3 -B "$core_release_caller_check" "$1"
 }
 
 check_isolated_release_build() {
@@ -873,10 +1041,232 @@ awk '/^  require-green-ci:$/ { print; print "    if: ${{ startsWith(github.ref_n
 expect_failure 'require-green-ci must run for core tags' check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^      contents: write$/ { print; print "      id-token: write"; next } { print }' \
 	"$release" >"$negative_core"
-expect_failure 'publish-core permissions must be only contents: write' check_core_release_caller "$negative_core"
+expect_failure 'publish-core permissions has unexpected key id-token' check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /persist-credentials: false/ { next } { print }' \
 	"$release" >"$negative_core"
 expect_failure 'publish-core checkout must set persist-credentials: false' check_core_release_caller "$negative_core"
+
+# rewrite_workflow_fixture writes a regex-mutated copy of src workflow to dst.
+rewrite_workflow_fixture() {
+	local src_path="$1"
+	local dst_path="$2"
+	shift 2
+	python3 -B -c 'import re
+import sys
+from itertools import islice
+
+MAX_LINES = 20000
+with open(sys.argv[1], encoding="utf-8") as src:
+    lines = list(islice(src, MAX_LINES + 1))
+if len(lines) > MAX_LINES:
+    sys.exit(f"fixture source exceeds {MAX_LINES} lines: {sys.argv[1]}")
+workflow = "".join(lines)
+for pattern, replacement in zip(sys.argv[3::2], sys.argv[4::2], strict=True):
+    workflow, count = re.subn(pattern, replacement, workflow, flags=re.MULTILINE)
+    if count != 1:
+        sys.exit(f"fixture expected one match for {pattern!r}, found {count}")
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write(workflow)' "$src_path" "$dst_path" "$@"
+}
+
+# refuse_core_caller_change mutates release.yml and asserts check_core_release_caller fails with reason.
+refuse_core_caller_change() {
+	local reason="$1"
+	shift
+	rewrite_workflow_fixture "$release" "$negative_core" "$@"
+	expect_failure "$reason" check_core_release_caller "$negative_core"
+}
+
+refuse_core_caller_change 'release caller lacks on trigger block' '^on:$' 'on: [push]'
+refuse_core_caller_change 'duplicate top-level section on:' '^on:$' \
+	"on:\n  workflow_dispatch:\non:"
+refuse_core_caller_change 'release caller on has unexpected trigger line: push:' \
+	'^  push:$' '    push:'
+refuse_core_caller_change 'release caller on has unexpected trigger line: push:' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n  push:"
+refuse_core_caller_change 'release caller on has unexpected trigger line: workflow_dispatch:' \
+	'^on:$' "on:\n  workflow_dispatch:"
+refuse_core_caller_change 'release caller on has unexpected trigger line: tags:' \
+	'^    tags:$' '  tags:'
+refuse_core_caller_change 'release caller on has unexpected trigger line: tags:' \
+	"^      - 'v\\*\\.\\*\\.\\*'$" "      - 'v*.*.*'\n    tags:"
+refuse_core_caller_change 'release caller on has unexpected trigger line: branches:' \
+	'^  push:$' "  push:\n    branches:"
+refuse_core_caller_change 'release caller on has unexpected trigger line' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "        - 'core/v*.*.*'"
+refuse_core_caller_change 'release caller on has unexpected trigger line' \
+	'^    tags:\n' ''
+refuse_core_caller_change 'release caller on has unexpected trigger line' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      tag: 'core/v*.*.*'"
+refuse_core_caller_change 'release caller on.push.tags must be v*.*.* and core/v*.*.*' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'\n" ''
+refuse_core_caller_change 'release caller on.push.tags must be v*.*.* and core/v*.*.*' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n      - 'other/v*.*.*'"
+
+python3 -B -c 'import sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    body = src.read()
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write("# line\n" * 20001 + body)' "$release" "$negative_core"
+expect_failure 'release workflow exceeds 20000 lines' check_core_release_caller "$negative_core"
+refuse_core_caller_change 'unexpected jobs line: stray: true' \
+	'^jobs:$' "jobs:\n    stray: true"
+refuse_core_caller_change 'unexpected jobs line: extra-job: {}' \
+	'^  require-green-ci:$' "  require-green-ci:\n  extra-job: {}"
+refuse_core_caller_change 'duplicate job publish-core' \
+	'^  publish-core:$' "  publish-core:\n    runs-on: self-hosted\n  publish-core:"
+awk '/^  require-green-ci:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$release" >"$negative_core"
+expect_failure 'release caller lacks require-green-ci job' check_core_release_caller "$negative_core"
+awk '/^  depth-evidence:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$release" >"$negative_core"
+expect_failure 'release caller lacks depth-evidence job' check_core_release_caller "$negative_core"
+awk '/^  release-build:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$release" >"$negative_core"
+expect_failure 'release caller lacks release-build job' check_core_release_caller "$negative_core"
+refuse_core_caller_change 'require-green-ci must run for core tags without continue-on-error' \
+	'^  require-green-ci:$' "  require-green-ci:\n    continue-on-error: true"
+refuse_core_caller_change 'depth-evidence must run for core tags without if' \
+	'^  depth-evidence:$' "  depth-evidence:\n    if: \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'depth-evidence must run for core tags without continue-on-error' \
+	'^  depth-evidence:$' "  depth-evidence:\n    continue-on-error: true"
+refuse_core_caller_change 'depth-evidence step must run for core tags without if' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	"      - name: Require e2e, upgrade and dogfood evidence for the released range\n        if: \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'depth-evidence step must run for core tags without continue-on-error' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	"      - name: Require e2e, upgrade and dogfood evidence for the released range\n        continue-on-error: true"
+refuse_core_caller_change 'release-build can run for a core tag' \
+	"^(    if: \\$\\{\\{ !cancelled\\(\\) && startsWith\\(github\\.ref_name, 'v'\\)[^\\n]*)\\}\\}$" \
+	'\1 || true }}'
+refuse_core_caller_change 'unexpected contents: write on apidiff' \
+	'^(  apidiff:\n(?:    .*\n)*?      contents:) read$' '\1 write'
+refuse_core_caller_change 'apidiff permissions must be a block map' \
+	'^(  apidiff:\n(?:    .*\n)*?    permissions:)\n      contents: read$' '\1 write-all'
+refuse_core_caller_change 'release caller has unexpected top-level section env:' \
+	'^jobs:$' 'env:\n  BASH_ENV: ./hook\n\njobs:'
+refuse_core_caller_change 'release caller has unexpected top-level section defaults:' \
+	'^jobs:$' 'defaults:\n  run:\n    shell: sh\n\njobs:'
+refuse_core_caller_change 'release caller permissions must be only contents: read' \
+	'^  contents: read$' '  contents: write'
+refuse_core_caller_change 'release caller has unexpected top-level section permissions: write-all' \
+	'^permissions:\n  contents: read$' 'permissions: write-all'
+refuse_core_caller_change 'depth-evidence lacks commit-pinned checkout' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v7)$' \
+	'\1v7\2'
+
+refuse_core_caller_change 'publish-core step 2 has unrecognized line: bareword' \
+	'^      - name: Publish verified immutable core release$' \
+	"      - name: Publish verified immutable core release\n        bareword"
+refuse_core_caller_change 'publish-core step 2 has unrecognized line: bad key: 1' \
+	'^      - name: Publish verified immutable core release$' \
+	"      - name: Publish verified immutable core release\n        bad key: 1"
+refuse_core_caller_change 'publish-core step 2 has duplicate key run' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh .*)$' \
+	'        run: echo bad\n\1'
+refuse_core_caller_change 'publish-core steps has unrecognized line: uses: extra' \
+	'^(  publish-core:\n(?:    .*\n)*?    steps:)$' '\1\n      uses: extra'
+refuse_core_caller_change 'publish-core step 1 has unrecognized line: - name: Publish verified immutable core release' \
+	'^      (- name: Publish verified immutable core release)$' '        \1'
+refuse_core_caller_change 'publish-core step 2 has unrecognized line: SOURCE_SHA:' \
+	'^(          SOURCE_SHA: \$\{\{ github\.sha \}\}\n)(        run: .*)$' '\2\n\1'
+refuse_core_caller_change 'publish-core step 2 has unrecognized line: SOURCE_SHA:' \
+	'^          (SOURCE_SHA: \$\{\{ github\.sha \}\})$' '            \1'
+refuse_core_caller_change 'publish-core step 2 has unrecognized line: extra: 1' \
+	'^(      - name: Publish verified immutable core release\n        shell: bash)$' \
+	'\1\n          extra: 1'
+refuse_core_caller_change 'publish-core has unrecognized line: extra: 1' \
+	'^(  publish-core:\n(?:    .*\n)*?    timeout-minutes: 10)$' '\1\n      extra: 1'
+refuse_core_caller_change 'publish-core has unrecognized line: contents: write' \
+	'^(  publish-core:\n(?:    .*\n)*?    permissions:\n)      contents: write$' \
+	'\1        contents: write'
+refuse_core_caller_change 'publish-core missing key needs' \
+	'^    needs: \[require-green-ci, depth-evidence\]\n' ''
+refuse_core_caller_change 'publish-core needs must be a bracketed job list' \
+	'^    needs: \[require-green-ci, depth-evidence\]$' \
+	'    needs: (require-green-ci, depth-evidence]'
+refuse_core_caller_change 'publish-core needs must be a bracketed job list' \
+	'^    needs: \[require-green-ci, depth-evidence\]$' \
+	'    needs: [require-green-ci, depth-evidence)'
+refuse_core_caller_change 'publish-core has unexpected need apidiff' \
+	'^    needs: \[require-green-ci, depth-evidence\]$' \
+	'    needs: [require-green-ci, depth-evidence, apidiff]'
+refuse_core_caller_change 'publish-core has unexpected key continue-on-error' \
+	'^  publish-core:$' "  publish-core:\n    continue-on-error: true"
+refuse_core_caller_change 'missing key timeout-minutes: publish-core must set timeout-minutes: 10' \
+	'^(  publish-core:\n(?:    .*\n)*?)    timeout-minutes: 10\n' '\1'
+refuse_core_caller_change 'changed key if: publish-core must set if:' \
+	"^    if: \\$\\{\\{ startsWith\\(github\\.ref_name, 'core/v'\\) \\}\\}$" \
+	"    if: \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'publish-core missing key permissions' \
+	'^(  publish-core:\n(?:    .*\n)*?)    permissions:\n      contents: write\n' '\1'
+refuse_core_caller_change 'publish-core has unexpected key env' \
+	'^  publish-core:$' "  publish-core:\n    env:\n      EXTRA: 1"
+refuse_core_caller_change 'changed key contents: publish-core permissions must set contents: write' \
+	'^(  publish-core:\n(?:    .*\n)*?    permissions:\n      contents:) write$' '\1 read'
+refuse_core_caller_change 'publish-core must have 2 steps, got 3' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh .*)$' \
+	'\1\n      - run: echo extra'
+refuse_core_caller_change 'missing key uses: publish-core checkout must set uses:' \
+	'^(  publish-core:\n(?:    .*\n)*?    steps:\n)(      - uses: .*\n        with:\n          ref: .*\n          persist-credentials: false\n)\n(      - name: Publish verified immutable core release\n(?:        .*\n?)+)' \
+	'\1\3\n\2'
+refuse_core_caller_change 'publish-core checkout has unexpected key continue-on-error' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@.*)$' \
+	'\1\n        continue-on-error: true'
+refuse_core_caller_change 'changed key uses: publish-core checkout must set uses:' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v7)$' \
+	'\g<1>0000000000000000000000000000000000000000\2'
+refuse_core_caller_change 'publish-core checkout missing key with' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: .*\n)        with:\n          ref: .*\n          persist-credentials: false\n' \
+	'\1'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'changed key ref: publish-core checkout must set ref: ${{ github.sha }}' \
+	'^(  publish-core:\n(?:    .*\n)*?        with:\n          ref:) \$\{\{ github\.sha \}\}$' \
+	'\1 ${{ github.ref }}'
+refuse_core_caller_change 'publish-core checkout has unexpected key fetch-depth' \
+	'^(  publish-core:\n(?:    .*\n)*?          persist-credentials: false)$' \
+	'\1\n          fetch-depth: 0'
+refuse_core_caller_change 'publish-core publish step has unexpected key continue-on-error' \
+	'^      - name: Publish verified immutable core release$' \
+	"      - name: Publish verified immutable core release\n        continue-on-error: true"
+refuse_core_caller_change 'publish-core publish step has unexpected key if' \
+	'^      - name: Publish verified immutable core release$' \
+	"      - name: Publish verified immutable core release\n        if: true"
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'changed key run: publish-core publish step must set run:' \
+	'^        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA"$' \
+	'        run: echo scripts/ci/publish-core-release.sh'
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'changed key run: publish-core publish step must set run:' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA")$' \
+	'\1 || true'
+# shellcheck disable=SC2016 # Match literal runtime variables and expressions in workflow YAML.
+refuse_core_caller_change 'changed key run: publish-core publish step must set run:' \
+	'^        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA"$' \
+	'        run: bash scripts/ci/publish-core-release.sh "${{ github.ref_name }}" "$SOURCE_SHA"'
+refuse_core_caller_change 'publish-core publish step missing key env' \
+	'^(      - name: Publish verified immutable core release\n        shell: bash\n)        env:\n(?:          .*\n)+' \
+	'\1'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'missing key SOURCE_SHA: publish-core publish env must set SOURCE_SHA: ${{ github.sha }}' \
+	'^          SOURCE_SHA: \$\{\{ github\.sha \}\}\n' ''
+# shellcheck disable=SC2016 # Match literal GitHub expressions in workflow YAML.
+refuse_core_caller_change 'changed key SOURCE_SHA: publish-core publish env must set SOURCE_SHA: ${{ github.sha }}' \
+	'^          SOURCE_SHA: \$\{\{ github\.sha \}\}$' \
+	'          SOURCE_SHA: ${{ github.ref }}'
+refuse_core_caller_change 'publish-core publish env has unexpected key POLL_ATTEMPTS' \
+	'^(          SOURCE_SHA: \$\{\{ github\.sha \}\})$' \
+	'\1\n          POLL_ATTEMPTS: 1'
+
+new_pin='1111111111111111111111111111111111111111'
+rewrite_workflow_fixture "$release" "$negative_core" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" '      - "core/v*.*.*"' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}' "\\g<1>$new_pin" \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}' "\\g<1>$new_pin" \
+	'^(  apidiff:\n    name: [^\n]+)$' "\1\n    strategy:\n      matrix:\n        shard: [1]" \
+	'^(  apidiff:\n(?:    .*\n)*?    outputs:\n      section: [^\n]+)$' "\1\n      contents: write" \
+	'^(  depth-evidence:\n(?:    .*\n)*?          persist-credentials: false)$' "\1\n          if: allowed"
+check_core_release_caller "$negative_core"
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 sed '/"$remote_sha" != "$SOURCE_SHA"/d' "$release_go" >"$negative"
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
@@ -989,23 +1379,9 @@ with open(sys.argv[2], "w", encoding="utf-8") as dst:
 	"$release_please_config" "$negative_config"
 expect_failure '. package include-v-in-tag must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
+# rewrite_release_please_workflow mutates release-please.yml into negative fixture path.
 rewrite_release_please_workflow() {
-	python3 -B -c 'import re
-import sys
-from itertools import islice
-
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src:
-    lines = list(islice(src, MAX_LINES + 1))
-if len(lines) > MAX_LINES:
-    sys.exit(f"fixture source exceeds {MAX_LINES} lines: {sys.argv[1]}")
-workflow = "".join(lines)
-for pattern, replacement in zip(sys.argv[3::2], sys.argv[4::2], strict=True):
-    workflow, count = re.subn(pattern, replacement, workflow, flags=re.MULTILINE)
-    if count != 1:
-        sys.exit(f"fixture expected one match for {pattern!r}, found {count}")
-with open(sys.argv[2], "w", encoding="utf-8") as dst:
-    dst.write(workflow)' "$release_please" "$negative" "$@"
+	rewrite_workflow_fixture "$release_please" "$negative" "$@"
 }
 
 rewrite_release_please_workflow '^    with:\n' '    with:\n      skip-github-release: true\n'
