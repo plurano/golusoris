@@ -20,8 +20,9 @@ demonstrates it.
   gap/        real violations that go undetected — what the claim does not cover
 ```
 
-`<language>` matches the claim: source-language cells use `go`, `python` or `c`, and the
-HISS-10 public-document cell uses `markdown`. Only languages this repository actually
+`<language>` matches the claim: source-language cells use `go`, `python` or `c`; the
+HISS-10 and HISS-16 document cells use `markdown`, the HISS-10 and HISS-11 workflow cells
+`workflow-yaml`. Only languages this repository actually
 contains are declared.
 
 ## What the verifier checks

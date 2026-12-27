@@ -61,7 +61,7 @@ gate that enforces it in this repository:
 - **HISS-20 (Enforcement Coverage Catalogue)**: a repository declares, per rule
   and per language, what its gates actually detect, and `praetorctl hiss
   coverage --verify` replays that claim against a fixture corpus in both
-  directions. `.config/hiss/coverage.yaml` declares 40 claims backed by 107
+  directions. `.config/hiss/coverage.yaml` declares 41 claims backed by 109
   positive, negative, and gap fixtures; `make hiss-coverage` gates drift.
 - **HISS-21 (Platform Neutrality)**: a bounded portability driver builds,
   vets, and short-tests every discovered module on Linux, macOS, and Windows.
