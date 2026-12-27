@@ -45,8 +45,9 @@ type Policy struct {
 	// Delay, when set, gives the wait after failed calls (first = 1) and
 	// replaces Initial, Max, Multiplier and Jitter; zero or less skips it.
 	Delay func(failed int) time.Duration
-	// OnRetry, when set, runs before each wait with that exact wait. A context
-	// that is done by then still ends Do without the retry.
+	// OnRetry, when set, runs before each wait with that exact wait; it also
+	// runs, with 0, when the wait is skipped. A context that is done by then
+	// still ends Do without the retry.
 	OnRetry func(attempt int, err error, delay time.Duration)
 }
 

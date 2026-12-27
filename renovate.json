@@ -473,7 +473,7 @@
       "versioningTemplate": "semver"
     },
     {
-      "currentValueTemplate": "HEAD",
+      "currentValueTemplate": "main",
       "customType": "regex",
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "praetor-workflow-engine-pin",
@@ -837,6 +837,16 @@
         "plurano/golusoris"
       ],
       "enabled": false
+    },
+    {
+      "description": "An engine pin moves together with the files praetorctl adopt writes; alone it fails the audit commit hook on every branch, so the bump waits for the adoption pull request.",
+      "matchDepNames": [
+        "praetor-workflow-engine-pin"
+      ],
+      "addLabels": [
+        "hold"
+      ],
+      "automerge": false
     },
     {
       "description": "In-repo modules are replaced by local paths; pseudo-version bumps only feed a self-digest loop.",

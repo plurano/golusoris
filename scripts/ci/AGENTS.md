@@ -15,6 +15,8 @@ CI verification drivers, scripts, policy tests.
 | `ci_scope.py` | Diff-aware CI scope calculator (`modules`, `files`, `any`) |
 | `comment_proof_policy.py` | Go comment naming direct requirement with version -> same comment names `Test` func of own package that shows behaviour; else red. Test content: reviewer judges |
 | `cmd/workflow_actor_parser/` | Bounded YAML scalar and actionlint expression parser; actor-policy second barrier |
+| `workflow_aliases.py` | Writes workflow YAML anchors/aliases out for line-based readers; unknown alias, reused anchor name or unread form -> exit 1; actor-policy YAML parser compares text before/after: other content or alias left -> exit 1; tagged anchor -> exit 1; aliases writing over 1 MiB -> exit 1; `steps: *name` kept for own reader |
+| `policy-tests-expanded.sh` | Runs `make ci-policy-test` again on tree copy with every workflow alias written out: script reading workflows raw sees text behind aliases; `steps: *name` stays; `WORKFLOWS_EXPANDED=1` skips planted case that removes step alias; no alias in any workflow -> no second run |
 
 Scope: stdlib rule below covers Python tools in this table; existing shell policy tests (`*_test.sh`) run via `make ci-policy-test`, except four with own make targets: `gci-hook-test`, `go-modules-test`, `helm-backup-restore`, `text-register-policy`.
 

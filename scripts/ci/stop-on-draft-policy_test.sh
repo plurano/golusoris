@@ -163,15 +163,17 @@ expect_failure 'pinned to a full 40-character SHA' check_stop_on_draft_usage "$n
 python3 -B "$repo_root/scripts/ci/stop_on_draft_jobs_test.py"
 
 # Negative case 7: one job drops the step; the other calls in ci.yml must not mask it.
-neg_job_missing="$suite_root/job-missing.yml"
-python3 - "$repo_root/.github/workflows/ci.yml" "$neg_job_missing" <<'PY'
+# policy-tests-expanded.sh runs this file on workflows that have no alias to drop.
+if [[ "${WORKFLOWS_EXPANDED:-}" != 1 ]]; then
+	neg_job_missing="$suite_root/job-missing.yml"
+	python3 - "$repo_root/.github/workflows/ci.yml" "$neg_job_missing" <<'PY'
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines(keepends=True)
-first = next(i for i, line in enumerate(lines) if "/stop-on-draft@" in line)
-del lines[first - 1 : first + 1]
+del lines[lines.index("      - *stop-on-draft\n")]
 open(sys.argv[2], "w", encoding="utf-8").writelines(lines)
 PY
-expect_failure 'must run the stop-on-draft action as its first step' check_stop_on_draft_usage "$neg_job_missing"
+	expect_failure 'must run the stop-on-draft action as its first step' check_stop_on_draft_usage "$neg_job_missing"
+fi
 
 # Negative case 8: the step runs after checkout.
 neg_after_checkout="$suite_root/after-checkout.yml"

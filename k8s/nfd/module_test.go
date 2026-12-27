@@ -113,6 +113,27 @@ func TestWriter_Refresh_writesExpiryFromClock(t *testing.T) {
 	require.Equal(t, "# +expiry-time=2026-10-07T12:10:00Z\nexample.com/a=b\n", string(got))
 }
 
+func TestWriter_Refresh_cancelledContextKeepsFile(t *testing.T) {
+	t.Parallel()
+	o := nfd.DefaultOptions()
+	o.Dir, o.Name = t.TempDir(), "f"
+	require.NoError(t, nfd.WriteFeatureFile(o.Dir, "f", map[string]string{"example.com/a": "old"}))
+	ctx, cancel := context.WithCancel(t.Context())
+	w, err := nfd.NewWriter(o, func(context.Context) (map[string]string, error) {
+		cancel()
+		return map[string]string{"example.com/a": "new"}, nil
+	}, clock.NewFake())
+	require.NoError(t, err)
+
+	require.ErrorIs(t, w.Refresh(ctx), context.Canceled)
+	body, err := os.ReadFile(filepath.Join(o.Dir, "f"))
+	require.NoError(t, err)
+	require.Equal(t, "example.com/a=old\n", string(body))
+	entries, err := os.ReadDir(o.Dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no temporary file left")
+}
+
 func TestWriter_Refresh_sourceErrorKeepsFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

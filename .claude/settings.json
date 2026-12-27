@@ -23,6 +23,16 @@
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-go-edit.sh"
           }
         ]
+      },
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook claude pre-tool",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PostToolUse": [

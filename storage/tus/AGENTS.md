@@ -59,7 +59,8 @@ node-local scratch during upload. Stream into Bucket once on
  caller receives durability error.
 - Directory durability: Unix `fsync`; Windows attempts `FlushFileBuffers`, then
  accepts only unsupported read-only-directory errors after file sync.
-- Expiry activity = newest data/info mtime. Sweeper uses same per-upload lock as
+- Expiry activity = newest data/info mtime; data file gone -> info mtime, sweep
+  retires lone `.info`. Sweeper uses same per-upload lock as
   tusd, skips active request, rechecks expiry while locked. `upload_expiry` and
   `expiry_sweep_interval` must be positive.
 - Download disabled by default (`disable_download: true`). Serve via Bucket,
