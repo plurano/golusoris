@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 site_name: golusoris
-site_description: A composable Go framework built around go.uber.org/fx.
+site_description: "A Go framework for production backends: pick the modules you need for config, logging, database, HTTP, jobs and auth."
 site_url: https://plurano.github.io/golusoris/
 repo_url: https://github.com/plurano/golusoris
 repo_name: plurano/golusoris

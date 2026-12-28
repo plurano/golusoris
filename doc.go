@@ -2,78 +2,80 @@
 //
 // SPDX-License-Identifier: EUPL-1.2
 
-// Package golusoris is a composable Go framework built around [go.uber.org/fx].
-//
-// It bundles best-in-class libraries behind opt-in fx modules so apps share a
-// single source of truth for cross-cutting concerns: configuration, logging,
-// errors, database, HTTP, observability, jobs, cache, auth, k8s runtime,
-// notifications, files, AI, and more.
+// Package golusoris is a Go framework for production backends: pick the
+// modules you need for config, logging, database, HTTP, jobs and auth.
+// It provides these capabilities as [go.uber.org/fx] modules (or plain
+// constructors for stateless packages), along with telemetry, caching,
+// Kubernetes, notifications, storage and AI.
 //
 // # Composing an app
 //
 // This root package is the full-framework umbrella: importing it links every
 // subsystem its groupings reference, so the module graph and govulncheck see
-// all of them even when an app wires only [Core]. New services start from
-// github.com/golusoris/golusoris/bootstrap, which holds the same Core and HTTP
-// groupings without the rest, and add the sub-packages' modules they need:
+// all of them even when an app wires only [Core]. New services can start from
+// [github.com/golusoris/golusoris/bootstrap], which holds the same [Core] and
+// [HTTP] groupings without the rest, and add the subpackage modules they need:
 //
 //	fx.New(
-//	    config.Module,   // github.com/golusoris/golusoris/core/config
-//	    log.Module,      // github.com/golusoris/golusoris/core/log
-//	    clock.Module,    // github.com/golusoris/golusoris/core/clock
-//	    router.Module,   // github.com/golusoris/golusoris/httpx/router
-//	    server.Module,   // github.com/golusoris/golusoris/httpx/server
+//	    bootstrap.Core, // github.com/golusoris/golusoris/bootstrap
+//	    bootstrap.HTTP,
+//	    otel.Module,    // github.com/golusoris/golusoris/otel
 //	).Run()
 //
-// Apps that want the whole framework import this package and pick its
-// groupings:
+// Apps that import this root package pick the groupings they need:
 //
-//	package main
+//	fx.New(
+//	    golusoris.Core, // config + log + clock + id + validate + crypto
+//	    // golusoris.DB,   // pgx pool + migrations
+//	    // golusoris.HTTP, // chi router + HTTP server
+//	    // golusoris.Jobs, // river client + worker registry
+//	).Run()
 //
-//	import (
-//	    "go.uber.org/fx"
-//	    "github.com/golusoris/golusoris"
-//	)
-//
-//	func main() {
-//	    fx.New(
-//	        golusoris.Core, // config + log + clock + id + validate + crypto
-//	        // golusoris.DB,         // pgx pool + migrations + sqlc helpers
-//	        // golusoris.HTTP,       // server + middleware + Scalar API docs
-//	        // golusoris.OTel,       // tracer + meter + logs + OTLP exporter
-//	        // golusoris.Jobs,       // river queue
-//	        // ... pick what you need
-//	    ).Run()
-//	}
+// The package examples in golusoris_test.go show complete, compiled compositions.
 //
 // # Subpackages
 //
-// Each capability lives in its own subpackage with its own [fx.Module]:
+// Foundational capabilities live in the lean core sub-module
+// (github.com/golusoris/golusoris/core) and root subpackages. Packages with
+// configuration or lifecycle state expose an [fx.Module]; stateless packages
+// expose constructors and functions directly:
 //
-//   - [config] — koanf v2 with file-watch + SIGHUP reload
-//   - [log] — slog with tint(dev) / json(prod) factory
-//   - [errors] — typed coded errors with HTTP status mapping
-//   - [crypto] — argon2id + AES-GCM + secure random
-//   - [clock] — mockable wall clock for testable time-sensitive code
-//   - [id] — UUIDv7 + KSUID generators
-//   - [validate] — go-playground/validator wrapper with golusoris error mapping
-//   - [i18n] — go-i18n bundle with HTTP locale negotiation
+//   - [github.com/golusoris/golusoris/core/config] — koanf v2 loader for env
+//     and files, with file-watch and SIGHUP reload
+//   - [github.com/golusoris/golusoris/core/log] — slog factory (colored tint
+//     output in terminals, JSON in production)
+//   - [github.com/golusoris/golusoris/core/errors] — typed error codes with
+//     HTTP status and RFC 9457 mapping (no Fx module)
+//   - [github.com/golusoris/golusoris/core/crypto] — argon2id password
+//     hashing, AES-GCM encryption and random tokens
+//   - [github.com/golusoris/golusoris/core/clock] — mockable wall clock for
+//     testable time-dependent code
+//   - [github.com/golusoris/golusoris/core/id] — UUIDv7 and KSUID generators
+//   - [github.com/golusoris/golusoris/core/validate] — go-playground/validator
+//     wrapper mapping failures to validation errors
+//   - [github.com/golusoris/golusoris/i18n] — go-i18n message bundle with HTTP
+//     locale negotiation
 //
 // More modules are documented in their own packages.
 //
 // # Conventions
 //
-// All time uses [clock.Clock] (never [time.Now] outside the clock package).
-// All errors flow through the [errors] package or wrap [github.com/go-faster/errors]
-// directly. All logs use the [*log/slog.Logger] from [log]. No init() side
-// effects — wiring happens through [go.uber.org/fx] lifecycle hooks.
+// All time uses [github.com/golusoris/golusoris/core/clock.Clock] (never
+// [time.Now] outside the clock package). Errors use
+// [github.com/golusoris/golusoris/core/errors] or wrap with
+// fmt.Errorf("pkg: op: %w", err). Logs use [*log/slog.Logger] from
+// [github.com/golusoris/golusoris/core/log]. Outside generated code, packages
+// define no init() functions; startup and shutdown run through
+// [go.uber.org/fx] lifecycle hooks.
 //
 // # Versioning
 //
-// Trunk-based development with [release-please] generating tagged releases
-// from conventional commits. Breaking changes require a "Migration:" footer
-// in the commit body, auto-stitched into per-version migration guides under
-// docs/migrations/. CI gates breaking changes via apidiff.
+// Development happens on main, with [release-please] opening release pull
+// requests and tagging versions from Conventional Commits (the root module and
+// core/ are versioned separately). Before v1.0, minor releases may contain
+// breaking API changes: breaking commits carry a "!" marker and a "Migration:"
+// footer, breaking releases add a guide under docs/migrations/, and CI
+// compares public module APIs with go-apidiff.
 //
 // [release-please]: https://github.com/googleapis/release-please
 package golusoris
