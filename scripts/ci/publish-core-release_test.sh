@@ -33,6 +33,7 @@ set -euo pipefail
 	printf '\n'
 } >>"$STUB_CALL_LOG"
 
+STUB_REMOTE_SHA="$(<"$STUB_REMOTE_SHA_FILE")"
 case "${STUB_GIT_MODE:-peeled}" in
 peeled)
 	printf '%s\t%s\n%s\t%s\n' \
@@ -79,6 +80,9 @@ printf 'hint: unrelated notice\n' >&2
 
 if [[ "${1:-}" == "release" && "${2:-}" == "view" ]]; then
 	if [[ "$*" == *"tagName,isDraft,isImmutable"* ]]; then
+		if [[ -n "${STUB_READBACK_SHA:-}" ]]; then
+			printf '%s\n' "$STUB_READBACK_SHA" >"$STUB_REMOTE_SHA_FILE"
+		fi
 		printf '%s\n' "$STUB_READBACK"
 		exit "${STUB_READBACK_RC:-0}"
 	fi
@@ -89,6 +93,9 @@ if [[ "${1:-}" == "release" && "${2:-}" == "view" ]]; then
 	count=$((count + 1))
 	printf '%d\n' "$count" >"$STUB_VIEW_COUNTER"
 	if ((count <= ${STUB_MISSING_TRIES:-0})); then
+		if [[ -n "${STUB_POLL_SHA:-}" ]]; then
+			printf '%s\n' "$STUB_POLL_SHA" >"$STUB_REMOTE_SHA_FILE"
+		fi
 		printf 'release not found\n' >&2
 		exit 1
 	fi
@@ -126,7 +133,8 @@ run_publisher() (
 	export STUB_CALL_LOG="$call_log"
 	export STUB_VIEW_COUNTER="$view_counter"
 	export STUB_TAG_OBJ_SHA="$tag_obj_sha"
-	export STUB_REMOTE_SHA="${STUB_REMOTE_SHA:-$good_sha}"
+	export STUB_REMOTE_SHA_FILE="$suite_root/remote.sha"
+	printf '%s\n' "${STUB_REMOTE_SHA:-$good_sha}" >"$STUB_REMOTE_SHA_FILE"
 	export STUB_GIT_MODE="${STUB_GIT_MODE:-peeled}"
 	export STUB_MISSING_TRIES="${STUB_MISSING_TRIES:-0}"
 	export STUB_INITIAL_STATE="${STUB_INITIAL_STATE:-$'core/v0.14.1\ttrue'}"
@@ -207,8 +215,10 @@ expect_run 'draft published' 0 '' run_publisher 'core/v0.14.1' "$good_sha"
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'draft published'
 
@@ -223,7 +233,9 @@ STUB_INITIAL_STATE=$'core/v0.14.1\tfalse' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'already public'
 
@@ -236,10 +248,23 @@ STUB_MISSING_TRIES=2 \
 	expected_initial_view 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'third try'
+
+reset_case
+STUB_MISSING_TRIES=1 STUB_POLL_SHA="$other_sha" \
+	expect_run 'tag moved during poll' 1 'no longer resolves to the event commit' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+} | assert_calls 'tag moved during poll'
 
 # 4. Page never appears (default 10 tries).
 reset_case
@@ -357,8 +382,10 @@ POLL_ATTEMPTS=1 expect_run 'poll attempts lower bound' 0 '' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'poll attempts lower bound'
 
@@ -368,8 +395,10 @@ POLL_ATTEMPTS=10 expect_run 'poll attempts upper bound' 0 '' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'poll attempts upper bound'
 
@@ -409,8 +438,10 @@ POLL_INTERVAL_SECONDS=60 expect_run 'poll interval upper bound' 0 '' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'poll interval upper bound'
 
@@ -431,6 +462,7 @@ STUB_READBACK_RC=1 \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
 } | assert_calls 'read-back command failure'
@@ -442,6 +474,7 @@ STUB_READBACK=$'core/v0.14.0\tfalse\ttrue' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
 } | assert_calls 'read-back wrong tag'
@@ -452,6 +485,7 @@ STUB_READBACK=$'core/v0.14.1\ttrue\ttrue' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
 } | assert_calls 'read-back still draft'
@@ -463,9 +497,23 @@ STUB_READBACK=$'core/v0.14.1\tfalse\tfalse' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
 } | assert_calls 'read-back not immutable'
+
+reset_case
+STUB_GIT_MODE=lightweight STUB_READBACK_SHA="$other_sha" \
+	expect_run 'tag moved during read-back' 1 'no longer resolves to the event commit' \
+	run_publisher 'core/v0.14.1' "$good_sha"
+{
+	expected_ls_remote 'core/v0.14.1'
+	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+	expected_edit 'core/v0.14.1'
+	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+} | assert_calls 'tag moved during read-back'
 
 # 10. releases/latest names a non-root tag (and a failed or empty read).
 reset_case
@@ -475,8 +523,10 @@ STUB_LATEST_TAG='' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest empty tag_name'
 
@@ -487,8 +537,10 @@ STUB_LATEST_TAG='null' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest null tag_name'
 
@@ -499,8 +551,10 @@ STUB_LATEST_TAG='tools/v1.0.0' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest is tools/v1.0.0'
 
@@ -511,8 +565,10 @@ STUB_LATEST_TAG='v1.0' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest is v1.0'
 
@@ -523,8 +579,10 @@ STUB_LATEST_TAG='v01.0.0' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest is v01.0.0'
 
@@ -535,8 +593,10 @@ STUB_LATEST_TAG='core/v0.14.1' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest is core tag'
 
@@ -547,8 +607,10 @@ STUB_LATEST_RC=1 STUB_LATEST_ERR='gh: Internal Server Error (HTTP 500)' \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'latest 500 fails closed'
 
@@ -559,8 +621,10 @@ STUB_GIT_MODE=lightweight STUB_LATEST_RC=1 STUB_LATEST_ERR='gh: Not Found (HTTP 
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_latest_api
 } | assert_calls 'lightweight tag and 404 latest'
 
@@ -581,6 +645,7 @@ STUB_EDIT_RC=1 \
 {
 	expected_ls_remote 'core/v0.14.1'
 	expected_initial_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 } | assert_calls 'edit failure'
 

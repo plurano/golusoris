@@ -189,8 +189,10 @@ main() {
 	validate_poll_env "$poll_attempts" "$poll_interval"
 	verify_remote_tag "$tag" "$expected_sha"
 	page_state="$(wait_for_release_state "$tag" "$poll_attempts" "$poll_interval")"
+	verify_remote_tag "$tag" "$expected_sha"
 	publish_if_draft "$tag" "$page_state"
 	verify_release_readback "$tag"
+	verify_remote_tag "$tag" "$expected_sha"
 	verify_latest_is_root
 }
 
