@@ -5,6 +5,10 @@
 
 set -euo pipefail
 
+# The remote reads detect a wrong tag but cannot lock it during publication.
+# Apply .github/rulesets/core-release-tags.json before enabling this workflow.
+# Creation stays open to the release job. Updates and deletions are forbidden.
+
 # usage prints command-line syntax to standard error.
 usage() {
 	printf 'usage: %s <core/vMAJOR.MINOR.PATCH> <commit-sha>\n' "${0##*/}" >&2
@@ -67,7 +71,7 @@ verify_remote_tag() {
 			$2 == peeled { peeled_sha = $1; peeled_count++ }
 			END {
 				if (direct_count != 1 || peeled_count > 1) exit 1
-				print peeled_count == 1 ? peeled_sha : direct_sha
+				print (peeled_count == 1 ? peeled_sha : direct_sha)
 			}
 		' <<<"$remote_refs")"; then
 		printf '::error::release tag %s remote identity is ambiguous.\n' "$tag" >&2

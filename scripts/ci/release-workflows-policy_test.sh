@@ -899,6 +899,17 @@ goreleaser_config="$repo_root/tools/.goreleaser.yml"
 release_please="$repo_root/.github/workflows/release-please.yml"
 release_please_config="$repo_root/release-please-config.json"
 
+# Tag creation must remain possible, but no existing core release tag may move.
+jq -e '
+	.target == "tag" and .enforcement == "active" and .bypass_actors == [] and
+	.conditions.ref_name == {"include":["refs/tags/core/v*"],"exclude":[]} and
+	([.rules[].type] | sort) == ["deletion","update"] and
+	any(.rules[]; .type == "update" and .parameters.update_allows_fetch_and_merge == false)
+' "$repo_root/.github/rulesets/core-release-tags.json" >/dev/null || {
+	echo "core release tags must reject updates and deletion" >&2
+	exit 1
+}
+
 check_release_go "$release_go"
 check_root_release "$release_build"
 check_isolated_release_build "$release_build"
@@ -1104,15 +1115,21 @@ expect_failure 'fixture expected one match' \
 expect_failure 'fixture expected one match' \
 	rewrite_workflow_fixture "$core_caller_base" "$negative_core" 'actions/checkout@' 'actions/other@'
 
+six_space_base="$suite_root/six-space-tag-comment.yml"
+rewrite_workflow_fixture "$core_caller_base" "$six_space_base" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" \
+	"      # Fixture tag comment.\n      - 'core/v*.*.*'"
+check_core_release_caller "$six_space_base"
+
 six_space_changed="$suite_root/six-space-tag-comment-changed.yml"
-rewrite_workflow_fixture "$release" "$six_space_changed" \
-	'^      # A core tag gates .*$' \
+rewrite_workflow_fixture "$six_space_base" "$six_space_changed" \
+	'^      # Fixture tag comment\.$' \
 	'      # Core tags publish their draft page without moving releases/latest.'
 check_core_release_caller "$six_space_changed"
 
 six_space_deleted="$suite_root/six-space-tag-comment-deleted.yml"
-rewrite_workflow_fixture "$release" "$six_space_deleted" \
-	'^      # A core tag gates .*\n' ''
+rewrite_workflow_fixture "$six_space_base" "$six_space_deleted" \
+	'^      # Fixture tag comment\.\n' ''
 check_core_release_caller "$six_space_deleted"
 
 indent_eight_header="$suite_root/indent-eight-comment-before-jobs.yml"
