@@ -4,23 +4,24 @@
 
 # Triggers on the release-please tag so publication binds to immutable release refs and OIDC identities.
 #
-# The framework ships Go library + two CLIs (no Docker image), so this
-# workflow runs goreleaser directly instead of calling the reusable
-# release-go.yml (which is aimed at app repos that DO build images).
+# The framework ships a Go library + two CLIs (no Docker image), so root v*.*.*
+# tags call reusable release-build.yml (GoReleaser, isolated SLSA Build L3 signer)
+# instead of release-go.yml (which is aimed at app repos that DO build images).
+# Core module tags (core/v*.*.*) ship no binaries; publish-core publishes their
+# draft release-please page with --latest=false so releases/latest stays on root.
 #
 # Produces:
-#   - Multi-arch tarballs (+ zip on windows) for cmd/golusoris and cmd/golusoris-mcp
-#   - checksums.txt + checksums.txt.sigstore.json (cosign keyless bundle)
-#   - SPDX SBOMs on the archives (syft)
-#   - Build-provenance attestations on all release artifacts (build + attest run
-#     in release-build.yml, reusable, SLSA Build L3)
+#   - Root tags: multi-arch tarballs (+ zip on windows) for cmd/golusoris and cmd/golusoris-mcp,
+#     checksums.txt + checksums.txt.sigstore.json (cosign keyless bundle), SPDX SBOMs (syft),
+#     and build-provenance attestations (build + attest in release-build.yml, SLSA Build L3)
+#   - Core tags: verified immutable GitHub Release page (notes + tag only, --latest=false)
 name: release
 
 on:
   push:
     tags:
       - 'v*.*.*'
-      # A core tag publishes the core module on push; only depth-evidence runs for it, so a core minor or major without evidence turns red.
+      # A core tag gates on green CI and depth evidence, then publishes its draft release page without moving releases/latest.
       - 'core/v*.*.*'
 
 permissions:
@@ -35,7 +36,6 @@ jobs:
   # `CI success`. release-please tags the merge commit seconds after the merge,
   # while main's CI on that commit is still running.
   require-green-ci:
-    if: ${{ startsWith(github.ref_name, 'v') }}
     uses: ./.github/workflows/require-green-ci.yml
     # A called workflow gets no more than its caller grants; the gate reads
     # check runs and CI workflow runs, so without checks: read and actions: read
@@ -121,13 +121,13 @@ jobs:
         shell: bash
         env:
           GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"
+        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
 
   release-build:
     name: GoReleaser
     needs: [require-green-ci, apidiff, depth-evidence]
     # The API summary is informational: when its job fails, the notes say so and the release goes on.
-    if: ${{ !cancelled() && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}
     uses: ./.github/workflows/release-build.yml
     permissions:
       contents: write
@@ -137,3 +137,25 @@ jobs:
     with:
       api-result: ${{ needs.apidiff.result }}
       api-section: ${{ needs.apidiff.outputs.section }}
+
+  publish-core:
+    name: Publish core release
+    needs: [require-green-ci, depth-evidence]
+    if: ${{ startsWith(github.ref_name, 'core/v') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Publish verified immutable core release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA"
