@@ -298,6 +298,12 @@ got_after_many_core="$(previous_release "$many_core_tags" v1.3.0)"
 }
 [[ -z "$(previous_release '[{"tagName":"core/v1.1.0"}]' v1.0.0)" ]]
 [[ -z "$(previous_release '[]' v1.0.0)" ]]
+# A full window of non-root releases cannot prove the root history is empty.
+full_window="$(jq -cn '[range(1000) | {tagName: ("core/v1.0." + tostring)}]')"
+expect_failure 'release history truncated' previous_release "$full_window" v1.3.0
+last_root="$(jq -c '.[-1].tagName = "v1.2.0"' <<<"$full_window")"
+[[ "$(previous_release "$last_root" v1.3.0)" == v1.2.0 ]]
+[[ -z "$(previous_release "$(jq -c '.[0:999]' <<<"$full_window")" v1.3.0)" ]]
 expect_failure 'usage:' bash "$repo_root/scripts/ci/previous-published-release.sh"
 
 # --- release range ---------------------------------------------------------------------------

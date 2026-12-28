@@ -14,7 +14,12 @@ if (($# != 1)) || [[ -z "$1" ]]; then
 fi
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY names the repository whose releases are listed}"
 
-# Why: --limit runs before the v* filter, and a small cap lets newer core/* releases hide the last root release.
+# The client applies the limit before filtering for root tags. A full
+# window without a match is inconclusive, never proof of a first release.
+export RELEASE_HISTORY_LIMIT=1000
 RELEASE_TAG="$1" gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts \
-	--exclude-pre-releases --limit 1000 --json tagName \
-	--jq '[.[].tagName | select(startswith("v") and . != env.RELEASE_TAG)][0] // ""'
+	--exclude-pre-releases --limit "$RELEASE_HISTORY_LIMIT" --json tagName \
+	--jq '([.[].tagName | select(startswith("v") and . != env.RELEASE_TAG)][0]) //
+		(if length >= (env.RELEASE_HISTORY_LIMIT | tonumber)
+		 then error("release history truncated before a previous root tag was found")
+		 else "" end)'
