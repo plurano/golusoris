@@ -12,9 +12,9 @@ import (
 	dbpgx "github.com/golusoris/golusoris/db/pgx"
 )
 
-// ExampleModule wires migrate alongside pgx. By default migrations are not
+// Example wires migrate alongside pgx. By default migrations are not
 // run automatically; set db.migrate.auto=true to run Up() during fx Start.
-func ExampleModule() {
+func Example() {
 	app := fx.New(
 		fx.NopLogger,
 		golusoris.Core,
