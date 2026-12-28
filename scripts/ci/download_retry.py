@@ -20,6 +20,8 @@ def require_complete_body(announced: str | None, received: int) -> None:
     """Require received byte count to reach an announced decimal Content-Length."""
     if announced is None:
         return
+    # RFC 9112 section 5 and RFC 9110 section 5.6.3 allow SP and HTAB.
+    announced = announced.strip(" \t")
     if not announced.isascii() or not announced.isdigit():
         raise ValueError(f"invalid Content-Length header: {announced!r}")
     expected = int(announced)

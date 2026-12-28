@@ -362,6 +362,11 @@ class CompleteBodyDownloadTests(unittest.TestCase):
         download_retry.require_complete_body(None, 25)
         download_retry.require_complete_body("0", 0)
         download_retry.require_complete_body("25", 25)
+        for header in (" 25", "25 ", "\t25\t", " \t025\t "):
+            with self.subTest(header=header):
+                download_retry.require_complete_body(header, 25)
+                with self.assertRaises(http.client.HTTPException):
+                    download_retry.require_complete_body(header, 24)
         with self.assertRaises(http.client.HTTPException) as short_ctx:
             download_retry.require_complete_body("2000", 1000)
         with self.assertRaises(http.client.HTTPException):
@@ -371,7 +376,8 @@ class CompleteBodyDownloadTests(unittest.TestCase):
         self.assertTrue(
             download_retry.is_transient_download_error(short_ctx.exception)
         )
-        malformed = ("abc", "", "-1", "+5", "1_0", " 5", "5 ", "10, 10", "\u0661\u0660")
+        malformed = ("abc", "", "-1", "+5", "1_0", "5 0", "5\t0", "10, 10",
+                     " \t", "\v5", "5\n", "\u00a05", "\u0661\u0660")
         for header in malformed[:16]:
             with self.subTest(header=header):
                 with self.assertRaises(ValueError) as bad_ctx:
