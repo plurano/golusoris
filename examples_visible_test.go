@@ -7,10 +7,12 @@ package golusoris_test
 import (
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/doc"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,7 +77,7 @@ func goTestDirs(root string) ([]string, error) {
 	return dirs, nil
 }
 
-// parseGoFiles reads every Go file of one directory with its comments.
+// parseGoFiles reads the Go files selected by the current build context.
 func parseGoFiles(t *testing.T, fset *token.FileSet, dir string) []*ast.File {
 	t.Helper()
 	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
@@ -84,6 +86,13 @@ func parseGoFiles(t *testing.T, fset *token.FileSet, dir string) []*ast.File {
 	}
 	files := make([]*ast.File, 0, len(names))
 	for _, name := range names {
+		match, matchErr := build.Default.MatchFile(dir, filepath.Base(name))
+		if matchErr != nil {
+			t.Fatalf("match %s: %v", name, matchErr)
+		}
+		if !match {
+			continue
+		}
 		file, parseErr := parser.ParseFile(fset, name, nil, parser.ParseComments)
 		if parseErr != nil {
 			t.Fatal(parseErr)
@@ -153,5 +162,28 @@ func TestHiddenExamples(t *testing.T) {
 				t.Errorf("hidden = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// TestExcludedTarget checks that an inactive declaration cannot expose an example.
+func TestExcludedTarget(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"active.go":   "package p\nfunc Visible() {}\n",
+		"inactive.go": "//go:build hiddenexample && !hiddenexample\n\npackage p\nfunc Gone() {}\n",
+		"doc_test.go": "package p\nfunc ExampleGone() {}\nfunc ExampleVisible() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fset := token.NewFileSet()
+	got, err := hiddenExamples(fset, parseGoFiles(t, fset, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, []string{"ExampleGone"}) {
+		t.Fatalf("hidden examples = %v, want [ExampleGone]", got)
 	}
 }

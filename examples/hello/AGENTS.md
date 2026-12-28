@@ -6,14 +6,14 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Agent guide — examples/hello/
 
-Runnable first-contact example: `golusoris.Core` + `golusoris.HTTP`, serves `GET /` -> `hello from golusoris`. Zero external services, zero required env vars. `package main`, no exports. Smaller counterpart to `examples/minimal/` and `examples/full/`.
+Runnable first-contact example: `bootstrap.Core` + `bootstrap.HTTP`, serves `GET /` -> `hello from golusoris`. Zero external services, zero required env vars. `package main`, no exports. Smaller counterpart to `examples/minimal/` and `examples/full/`.
 
 ## What wires
 
 ```go
 fx.New(
-    golusoris.Core,
-    golusoris.HTTP,
+    bootstrap.Core,
+    bootstrap.HTTP,
     fx.Invoke(func(r chi.Router) { r.Get("/", hello) }),
     fx.Invoke(func(*http.Server) {}), // make fx build server so listen hook registers
 ).Run()

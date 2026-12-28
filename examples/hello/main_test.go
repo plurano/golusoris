@@ -161,6 +161,8 @@ func runHello(t *testing.T) {
 
 type errResponseWriter struct {
 	header http.Header
+	writes int
+	body   string
 }
 
 // Header returns the response header map.
@@ -170,7 +172,9 @@ func (w *errResponseWriter) Header() http.Header { return w.header }
 func (*errResponseWriter) WriteHeader(int) {}
 
 // Write simulates a broken client connection.
-func (*errResponseWriter) Write([]byte) (int, error) {
+func (w *errResponseWriter) Write(body []byte) (int, error) {
+	w.writes++
+	w.body = string(body)
 	return 0, errors.New("broken pipe")
 }
 
@@ -179,6 +183,9 @@ func TestHelloWriteError(t *testing.T) {
 	t.Parallel()
 	w := &errResponseWriter{header: make(http.Header)}
 	hello(w, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	if w.writes != 1 || w.body != "hello from golusoris\n" {
+		t.Fatalf("got %d writes, last body %q, want one greeting", w.writes, w.body)
+	}
 	if got := w.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
 		t.Fatalf("Content-Type = %q, want text/plain; charset=utf-8", got)
 	}

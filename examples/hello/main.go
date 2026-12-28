@@ -11,7 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris"
+	"github.com/golusoris/golusoris/bootstrap"
 )
 
 // main starts the HTTP service and blocks until an interrupt signal arrives.
@@ -22,8 +22,8 @@ func main() {
 // options returns the module composition shared by main and tests.
 func options() fx.Option {
 	return fx.Options(
-		golusoris.Core,
-		golusoris.HTTP,
+		bootstrap.Core,
+		bootstrap.HTTP,
 		fx.Invoke(func(r chi.Router) { r.Get("/", hello) }),
 		fx.Invoke(func(*http.Server) {}), // make fx build the server so its listen hook registers
 	)
