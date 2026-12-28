@@ -195,9 +195,13 @@ main() {
 	page_state="$(wait_for_release_state "$tag" "$poll_attempts" "$poll_interval")"
 	verify_remote_tag "$tag" "$expected_sha"
 	publish_if_draft "$tag" "$page_state"
-	verify_release_readback "$tag"
-	verify_remote_tag "$tag" "$expected_sha"
-	verify_latest_is_root
+	# Publication is irreversible. Report every independent postcondition
+	# even when an earlier read fails, and retain any failure on exit.
+	local failed=0
+	verify_release_readback "$tag" || failed=1
+	verify_remote_tag "$tag" "$expected_sha" || failed=1
+	verify_latest_is_root || failed=1
+	return "$failed"
 }
 
 main "$@"

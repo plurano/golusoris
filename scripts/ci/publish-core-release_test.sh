@@ -465,6 +465,8 @@ STUB_READBACK_RC=1 \
 	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+	expected_latest_api
 } | assert_calls 'read-back command failure'
 
 reset_case
@@ -477,6 +479,8 @@ STUB_READBACK=$'core/v0.14.0\tfalse\ttrue' \
 	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+	expected_latest_api
 } | assert_calls 'read-back wrong tag'
 reset_case
 STUB_READBACK=$'core/v0.14.1\ttrue\ttrue' \
@@ -488,6 +492,8 @@ STUB_READBACK=$'core/v0.14.1\ttrue\ttrue' \
 	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+	expected_latest_api
 } | assert_calls 'read-back still draft'
 
 reset_case
@@ -500,6 +506,8 @@ STUB_READBACK=$'core/v0.14.1\tfalse\tfalse' \
 	expected_ls_remote 'core/v0.14.1'
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
+	expected_ls_remote 'core/v0.14.1'
+	expected_latest_api
 } | assert_calls 'read-back not immutable'
 
 reset_case
@@ -513,6 +521,7 @@ STUB_GIT_MODE=lightweight STUB_READBACK_SHA="$other_sha" \
 	expected_edit 'core/v0.14.1'
 	expected_readback_view 'core/v0.14.1'
 	expected_ls_remote 'core/v0.14.1'
+	expected_latest_api
 } | assert_calls 'tag moved during read-back'
 
 # 10. releases/latest names a non-root tag (and a failed or empty read).

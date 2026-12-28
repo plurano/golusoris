@@ -225,6 +225,14 @@ verifies that GitHub's "latest release" marker and the `.../releases/latest`
 API endpoint that downstream apps and CI resolve against still track the root
 module.
 
+Before enabling automatic publication, apply the [core tag ruleset](.github/rulesets/core-release-tags.json)
+to prevent updates and deletions between verification and publication.
+A failed run can leave a public release. Check the release page, the tag's
+commit and the root Latest marker in the job log. If a read failed, rerun
+the job. It skips publication for a public page and repeats all three
+checks. If the tag or published contents are wrong, stop and prepare a
+corrected patch release.
+
 Downstream apps can gate deploys on the provenance attestations via the
 reusable [`verify-provenance.yml`](.github/workflows/verify-provenance.yml)
 workflow. See [`SECURITY.md`](SECURITY.md) for the full supply-chain
