@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.1](https://github.com/plurano/golusoris/compare/core/v0.14.0...core/v0.14.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update the Go modules of all packages ([#1772](https://github.com/plurano/golusoris/issues/1772)) ([55217ba](https://github.com/plurano/golusoris/commit/55217baebcf7d221250ac8323910f7005fbd0998))
+
 ## [0.14.0](https://github.com/plurano/golusoris/compare/core/v0.13.0...core/v0.14.0) (2026-12-26)
 
 

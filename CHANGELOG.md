@@ -15,6 +15,16 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.23.1](https://github.com/plurano/golusoris/compare/v0.23.0...v0.23.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update go modules (non-major) ([#1719](https://github.com/plurano/golusoris/issues/1719)) ([69e6c1f](https://github.com/plurano/golusoris/commit/69e6c1f4eb5c684518df2fc64a0f7634136ea732))
+* **deps:** update module github.com/chromedp/cdproto to v0.162.6 ([#1751](https://github.com/plurano/golusoris/issues/1751)) ([fa72b80](https://github.com/plurano/golusoris/commit/fa72b8006885f2251c0232b61642bd50d8c55c64))
+* **deps:** update the Go modules of all packages ([#1772](https://github.com/plurano/golusoris/issues/1772)) ([55217ba](https://github.com/plurano/golusoris/commit/55217baebcf7d221250ac8323910f7005fbd0998))
+* **storage:** keep a failed tus cleanup findable and share the retry loop ([#1744](https://github.com/plurano/golusoris/issues/1744)) ([5a389c7](https://github.com/plurano/golusoris/commit/5a389c7123553b43b8584cb741e308bda1f348ae))
+
 ## [0.23.0](https://github.com/plurano/golusoris/compare/v0.22.9...v0.23.0) (2026-12-26)
 
 
