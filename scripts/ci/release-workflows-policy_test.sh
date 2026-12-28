@@ -180,7 +180,7 @@ check_release_caller() {
 	for contract in \
 		'    needs: [require-green-ci, apidiff, depth-evidence]' \
 		"if: \${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}" \
-		'bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"' \
+		'bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"' \
 		'uses: ./.github/workflows/release-build.yml'; do
 		grep -Fq -- "$contract" "$path" || {
 			printf 'release caller lacks contract %s\n' "$contract" >&2
@@ -288,7 +288,7 @@ jobs:
         shell: bash
         env:
           GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"
+        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
   release-build:
     name: GoReleaser
     needs: [require-green-ci, apidiff, depth-evidence]
@@ -1276,23 +1276,27 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
 	'      - name: Require e2e, upgrade and dogfood evidence for the released range\n        "continue-on-error": true'
 # shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
-refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}", got         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" || true' \
-	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}")$' \
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"' \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}") "\$\{GITHUB_SHA\}"$' \
+	'\1'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}" || true' \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}" "\$\{GITHUB_SHA\}")$' \
 	'\1 || true'
 # shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
 refuse_core_caller_change 'release caller differs from the expected workflow: expected   release-build:, got           || true' \
-	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}")$' \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}" "\$\{GITHUB_SHA\}")$' \
 	'\1\n          || true'
 # shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
-refuse_core_caller_change "release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check \"\${GITHUB_REF_NAME}\", got         run: bash scripts/ci/release-depth-evidence.sh check \"\${GITHUB_REF_NAME}\" \\" \
-	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}")$' \
+refuse_core_caller_change "release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check \"\${GITHUB_REF_NAME}\" \"\${GITHUB_SHA}\", got         run: bash scripts/ci/release-depth-evidence.sh check \"\${GITHUB_REF_NAME}\" \"\${GITHUB_SHA}\" \\" \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}" "\$\{GITHUB_SHA\}")$' \
 	'\1 \\\n          || true'
 # shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
-refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}", got         run: echo bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"' \
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: echo bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"' \
 	'^        run: (bash scripts/ci/release-depth-evidence\.sh .*)$' \
 	'        run: echo \1'
 # shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
-refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}", got         run: >' \
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: >' \
 	'^        run: (bash scripts/ci/release-depth-evidence\.sh .*)$' \
 	'        run: >\n          \1'
 # shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.

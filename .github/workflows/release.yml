@@ -121,7 +121,7 @@ jobs:
         shell: bash
         env:
           GITHUB_REF_NAME: ${{ github.ref_name }}
-        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"
+        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
 
   release-build:
     name: GoReleaser
