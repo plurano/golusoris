@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/container/registry/sign/kms/gcp. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/container/registry/sign/kms/gcp
 
 go 1.27.5
