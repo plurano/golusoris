@@ -22,8 +22,9 @@ import (
 // fakeDeliverStore is a minimal Store fake for exercising deliver's
 // extracted helpers directly, without going through Dispatch/Replay.
 type fakeDeliverStore struct {
-	saved []Delivery
-	err   error
+	saved     []Delivery
+	err       error
+	honourCtx bool // refuse a save on a done context, as a database does
 }
 
 func (s *fakeDeliverStore) SaveEndpoint(context.Context, Endpoint) error { return nil }
@@ -38,9 +39,12 @@ func (s *fakeDeliverStore) ListEndpoints(context.Context, string) ([]Endpoint, e
 
 func (s *fakeDeliverStore) DeleteEndpoint(context.Context, string) error { return nil }
 
-func (s *fakeDeliverStore) SaveDelivery(_ context.Context, d Delivery) error {
+func (s *fakeDeliverStore) SaveDelivery(ctx context.Context, d Delivery) error {
 	if s.err != nil {
 		return s.err
+	}
+	if s.honourCtx && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	s.saved = append(s.saved, d)
 	return nil
@@ -180,7 +184,8 @@ func TestDeliverCancelDuringRequestWithZeroBackoff(t *testing.T) {
 	require.Equal(t, StatusPending, store.saved[0].Status)
 }
 
-// Exhausting the final allowed attempt dead-letters the delivery even when the caller cancels mid-request.
+// Boundary: with a store that ignores the context, a cancel during the final
+// allowed attempt still dead-letters the delivery.
 func TestDeliverCancelOnLastAttemptDeadLettersWithoutCanceledError(t *testing.T) {
 	t.Parallel()
 	store := &fakeDeliverStore{}
@@ -207,6 +212,30 @@ func TestDeliverCancelOnLastAttemptDeadLettersWithoutCanceledError(t *testing.T)
 	require.Len(t, store.saved, 2)
 	require.Equal(t, StatusPending, store.saved[0].Status)
 	require.Equal(t, StatusFailed, store.saved[1].Status)
+}
+
+// Boundary: a store that honours the context refuses the save after the same
+// cancel, so the save error comes back and nothing is stored as failed.
+func TestDeliverCancelOnLastAttemptReturnsSaveErrorFromContextAwareStore(t *testing.T) {
+	t.Parallel()
+	store := &fakeDeliverStore{honourCtx: true}
+	d := newDeliverTestDispatcher(store, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
+	d.opts.MaxAttempts = 1
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, r.Context().Err()
+	})}
+	del := &Delivery{ID: "d1", Status: StatusPending}
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.EqualError(t, err, "webhooks/out: save delivery d1: context canceled")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, del.Attempts)
+	require.Equal(t, StatusPending, del.Status)
+	require.Empty(t, store.saved)
 }
 
 // Negative: cancel during the wait returns context.Canceled, sends no
