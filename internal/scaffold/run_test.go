@@ -64,6 +64,22 @@ func TestRunTimesOutFromBackground(t *testing.T) {
 	require.FileExists(t, marker, "helper must start before the deadline")
 }
 
+// TestRunReturnsWhenGrandchildKeepsOutputOpen verifies a process left behind by the command cannot hold Run up.
+func TestRunReturnsWhenGrandchildKeepsOutputOpen(t *testing.T) {
+	t.Parallel()
+	requireGitTool(t)
+	runner, err := NewRunner(t.Context())
+	require.NoError(t, err)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	name, args := helperCommand("orphan", 0, 0)
+	t.Cleanup(func() { killRecordedProcess(t, pidFile) })
+
+	_, err = runner.Run(t.Context(), Command{Name: name, Args: append(args, pidFile), OutputLimit: 128})
+
+	require.ErrorIs(t, err, exec.ErrWaitDelay)
+	requireSingleScaffoldPrefix(t, err)
+}
+
 // TestRunPreservesEarlierCallerDeadline verifies that an earlier caller deadline overrides Command.Timeout.
 func TestRunPreservesEarlierCallerDeadline(t *testing.T) {
 	t.Parallel()
@@ -164,22 +180,22 @@ func TestRunRefusesInvalidLimitsAndCommands(t *testing.T) {
 	marker, name, args := blockingHelper(t)
 
 	_, err = runner.Run(t.Context(), Command{Name: name, Args: args, Timeout: -time.Second})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "negative timeout")
 	requireSingleScaffoldPrefix(t, err)
 	require.NoFileExists(t, marker)
 
 	_, err = runner.Run(t.Context(), Command{Name: name, Args: args, OutputLimit: -1})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "negative output limit")
 	requireSingleScaffoldPrefix(t, err)
 	require.NoFileExists(t, marker)
 
 	_, err = runner.Run(t.Context(), Command{})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "command name is empty")
 	requireSingleScaffoldPrefix(t, err)
 
 	var uninitialized Runner
 	_, err = uninitialized.Run(t.Context(), Command{Name: name, Args: args})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "not initialized")
 	requireSingleScaffoldPrefix(t, err)
 
 	okName, okArgs := helperCommand("output", 16, 0)
@@ -283,25 +299,25 @@ func TestNewRunnerRejectsInvalidGitBootstrap(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		mode     string
+		wantText string
 		wantExit bool
 	}{
-		{name: "non-zero exit", mode: "nonzero", wantExit: true},
-		{name: "empty list", mode: "empty"},
-		{name: "invalid variable name", mode: "invalid-line"},
-		{name: "truncated output", mode: "truncated"},
+		{name: "non-zero exit", mode: "nonzero", wantText: "simulated git failure", wantExit: true},
+		{name: "empty list", mode: "empty", wantText: "returned empty list"},
+		{name: "invalid variable name", mode: "invalid-line", wantText: "invalid environment variable name"},
+		{name: "truncated output", mode: "truncated", wantText: "--local-env-vars output truncated"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv(fakeGitModeEnv, tt.mode)
 
 			runner, err := NewRunner(t.Context())
 
-			require.Error(t, err)
+			require.ErrorContains(t, err, tt.wantText)
 			require.Nil(t, runner)
 			requireSingleScaffoldPrefix(t, err)
 			if tt.wantExit {
 				var exitErr *exec.ExitError
 				require.ErrorAs(t, err, &exitErr)
-				require.ErrorContains(t, err, "simulated git failure")
 			}
 		})
 	}
@@ -325,12 +341,15 @@ func TestRunSetsPWDForDir(t *testing.T) {
 	dir := makeTempSubdir(t, "work")
 	runner, err := NewRunner(t.Context())
 	require.NoError(t, err)
-
+	t.Chdir(filepath.Dir(dir))
 	name, args := helperCommand("env", 0, 0)
-	out, err := runner.Run(t.Context(), Command{Name: name, Args: args, Dir: dir, OutputLimit: 1 << 20})
 
-	require.NoError(t, err)
-	require.Equal(t, dir, parseNullEnv(out)["PWD"])
+	for _, given := range []string{dir, filepath.Base(dir)} {
+		out, runErr := runner.Run(t.Context(), Command{Name: name, Args: args, Dir: given, OutputLimit: 1 << 20})
+
+		require.NoError(t, runErr)
+		require.Equal(t, dir, parseNullEnv(out)["PWD"], "Dir %q", given)
+	}
 }
 
 // TestNewRunnerHonorsBootstrapDeadline verifies the bootstrap git lookup obeys caller context deadlines.
@@ -412,9 +431,38 @@ func TestFilterEnvCaseSensitivity(t *testing.T) {
 		"=C:=C:\\work",
 	}, folded)
 
+	require.Equal(t, []string{"BARE"}, filterEnv([]string{"BARE", "GIT_DIR"}, blocked, false))
+
 	empty := filterEnv([]string{"GIT_DIR=/repo/.git"}, blocked, false)
 	require.NotNil(t, empty)
 	require.Empty(t, empty)
+}
+
+// TestResolveLimitsDefaults verifies zero bounds take the documented defaults and set bounds stay.
+func TestResolveLimitsDefaults(t *testing.T) {
+	t.Parallel()
+	timeout, limit, err := resolveLimits(0, 0)
+	require.NoError(t, err)
+	require.Equal(t, 5*time.Minute, timeout)
+	require.Equal(t, 64<<10, limit)
+
+	timeout, limit, err = resolveLimits(time.Second, 7)
+	require.NoError(t, err)
+	require.Equal(t, time.Second, timeout)
+	require.Equal(t, 7, limit)
+}
+
+// TestBoundedOutputKeepsMemoryBounded verifies bytes past the limit are not stored.
+func TestBoundedOutputKeepsMemoryBounded(t *testing.T) {
+	t.Parallel()
+	output := &boundedCommandOutput{limit: 8}
+	for range 3 {
+		written, err := output.Write([]byte("123456"))
+		require.NoError(t, err)
+		require.Equal(t, 6, written)
+	}
+	require.Len(t, output.bytes, 8)
+	require.True(t, output.isTruncated())
 }
 
 // TestParseLocalEnvVars verifies CRLF handling and rejection of empty or non-identifier variable lines.
@@ -441,6 +489,8 @@ func TestRunnerHelperProcess(t *testing.T) {
 	switch args[0] {
 	case "block":
 		runBlockingMode(args)
+	case "orphan":
+		runOrphanMode(args)
 	case "output":
 		runOutputMode(args)
 	case "env":
@@ -489,6 +539,32 @@ func runBlockingMode(args []string) {
 	}
 	// A pending timer keeps the runtime deadlock detector quiet; select {} exits 2 in cgo-free binaries.
 	time.Sleep(helperBlockFor)
+}
+
+// runOrphanMode leaves a blocking child behind that shares this process's output, and records its process ID.
+func runOrphanMode(args []string) {
+	name, childArgs := helperCommand("block", 0, 0)
+	child := exec.CommandContext(context.Background(), name, childArgs...)
+	child.Stdout, child.Stderr = os.Stdout, os.Stderr
+	if err := child.Start(); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(args[3], []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+		panic(err)
+	}
+	os.Exit(0)
+}
+
+// killRecordedProcess ends the process whose ID runOrphanMode wrote to pidFile.
+func killRecordedProcess(t *testing.T, pidFile string) {
+	t.Helper()
+	raw, err := os.ReadFile(pidFile) // #nosec G304 -- path is built by the test
+	require.NoError(t, err)
+	pid, err := strconv.Atoi(string(raw))
+	require.NoError(t, err)
+	process, err := os.FindProcess(pid)
+	require.NoError(t, err)
+	require.NoError(t, process.Kill())
 }
 
 // runOutputMode writes combined stdout and stderr bytes totaling args[1] and exits with args[2].

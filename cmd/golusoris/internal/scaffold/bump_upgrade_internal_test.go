@@ -8,6 +8,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -195,4 +197,27 @@ func assertBumpedToV020(t *testing.T) {
 	sumStr := string(sumData)
 	require.Contains(t, sumStr, "github.com/golusoris/golusoris v0.2.0 h1:")
 	require.Contains(t, sumStr, "github.com/golusoris/golusoris v0.2.0/go.mod h1:")
+}
+
+// TestCommandErrorKeepsBumpWording verifies the runner prefix never reaches the user's message.
+func TestCommandErrorKeepsBumpWording(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("exit status 1")
+	for _, tt := range []struct {
+		name        string
+		err         error
+		diagnostics string
+		want        string
+	}{
+		{name: "wrapped with output", err: fmt.Errorf("scaffold: run go: %w", cause), diagnostics: "no such module", want: "go get x: exit status 1\nno such module"},
+		{name: "wrapped without output", err: fmt.Errorf("scaffold: run go: %w", cause), want: "go get x: exit status 1"},
+		{name: "not wrapped", err: cause, diagnostics: "text", want: "go get x: exit status 1\ntext"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := commandError("go get x", tt.err, tt.diagnostics)
+			require.EqualError(t, err, tt.want)
+			require.ErrorIs(t, err, cause)
+		})
+	}
 }
