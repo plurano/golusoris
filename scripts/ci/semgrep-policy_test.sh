@@ -46,7 +46,7 @@ write_clean_go() {
 clean_root="$(new_repo clean)"
 write_clean_go "$clean_root"
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/semgrep-scan.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/semgrep-scan.sh" --root "$clean_root"
 
 positive_root="$(new_repo positive)"
 cat >"$positive_root/bad.go" <<'EOF'
@@ -79,7 +79,7 @@ mkdir -p "$fixture_root/.config/hiss/testdata/HISS-08/go/positive"
 cp "$positive_root/bad.go" \
 	"$fixture_root/.config/hiss/testdata/HISS-08/go/positive/bad.go"
 git -C "$fixture_root" add .
-bash "$fixture_root/scripts/ci/semgrep-scan.sh" --root "$fixture_root" >/dev/null
+expect_success bash "$fixture_root/scripts/ci/semgrep-scan.sh" --root "$fixture_root"
 
 parse_root="$(new_repo parse-error)"
 cat >"$parse_root/broken.go" <<'EOF'
@@ -102,7 +102,7 @@ alias_root="$(new_repo generic-alias)"
 write_clean_go "$alias_root"
 write_generic_alias "$alias_root/jobs/types.go"
 git -C "$alias_root" add .
-bash "$alias_root/scripts/ci/semgrep-scan.sh" --root "$alias_root" >/dev/null
+expect_success bash "$alias_root/scripts/ci/semgrep-scan.sh" --root "$alias_root"
 
 alias_finding_root="$(new_repo generic-alias-finding)"
 write_clean_go "$alias_finding_root"
@@ -158,7 +158,7 @@ func TestPlanted(t *testing.T) {
 }
 EOF
 git -C "$callback_assert_root" add .
-bash "$callback_assert_root/scripts/ci/semgrep-scan.sh" --root "$callback_assert_root" >/dev/null
+expect_success bash "$callback_assert_root/scripts/ci/semgrep-scan.sh" --root "$callback_assert_root"
 
 handler_fatal_root="$(new_repo httpcache-handler-fatal)"
 mkdir -p "$handler_fatal_root/httpx/httpcache"
@@ -207,7 +207,7 @@ func TestPlanted(t *testing.T) {
 }
 EOF
 git -C "$handler_assert_root" add .
-bash "$handler_assert_root/scripts/ci/semgrep-scan.sh" --root "$handler_assert_root" >/dev/null
+expect_success bash "$handler_assert_root/scripts/ci/semgrep-scan.sh" --root "$handler_assert_root"
 
 # credential-url-in-do-error: url.Error repeats the request URL, so a credential in it reaches the error text.
 # credential_case NAME fail|clean: plant one sender, its Send body read from stdin, and scan it.
@@ -224,7 +224,7 @@ credential_case() {
 	} >"$root/sender.go"
 	git -C "$root" add .
 	if [[ "$2" == clean ]]; then
-		bash "$root/scripts/ci/semgrep-scan.sh" --root "$root" >/dev/null
+		expect_success bash "$root/scripts/ci/semgrep-scan.sh" --root "$root"
 		return
 	fi
 	expect_semgrep_failure 'credential-url-in-do-error' bash "$root/scripts/ci/semgrep-scan.sh" --root "$root"
