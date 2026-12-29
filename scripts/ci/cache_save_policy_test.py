@@ -41,6 +41,7 @@ GO_KEY = (
     "go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-"
     "${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}"
 )
+IMAGE_KEY = "tc-images-${{ runner.os }}-${{ hashFiles('.github/testcontainers-images.txt') }}"
 IMAGE_COMMAND = r'''printf 'name=%s\n' "${ImageOS:-none}" >> "$GITHUB_OUTPUT"'''
 PACT = ".workingdir/cache/pact-ffi"
 API = "workflows/praetor-api.yml"
@@ -237,6 +238,9 @@ def check_pair(steps: list[dict[str, str]], label: str, save_if: str, restore_if
         found.append(f"{label}: save and restore steps differ in key or path")
     if any(not step.get("with.key") for step in steps):
         found.append(f"{label}: missing cache key")
+    # Any other input can widen what is restored: restore-keys matches another image's prefix.
+    extra = {name.removeprefix("with.") for step in steps for name in step if name.startswith("with.")}
+    found.extend(f"{label}: unexpected cache input {name}" for name in sorted(extra - {"key", "path"}))
     return found
 
 
@@ -295,6 +299,8 @@ def violations(files: dict[str, str]) -> list[str]:
     )
     found.extend(check_go(read_source(files[ACTION]).steps, pairs[ACTION]))
     found.extend(check_pair(pairs[CI], "testcontainers", IMAGE_SAVE, IMAGE_RESTORE))
+    if any(step.get("with.key") != IMAGE_KEY for step in pairs[CI]):
+        found.append("testcontainers: expected key from the image list")
     return found
 
 
@@ -378,6 +384,16 @@ class CacheSavePolicyTest(unittest.TestCase):
         mismatch = "testcontainers: save and restore steps differ in key or path"
         self.plant(CI, "key: tc-images-", "key: other-", mismatch, 1)
         self.plant(CI, "key: tc-images-", "other: tc-images-", "testcontainers: missing cache key")
+        fixed = "testcontainers: expected key from the image list"
+        self.plant(CI, IMAGE_KEY, "tc-images-${{ runner.os }}", fixed)
+
+    def test_pair_inputs(self) -> None:
+        """Reject fallback keys and every other input that widens a paired restore."""
+        for file, label, key in [(ACTION, "Go", "key: go-"), (CI, "testcontainers", "key: tc-images-")]:
+            for name in ("restore-keys", "enableCrossOsArchive", "lookup-only"):
+                for count in (1, -1):
+                    extra = f"{name}: go-\n          {key}" if file == CI else f"{name}: go-\n        {key}"
+                    self.plant(file, key, extra, f"{label}: unexpected cache input {name.lower()}", count)
 
     def test_extra_writers(self) -> None:
         """Find writers outside known steps, including quoted uses and implicit Go caching."""
