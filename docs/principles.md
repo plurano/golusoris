@@ -181,15 +181,15 @@ Each line names the file or command that enforces it; [`.github/workflows/ci.yml
 
 ### Common tasks
 
-The repository ships a skill or a command for each recurring change, so a coding client and a person follow the same steps.
+Open the guide for the task you want to perform. Each guide lists the steps and checks to run.
 
-| Task | Command or skill |
+| Task | Guide or command |
 | :--- | :--- |
-| Add an fx module | `/wire-fx-module` |
-| Add an ogen handler stub | `/scaffold-ogen-handler` |
-| Add a river worker | `/add-river-worker` |
-| Add a database migration | `/add-migration` |
-| Move an app to a newer golusoris | `/bump-golusoris` or `golusoris bump <version>` |
+| Add an fx module | [Wire an fx module](https://github.com/plurano/golusoris/blob/main/.claude/skills/wire-fx-module.md) |
+| Add an ogen handler stub | [Scaffold an ogen handler](https://github.com/plurano/golusoris/blob/main/.claude/skills/scaffold-ogen-handler.md) |
+| Add a river worker | [Add a river worker](https://github.com/plurano/golusoris/blob/main/.claude/skills/add-river-worker.md) |
+| Add a database migration | [Create a migration](https://github.com/plurano/golusoris/blob/main/.claude/skills/add-migration.md) |
+| Move an app to a newer golusoris | [Upgrade golusoris](https://github.com/plurano/golusoris/blob/main/.claude/skills/bump-golusoris.md) or `golusoris bump <version>` |
 | See every skill | [`.claude/skills/`](https://github.com/plurano/golusoris/tree/main/.claude/skills) |
 | Change or add a module | Update the module list in `README.md`; for a new top-level package also the layout in the root `AGENTS.md`; give each new package its own `AGENTS.md` |
 | Open a research or hardening pull request | Update the `AGENTS.md` of each touched module, add a short record of the decision or the benchmark, and update the private work state |

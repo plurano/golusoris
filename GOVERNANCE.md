@@ -195,9 +195,9 @@ the root module and the `core/` sub-module
 ([ADR-0017](docs/adr/0017-lean-core-submodule.md)) as separate components.
 Once that PR is merged, release-please creates `vX.Y.Z` (a draft root
 release, force-tag-creation, published by `release.yml` after GoReleaser fills
-it) and `core/vX.Y.Z` tags itself with the release App token when the `core/`
-sub-module changed in that release (its release stays a draft), and relabels
-the PR `autorelease: tagged`.
+it) and, when the `core/` sub-module changed in that release, `core/vX.Y.Z`
+with the release App token (also a draft, published by `release.yml` without
+the latest mark). It then relabels the PR `autorelease: tagged`.
 The two tags share a commit only in that case (v0.10.0 and core/v0.9.1 do,
 v0.10.1 has no core tag). The project is pre-1.0:
 breaking changes are permitted between minor versions and called out in the
@@ -217,10 +217,21 @@ failed during Rekor publication, so source-tree SBOM attestations are not an
 every-tag guarantee; the next tag must prove the added retry path. Releases on
 this repository are immutable (enabled from `v0.10.1` onward): once
 published, a release's tag, assets and metadata cannot be edited or
-deleted. Only the root tag ever produces a GitHub Release — `core/vX.Y.Z`
-is a Go-module version tag with no Release object of its own — so GitHub's
-"latest release" marker, and the `.../releases/latest` API endpoint that
-downstream apps and CI resolve against, always track the root module.
+deleted. Pushing a `core/vX.Y.Z` tag also triggers `release.yml`: once green CI
+on the tagged commit and the depth-evidence check pass, `publish-core`
+publishes the draft `core/vX.Y.Z` GitHub Release page automatically with
+`--latest=false` (source tag and release notes only, no binary archives) and
+verifies that GitHub's "latest release" marker and the `.../releases/latest`
+API endpoint that downstream apps and CI resolve against still track the root
+module.
+
+Before enabling automatic publication, apply the [core tag ruleset](.github/rulesets/core-release-tags.json)
+to prevent updates and deletions between verification and publication.
+A failed run can leave a public release. Check the release page, the tag's
+commit and the root Latest marker in the job log. If a read failed, rerun
+the job. It skips publication for a public page and repeats all three
+checks. If the tag or published contents are wrong, stop and prepare a
+corrected patch release.
 
 Downstream apps can gate deploys on the provenance attestations via the
 reusable [`verify-provenance.yml`](.github/workflows/verify-provenance.yml)

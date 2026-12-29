@@ -227,10 +227,11 @@ A maintainer:
 1. Reviews and merges the release PR.
 2. On merge, release-please creates `vX.Y.Z` (a draft root release,
    `force-tag-creation: true`, published by `release.yml` after GoReleaser
-   fills it) and `core/vX.Y.Z` tags itself with the release App token when the
-   `core` sub-module changed in that release (its release stays a draft,
-   so `releases/latest` keeps tracking the root module), and relabels the PR
-   `autorelease: tagged`.
+   fills it) and, when the `core` sub-module changed in that release, creates
+   `core/vX.Y.Z` with the release App token as a draft release (`draft: true`
+   keeps it from claiming `releases/latest` at creation time;
+   `force-tag-creation: true` creates the Git tag even though the page is a
+   draft), and relabels the PR `autorelease: tagged`.
 3. Pushing the root `vX.Y.Z` tag triggers two workflows:
    - [`release.yml`](.github/workflows/release.yml) — calls reusable
      [`release-build.yml`](.github/workflows/release-build.yml) which builds,
@@ -243,6 +244,12 @@ A maintainer:
      during Rekor publication while the release workflow and its per-archive
      SBOMs succeeded; confirm this workflow on the new tag before claiming its
      source-tree attestations are available.
+4. Pushing a `core/vX.Y.Z` tag triggers
+   [`release.yml`](.github/workflows/release.yml): after green CI on the tagged
+   commit and the depth-evidence check pass, `publish-core` publishes the draft
+   `core/vX.Y.Z` release page automatically with `--latest=false` (release
+   notes and tag only, no binary archives) and verifies that `releases/latest`
+   still tracks the root release.
 
 GitHub immutable releases are enabled, so a published release's assets
 cannot be amended — a mistake needs a new patch release, not a re-run.

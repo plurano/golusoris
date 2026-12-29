@@ -457,7 +457,7 @@ func foreignBundleCases(kp *sgsign.EphemeralKeypair) []foreignBundleCase {
 			name: "message signature over the manifest", reason: "predicate type",
 			bundle: func(t *testing.T, _ v1.Descriptor, _ v1.Hash, manifest []byte) []byte {
 				t.Helper()
-				return signContent(t, kp, &sgsign.PlainData{Data: manifest})
+				return signContent(t, kp, &sgsign.PlainData{DataReader: bytes.NewReader(manifest)})
 			},
 		},
 		{
