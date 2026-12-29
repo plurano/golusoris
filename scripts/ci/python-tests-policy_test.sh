@@ -12,6 +12,8 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-python-tests-policy.XXXXXX")"
 readonly suite_root
 trap 'find "$suite_root" -depth -delete' EXIT
@@ -71,12 +73,14 @@ write_suite "$clean_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTrue(
 write_suite "$clean_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$clean_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/checkout_stall_policy_test.py" 'self.assertTrue(True)'
+write_suite "$clean_root/scripts/ci/cache_save_policy_test.py" 'self.assertTrue(True)'
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/python-tests.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/python-tests.sh" --root "$clean_root"
 
 failure_root="$(new_repo failure)"
 write_suite "$failure_root/.config/lefthook/scripts/test_checkpoint.py" 'self.assertTrue(False)'
@@ -92,10 +96,12 @@ write_suite "$failure_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTru
 write_suite "$failure_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$failure_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/checkout_stall_policy_test.py" 'self.assertTrue(True)'
+write_suite "$failure_root/scripts/ci/cache_save_policy_test.py" 'self.assertTrue(True)'
 git -C "$failure_root" add .
 expect_failure 'FAILED' bash "$failure_root/scripts/ci/python-tests.sh" --root "$failure_root"
 
@@ -120,10 +126,12 @@ write_suite "$empty_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTrue(
 write_suite "$empty_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$empty_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/checkout_stall_policy_test.py" 'self.assertTrue(True)'
+write_suite "$empty_root/scripts/ci/cache_save_policy_test.py" 'self.assertTrue(True)'
 git -C "$empty_root" add .
 expect_failure 'NO TESTS RAN' bash "$empty_root/scripts/ci/python-tests.sh" --root "$empty_root"
 
@@ -142,10 +150,12 @@ write_suite "$symlink_root/scripts/ci/skill_frontmatter_test.py" 'self.assertTru
 write_suite "$symlink_root/scripts/ci/tiny-litert-sidecar-docs-policy_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/pull_test_images_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docstring_coverage_policy_test.py" 'self.assertTrue(True)'
+write_suite "$symlink_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/checkout_stall_policy_test.py" 'self.assertTrue(True)'
+write_suite "$symlink_root/scripts/ci/cache_save_policy_test.py" 'self.assertTrue(True)'
 git -C "$symlink_root" add .
 expect_failure 'Python tests refuse symlink input' \
 	bash "$symlink_root/scripts/ci/python-tests.sh" --root "$symlink_root"
@@ -163,10 +173,12 @@ required_suites=(
 	'scripts/ci/context_size_test.py'
 	'scripts/ci/skill_frontmatter_test.py'
 	'scripts/ci/docstring_coverage_policy_test.py'
+	'scripts/ci/discarded_stdout_policy_test.py'
 	'scripts/ci/docker_mirror_order_test.py'
 	'scripts/ci/bash32_compat_test.py'
 	'scripts/ci/download_retry_test.py'
 	'scripts/ci/checkout_stall_policy_test.py'
+	'scripts/ci/cache_save_policy_test.py'
 	'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
 )
 
@@ -197,8 +209,8 @@ git -C "$hook_root" -c user.name=policy -c user.email=policy@example.invalid -c 
 	commit -q -m fixture
 git -C "$hook_root" worktree add -q --detach "$suite_root/hook-linked"
 hook_git_dir="$(git -C "$suite_root/hook-linked" rev-parse --absolute-git-dir)"
-GIT_DIR="$hook_git_dir" bash "$suite_root/hook-linked/scripts/ci/python-tests.sh" \
-	--root "$suite_root/hook-linked" >/dev/null
+GIT_DIR="$hook_git_dir" expect_success bash "$suite_root/hook-linked/scripts/ci/python-tests.sh" \
+	--root "$suite_root/hook-linked"
 if [[ "$(git -C "$hook_root" config --get core.bare)" != false ]]; then
 	printf 'python-tests let an inherited GIT_DIR set core.bare in the shared config\n' >&2
 	exit 1
@@ -251,7 +263,10 @@ assert_required_suite_once() {
 		printf 'required suite did not run exactly once\n' >&2
 		return 1
 	fi
-	[[ "$output" == *'17 suites passed'* ]]
+	if [[ "$output" != *": ${#required_suites[@]} suites passed"* ]]; then
+		printf 'runner did not report %d required suites: %s\n' "${#required_suites[@]}" "$output" >&2
+		return 1
+	fi
 }
 
 extra_root="$(new_repo extra-suites)"
@@ -273,14 +288,14 @@ expect_failure 'refuse symlink input' bash "$extra_root/scripts/ci/python-tests.
 	--suite scripts/ci/linked_test.py
 extra_args=()
 for ((index = 0; index < 65; index++)); do extra_args+=(--suite scripts/ci/pull_test_images_test.py); done
-bash "$extra_root/scripts/ci/python-tests.sh" --root "$extra_root" "${extra_args[@]:0:128}" >/dev/null
+expect_success bash "$extra_root/scripts/ci/python-tests.sh" --root "$extra_root" "${extra_args[@]:0:128}"
 expect_failure 'usage:' bash "$extra_root/scripts/ci/python-tests.sh" --root "$extra_root" "${extra_args[@]}"
 
 # Missing discovery must fail even without an explicit selection.
 assert_required_discovery() {
 	local runner="$1" root="$2"
 	rm -f "$root/required.count"
-	bash "$runner" --root "$root" >/dev/null 2>&1
+	expect_success bash "$runner" --root "$root"
 	if [[ ! -f "$root/required.count" ]]; then
 		printf 'required pull_test_images suite was skipped\n' >&2
 		return 1
@@ -306,8 +321,46 @@ expect_failure 'required pull_test_images suite was skipped' \
 expect_failure 'required suite did not run exactly once' \
 	assert_required_suite_once "$suite_root/no-dedupe.sh" "$extra_root"
 
-python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/negative/test_complete_dimensions.py" >/dev/null
-python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/gap/test_positive_only.py" >/dev/null
+# The discarded-output scan reads every *_test.sh below scripts/, so a pull request that changes only one must run it.
+assert_shell_suite_in_scope() {
+	local runner="$1" root="$2" base output
+	base="$(git -C "$root" rev-parse HEAD)"
+	printf ':\n' >>"$root/scripts/hooks/sample_test.sh"
+	git -C "$root" add scripts/hooks/sample_test.sh
+	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false commit -q -m hook
+	output="$(CI_SCOPE_BASE="$base" bash "$runner" --root "$root" 2>&1)"
+	if [[ "$output" != *'suites passed'* ]]; then
+		printf 'changed shell suite did not run the Python suites: %s\n' "$output" >&2
+		return 1
+	fi
+}
+
+scope_root="$(new_repo scope)"
+write_git_suites "$scope_root" "'status', '--porcelain'" "'.'"
+mkdir -p "$scope_root/scripts/hooks"
+printf '#!/usr/bin/env bash\n' >"$scope_root/scripts/hooks/sample_test.sh"
+git -C "$scope_root" add .
+git -C "$scope_root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false commit -q -m base
+assert_shell_suite_in_scope "$scope_root/scripts/ci/python-tests.sh" "$scope_root"
+scope_base="$(git -C "$scope_root" rev-parse HEAD)"
+printf 'text\n' >"$scope_root/note.txt"
+git -C "$scope_root" add note.txt
+git -C "$scope_root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false commit -q -m note
+scope_output="$(CI_SCOPE_BASE="$scope_base" bash "$scope_root/scripts/ci/python-tests.sh" --root "$scope_root" 2>&1)"
+[[ "$scope_output" == *'skipping python-tests'* ]] || {
+	printf 'unrelated change was not skipped: %s\n' "$scope_output" >&2
+	exit 1
+}
+sed "s| 'scripts/\*_test[.]sh'||" "$scope_root/scripts/ci/python-tests.sh" >"$suite_root/no-shell-scope.sh"
+if cmp -s "$scope_root/scripts/ci/python-tests.sh" "$suite_root/no-shell-scope.sh"; then
+	printf 'scope mutation changed nothing\n' >&2
+	exit 1
+fi
+expect_failure 'changed shell suite did not run the Python suites' \
+	assert_shell_suite_in_scope "$suite_root/no-shell-scope.sh" "$scope_root"
+
+expect_success python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/negative/test_complete_dimensions.py"
+expect_success python3 -B "$repo_root/.config/hiss/testdata/HISS-15/python/gap/test_positive_only.py"
 expect_failure 'FAILED' python3 -B \
 	"$repo_root/.config/hiss/testdata/HISS-15/python/positive/test_failing_suite.py"
 

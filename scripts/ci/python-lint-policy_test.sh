@@ -32,7 +32,7 @@ clean_root="$(new_repo clean)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/python/negative/clean-module.py" \
 	"$clean_root/clean.py"
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/python-lint.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/python-lint.sh" --root "$clean_root"
 
 positive_root="$(new_repo positive)"
 install -m 0644 "$repo_root/.config/hiss/testdata/HISS-10/python/positive/unused-import.py" \
@@ -52,7 +52,7 @@ explained_root="$(new_repo explained)"
 printf '%s\n' 'import json  # noqa: F401 - imported only to exercise policy.' \
 	>"$explained_root/clean.py"
 git -C "$explained_root" add .
-bash "$explained_root/scripts/ci/python-lint.sh" --root "$explained_root" >/dev/null
+expect_success bash "$explained_root/scripts/ci/python-lint.sh" --root "$explained_root"
 
 empty_reason_root="$(new_repo empty-reason)"
 printf '%s\n' 'import json  # noqa: F401 -   ' >"$empty_reason_root/bad.py"
@@ -88,7 +88,7 @@ printf 'value = 1\n' >"$fixture_root/clean.py"
 mkdir -p "$fixture_root/.config/hiss/testdata/HISS-10/python/positive"
 printf 'import json\n' >"$fixture_root/.config/hiss/testdata/HISS-10/python/positive/bad.py"
 git -C "$fixture_root" add .
-bash "$fixture_root/scripts/ci/python-lint.sh" --root "$fixture_root" >/dev/null
+expect_success bash "$fixture_root/scripts/ci/python-lint.sh" --root "$fixture_root"
 
 if grep -Eq -- '--(select|extend-select|ignore|isolated)\b' "$repo_root/scripts/ci/python-lint.sh"; then
 	printf 'python-lint.sh must take Ruff rules only from ruff.toml\n' >&2

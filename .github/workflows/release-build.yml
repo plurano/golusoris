@@ -62,7 +62,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          # Each release tag would save a cache that later tags cannot reuse.
+          cache: false
 
       # cosign goes first: goreleaser-action verifies its checksums signature
       # with the cosign it finds on PATH.
