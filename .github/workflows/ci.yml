@@ -837,8 +837,26 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "helm.sh/helm/v4/cmd/helm@${HELM_VERSION}"
       - *docker-hub-mirror
       - *docker-info
+      - name: Compute the Kubernetes schema cache key
+        id: schema-key
+        run: |
+          key="$(bash scripts/ci/kubeconform.sh --cache-key)"
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Restore cached Kubernetes schemas
+        id: schema-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kubeconform-schemas
+          key: ${{ steps.schema-key.outputs.key }}
       - name: Validate static and rendered Kubernetes resources
-        run: bash scripts/ci/kubeconform.sh
+        run: KUBECONFORM_SCHEMA_DIR="$HOME/.cache/kubeconform-schemas" bash scripts/ci/kubeconform.sh
+      # Split restore/save persists verified schemas before a CNPG kind failure can abort post-job upload.
+      - name: Save Kubernetes schemas cache
+        if: success() && steps.schema-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kubeconform-schemas
+          key: ${{ steps.schema-key.outputs.key }}
       # Gap C14-02: a CNPG backup must bootstrap a recovery cluster with equal data.
       - *verified-download
       - name: Run CNPG backup restore in kind

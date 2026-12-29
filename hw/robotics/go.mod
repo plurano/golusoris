@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/hw/robotics. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/hw/robotics
 
 go 1.27.5

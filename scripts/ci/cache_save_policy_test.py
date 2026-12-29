@@ -91,6 +91,7 @@ ALLOWED = {
     (CI, CACHE, PACT): "Only the pinned Pact FFI asset.",
     ("workflows/portability.yml", CACHE, PACT): "Only the pinned Pact FFI asset.",
     (CI, CACHE, VACUUM): "Only the verified vacuum binary.",
+    (CI, "actions/cache/save", "~/.cache/kubeconform-schemas"): "Only the pinned Kubernetes schemas, on a new key.",
     (REUSABLE, CACHE, VACUUM): "Only the verified vacuum binary in the caller's store.",
     ("workflows/portability.yml", CACHE, ".workingdir/cache/llvm-mingw"): "Pinned Windows toolchain.",
     (APT, "actions/cache/save", "${{ runner.temp }}/apt-archives"): "Only downloaded Debian packages.",
