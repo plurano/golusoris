@@ -66,7 +66,8 @@ jobs:
       - name: Decide the CI scope gate
         shell: bash
         env:
-          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          # Only the skip decision sees the group base. Mixed groups still test every Go module.
+          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha == github.sha && github.event.merge_group.base_sha || '' }}
         run: |
           gated="$(python -B scripts/ci/ci_scope.py gate)"
           case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac

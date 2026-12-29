@@ -340,6 +340,32 @@ class CiScopeTest(unittest.TestCase):
         self.assertIn("ci-scope: full", proc.stderr)
         self.assertIn("go.mod", proc.stderr)
 
+    def test_portability_queue_base_is_only_used_for_the_gate(self) -> None:
+        """A mixed group must still build all modules on every platform."""
+        path = REPO_ROOT / ".github/workflows/portability.yml"
+        workflow = path.read_text(encoding="utf-8")
+        gate, build = workflow.split(
+            "- name: Build, vet, and short-test every Go module"
+        )
+        pr = "github.event_name == 'pull_request' && github.event.pull_request.base.sha"
+        queue = "github.event_name == 'merge_group' && github.event.merge_group.head_sha == github.sha"
+        expected = pr + " || " + queue + " && github.event.merge_group.base_sha"
+        pattern = r"(?m)^ +CI_SCOPE_BASE: \$\{\{ (.+) \|\| '' \}\}$"
+        self.assertEqual(re.findall(pattern, gate), [expected])
+        self.assertEqual(re.findall(pattern, build), [pr])
+
+    def test_queue_gate_includes_changes_before_the_last_commit(self) -> None:
+        """A documentation commit cannot hide a code change earlier in the group."""
+        self._write("core/core.go", "package core\n// changed\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "change code")
+        last = self._git("rev-parse", "HEAD").strip()
+        self._write("docs/guide.md")
+        self._git("add", ".")
+        self._git("commit", "-m", "change docs")
+        self.assertEqual(self._run_scope("gate", base=last).stdout.strip(), "skip")
+        self.assertEqual(self._gate()[0], "run")
+
     def test_negative_gate_go_file_runs(self) -> None:
         """One Go file next to docs runs the gated jobs."""
         self._write("docs/guide.md")
