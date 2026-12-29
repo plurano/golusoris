@@ -1,0 +1,350 @@
+// SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+//
+// SPDX-License-Identifier: EUPL-1.2
+
+package capabilities_test
+
+import (
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/golusoris/golusoris/core/capabilities"
+)
+
+const validBuilderYAML = `version: 1
+framework: github.com/golusoris/golusoris
+modules:
+  - github.com/golusoris/golusoris/core
+packages:
+  - import: github.com/golusoris/golusoris/core/config
+    module: github.com/golusoris/golusoris/core
+    domain: config
+    capabilities: [config.loader]
+  - import: github.com/golusoris/golusoris/authz
+    domain: authz
+    capabilities: [authz.casbin]
+    builder:
+      name: authz
+      option: Module
+      supply: [Options]
+  - import: github.com/golusoris/golusoris/db/migrate
+    domain: db
+    capabilities: [db.migrate]
+    builder:
+      name: db
+      option: Module
+      requires: [db.postgres]
+      config:
+        keys: [db.migrate.path, db.migrate.auto]
+  - import: github.com/golusoris/golusoris/db/pgx
+    domain: db
+    capabilities: [db.postgres]
+    builder:
+      name: db
+      option: Module
+      config:
+        keys: [db.dsn]
+        compound: [db.connect_timeout]
+      readiness: ReadinessModule
+  - import: github.com/golusoris/golusoris/jobs
+    domain: jobs
+    capabilities: [jobs.queue]
+    builder:
+      name: jobs
+      option: Module
+      requires: [db.postgres]
+      config:
+        compound: [jobs.producer_only]
+      migrations:
+        func: Migrate
+  - import: github.com/golusoris/golusoris/outbox
+    domain: outbox
+    capabilities: [jobs.outbox]
+    builder:
+      name: outbox
+      option: Module
+      requires: [db.migrate, jobs.queue]
+      supply: [Dispatcher]
+      config:
+        keys: [outbox.enabled]
+        compound: [outbox.retry_delay]
+      migrations:
+        fs: MigrationsFS
+`
+
+const builderRejectionBase = `version: 1
+framework: github.com/golusoris/golusoris
+packages:
+  - import: github.com/golusoris/golusoris/core/nonbuilder
+    domain: core
+    capabilities: [core.plain]
+  - import: github.com/golusoris/golusoris/db/pgx
+    domain: db
+    capabilities: [db.postgres]
+    builder:
+      name: db
+      option: Module
+`
+
+const targetBuilderImport = "github.com/golusoris/golusoris/pkg/target"
+
+// withTargetBuilder appends a target package carrying builderBlock to builderRejectionBase.
+func withTargetBuilder(builderBlock string) string {
+	return builderRejectionBase + "  - import: " + targetBuilderImport + "\n    domain: app\n    capabilities: [app.svc]\n    builder:\n" + builderBlock
+}
+
+// packageImports extracts the short repository-relative import path of each package in pkgs.
+func packageImports(pkgs []capabilities.Package) []string {
+	out := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		out = append(out, strings.TrimPrefix(p.Import, "github.com/golusoris/golusoris/"))
+	}
+	return out
+}
+
+// assertInvalidWithImport checks that src fails Parse with ErrInvalid naming wantImport.
+func assertInvalidWithImport(t *testing.T, src, wantImport string) {
+	t.Helper()
+	_, err := capabilities.Parse([]byte(src))
+	if !errors.Is(err, capabilities.ErrInvalid) {
+		t.Fatalf("got err = %v, want ErrInvalid", err)
+	}
+	if !strings.Contains(err.Error(), wantImport) {
+		t.Fatalf("error %q does not name import %q", err.Error(), wantImport)
+	}
+}
+
+// TestBuilderParseAndFields verifies decoding of every builder schema field.
+func TestBuilderParseAndFields(t *testing.T) {
+	t.Parallel()
+	idx, err := capabilities.Parse([]byte(validBuilderYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	wantNames := []string{"authz", "db", "jobs", "outbox"}
+	if got := idx.BuilderNames(); !slices.Equal(got, wantNames) {
+		t.Fatalf("BuilderNames() = %v, want %v", got, wantNames)
+	}
+	for _, tc := range []struct {
+		pkg  string
+		want capabilities.Builder
+	}{
+		{"db/pgx", capabilities.Builder{Readiness: "ReadinessModule"}},
+		{"outbox", capabilities.Builder{Migrations: &capabilities.BuilderMigrations{FS: "MigrationsFS"}}},
+		{"jobs", capabilities.Builder{Migrations: &capabilities.BuilderMigrations{Func: "Migrate"}}},
+	} {
+		pkg, ok := idx.Lookup("github.com/golusoris/golusoris/" + tc.pkg)
+		if !ok || pkg.Builder == nil {
+			t.Fatalf("%s: no builder block", tc.pkg)
+		}
+		if pkg.Builder.Readiness != tc.want.Readiness || !reflect.DeepEqual(pkg.Builder.Migrations, tc.want.Migrations) {
+			t.Fatalf("%s builder = %+v, want readiness and migrations of %+v", tc.pkg, *pkg.Builder, tc.want)
+		}
+	}
+}
+
+// TestBuilderBoundaryCases verifies single-character names, empty selections, and indices without builders.
+func TestBuilderBoundaryCases(t *testing.T) {
+	t.Parallel()
+	plainIdx, err := capabilities.Parse([]byte(valid))
+	if err != nil {
+		t.Fatalf("Parse plain: %v", err)
+	}
+	if names := plainIdx.BuilderNames(); len(names) != 0 {
+		t.Fatalf("plain BuilderNames() = %v, want empty", names)
+	}
+	if pkgs, selErr := plainIdx.Select(nil); selErr != nil || len(pkgs) != 0 {
+		t.Fatalf("plain Select(nil) = %v, %v; want empty, nil", pkgs, selErr)
+	}
+	if _, selErr := plainIdx.Select([]string{"db"}); !errors.Is(selErr, capabilities.ErrUnknownBuilder) || !strings.Contains(selErr.Error(), "none") {
+		t.Fatalf("plain Select([db]) = %v, want ErrUnknownBuilder with known: none", selErr)
+	}
+
+	singleLetter := valid + `  - import: github.com/golusoris/golusoris/x
+    domain: x
+    capabilities: [x.one]
+    builder:
+      name: a
+      option: X
+`
+	singleIdx, err := capabilities.Parse([]byte(singleLetter))
+	if err != nil {
+		t.Fatalf("single-letter builder name: %v", err)
+	}
+	if got := singleIdx.BuilderNames(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("BuilderNames() = %v, want [a]", got)
+	}
+}
+
+// TestBuilderSelectOrderAndDeduplication verifies requirement-first ordering, file order, and de-duplication.
+func TestBuilderSelectOrderAndDeduplication(t *testing.T) {
+	t.Parallel()
+	idx, err := capabilities.Parse([]byte(validBuilderYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	cases := []struct {
+		name  string
+		input []string
+		want  []string
+	}{
+		{name: "empty slice", input: []string{}, want: []string{}},
+		{name: "shared name orders requirement before dependent", input: []string{"db"}, want: []string{"db/pgx", "db/migrate"}},
+		{name: "single requirement pulled ahead", input: []string{"jobs"}, want: []string{"db/pgx", "jobs"}},
+		{name: "transitive diamond deduplicated in order", input: []string{"outbox"}, want: []string{"db/pgx", "db/migrate", "jobs", "outbox"}},
+		{name: "duplicate choices and reverse argument order follow file order", input: []string{"jobs", "authz", "jobs"}, want: []string{"authz", "db/pgx", "jobs"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pkgs, selErr := idx.Select(tc.input)
+			if selErr != nil {
+				t.Fatalf("Select(%v): %v", tc.input, selErr)
+			}
+			if got := packageImports(pkgs); !slices.Equal(got, tc.want) {
+				t.Fatalf("Select(%v) = %v, want %v", tc.input, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBuilderSelectUnknownListsKnownNames verifies that unknown module errors list every known builder name.
+func TestBuilderSelectUnknownListsKnownNames(t *testing.T) {
+	t.Parallel()
+	idx, err := capabilities.Parse([]byte(validBuilderYAML))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	for _, bad := range []string{"unknown", ""} {
+		_, selErr := idx.Select([]string{"db", bad})
+		if !errors.Is(selErr, capabilities.ErrUnknownBuilder) {
+			t.Fatalf("Select(%q) error = %v, want ErrUnknownBuilder", bad, selErr)
+		}
+		for _, known := range []string{"authz", "db", "jobs", "outbox"} {
+			if !strings.Contains(selErr.Error(), known) {
+				t.Fatalf("Select(%q) error %q missing known name %q", bad, selErr.Error(), known)
+			}
+		}
+	}
+}
+
+// TestBuilderValidationRejectsNamesAndIdentifiers verifies name and Go-identifier rejection rules.
+func TestBuilderValidationRejectsNamesAndIdentifiers(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		block string
+	}{
+		{"empty name", "      name: \"\"\n      option: Module\n"},
+		{"uppercase name", "      name: DB\n      option: Module\n"},
+		{"digit-leading name", "      name: 8k8s\n      option: Module\n"},
+		{"hyphen-leading name", "      name: -db\n      option: Module\n"},
+		{"underscore name", "      name: auth_oidc\n      option: Module\n"},
+		{"missing option", "      name: svc\n"},
+		{"unexported option", "      name: svc\n      option: module\n"},
+		{"qualified option", "      name: svc\n      option: pkg.Module\n"},
+		{"keyword option", "      name: svc\n      option: func\n"},
+		{"unexported readiness", "      name: svc\n      option: Module\n      readiness: readinessModule\n"},
+		{"invalid readiness ident", "      name: svc\n      option: Module\n      readiness: a.B\n"},
+		{"unexported supply", "      name: svc\n      option: Module\n      supply: [options]\n"},
+		{"duplicate supply", "      name: svc\n      option: Module\n      supply: [Options, Options]\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertInvalidWithImport(t, withTargetBuilder(tc.block), targetBuilderImport)
+		})
+	}
+}
+
+// TestBuilderValidationRejectsConfigAndMigrations verifies config path, duplicate, and migration rules.
+func TestBuilderValidationRejectsConfigAndMigrations(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		block string
+	}{
+		{"empty migrations", "      name: svc\n      option: Module\n      migrations: {}\n"},
+		{"both fs and func", "      name: svc\n      option: Module\n      migrations: {fs: MigrationsFS, func: Migrate}\n"},
+		{"unexported migrations fs", "      name: svc\n      option: Module\n      migrations: {fs: migrationsFS}\n"},
+		{"unexported migrations func", "      name: svc\n      option: Module\n      migrations: {func: migrate}\n"},
+		{"undotted compound key", "      name: svc\n      option: Module\n      config:\n        compound: [issuer_url]\n"},
+		{"uppercase compound key", "      name: svc\n      option: Module\n      config:\n        compound: [auth.Issuer_url]\n"},
+		{"hyphenated compound key", "      name: svc\n      option: Module\n      config:\n        compound: [auth-oidc.issuer_url]\n"},
+		{"duplicate compound key", "      name: svc\n      option: Module\n      config:\n        compound: [a.b_c, a.b_c]\n"},
+		{"malformed config key", "      name: svc\n      option: Module\n      config:\n        keys: [NoDot]\n"},
+		{"duplicate config key", "      name: svc\n      option: Module\n      config:\n        keys: [svc.addr, svc.addr]\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertInvalidWithImport(t, withTargetBuilder(tc.block), targetBuilderImport)
+		})
+	}
+}
+
+// TestBuilderValidationRejectsRequiresAndCycles verifies requirement resolution, self-reference, and cycle refusal.
+func TestBuilderValidationRejectsRequiresAndCycles(t *testing.T) {
+	t.Parallel()
+	twoCycle := strings.Replace(
+		withTargetBuilder("      name: svc\n      option: Module\n      requires: [db.postgres]\n"),
+		"      option: Module\n",
+		"      option: Module\n      requires: [app.svc]\n",
+		1,
+	)
+	threeCycle := "version: 1\nframework: github.com/golusoris/golusoris\npackages:\n" +
+		"  - import: github.com/golusoris/golusoris/a\n    domain: a\n    capabilities: [a.cap]\n    builder: {name: a, option: Module, requires: [b.cap]}\n" +
+		"  - import: github.com/golusoris/golusoris/b\n    domain: b\n    capabilities: [b.cap]\n    builder: {name: b, option: Module, requires: [c.cap]}\n" +
+		"  - import: github.com/golusoris/golusoris/c\n    domain: c\n    capabilities: [c.cap]\n    builder: {name: c, option: Module, requires: [a.cap]}\n"
+	cases := []struct {
+		name       string
+		src        string
+		wantImport string
+	}{
+		{"duplicate requires", withTargetBuilder("      name: svc\n      option: Module\n      requires: [db.postgres, db.postgres]\n"), targetBuilderImport},
+		{"malformed requires", withTargetBuilder("      name: svc\n      option: Module\n      requires: [BadKey]\n"), targetBuilderImport},
+		{"self requires", withTargetBuilder("      name: svc\n      option: Module\n      requires: [app.svc]\n"), targetBuilderImport},
+		{"unknown requires", withTargetBuilder("      name: svc\n      option: Module\n      requires: [missing.cap]\n"), targetBuilderImport},
+		{"requires non-builder package", withTargetBuilder("      name: svc\n      option: Module\n      requires: [core.plain]\n"), targetBuilderImport},
+		{"two-package requires cycle", twoCycle, "github.com/golusoris/golusoris/db/pgx"},
+		{"three-package requires cycle", threeCycle, "github.com/golusoris/golusoris/a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertInvalidWithImport(t, tc.src, tc.wantImport)
+		})
+	}
+}
+
+// TestBuilderValidationNamesOwnCapability verifies that a self-reference is reported as such, not as a cycle.
+func TestBuilderValidationNamesOwnCapability(t *testing.T) {
+	t.Parallel()
+	_, err := capabilities.Parse([]byte(withTargetBuilder("      name: svc\n      option: Module\n      requires: [app.svc]\n")))
+	if err == nil || !strings.Contains(err.Error(), `cannot require own capability "app.svc"`) {
+		t.Fatalf("Parse() error = %v, want the own capability named", err)
+	}
+}
+
+// TestBuilderSelectIgnoresRequiresOrder verifies that independent requirements keep file order however they are listed.
+func TestBuilderSelectIgnoresRequiresOrder(t *testing.T) {
+	t.Parallel()
+	src := "version: 1\nframework: github.com/golusoris/golusoris\npackages:\n" +
+		"  - import: github.com/golusoris/golusoris/c\n    domain: c\n    capabilities: [c.cap]\n    builder: {name: c, option: Module, requires: [b.cap, a.cap]}\n" +
+		"  - import: github.com/golusoris/golusoris/a\n    domain: a\n    capabilities: [a.cap]\n    builder: {name: a, option: Module}\n" +
+		"  - import: github.com/golusoris/golusoris/b\n    domain: b\n    capabilities: [b.cap]\n    builder: {name: b, option: Module}\n"
+	idx, err := capabilities.Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	pkgs, err := idx.Select([]string{"c"})
+	if err != nil {
+		t.Fatalf("Select: %v", err)
+	}
+	if got, want := packageImports(pkgs), []string{"a", "b", "c"}; !slices.Equal(got, want) {
+		t.Fatalf("Select([c]) = %v, want %v", got, want)
+	}
+}

@@ -26,6 +26,16 @@ packages:
     description: koanf v2 — env + file + YAML, hot reload
     status: stable                               # stable | beta | experimental
     replaces: [github.com/spf13/viper]           # third-party modules superseded
+    builder:                                     # optional: golusoris add / application builder wiring
+      name: db                                   # [a-z][a-z0-9-]*; shared name selects all matching packages
+      option: Module                             # required exported fx option in package
+      requires: [db.postgres]                    # capability keys provided by other builder packages (acyclic)
+      supply: [Options]                          # exported types app supplies itself
+      config:
+        keys: [db.dsn]                           # starter keys (dotted lowercase paths)
+        compound: [db.connect_timeout]           # config.Options.CompoundKeys entries (dotted lowercase paths)
+      migrations: {fs: MigrationsFS}             # or {func: Migrate}; exactly one exported identifier
+      readiness: ReadinessModule                 # optional exported fx option
 ```
 
 Capability keys: `domain.name[.sub]`, lowercase — praetor taxonomy
@@ -39,7 +49,8 @@ Capability keys: `domain.name[.sub]`, lowercase — praetor taxonomy
 | `(*Index).Covers(key)` · `ByCapability()` · `Keys()` | demand resolution |
 | `(*Index).Lookup(import)` · `Replacements()` | import → package; legacy third-party module → last declared replacement |
 | `(*Index).ReplacementCandidates()` | third-party module → every sorted replacement import |
-| `ErrSchemaVersion` · `ErrInvalid` | validation failures |
+| `(*Index).BuilderNames()` · `(*Index).Select(names)` | sorted builder names; requirements-first package selection |
+| `ErrSchemaVersion` · `ErrInvalid` · `ErrUnknownBuilder` | validation and selection failures |
 
 ## Don't
 
