@@ -7,7 +7,7 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
 	github.com/golusoris/golusoris v0.18.0
-	github.com/golusoris/golusoris/core v0.12.1
+	github.com/golusoris/golusoris/core v0.14.1
 	github.com/jonboulle/clockwork v0.5.0
 	go.uber.org/fx v1.24.0
 )
