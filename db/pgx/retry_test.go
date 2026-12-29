@@ -95,6 +95,28 @@ func TestRetryCanceledBeforeStart(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+// An in-flight connect attempt must observe caller cancellation without waiting for ConnectTimeout.
+func TestRetryCancelsAttemptContextOnCallerCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	err := dbpgx.Retry(ctx, retryOptions(), log.New(log.Options{}), clock.NewFake(), func(attemptCtx context.Context) error {
+		calls++
+		require.NoError(t, attemptCtx.Err())
+		cancel()
+		select {
+		case <-attemptCtx.Done():
+		default:
+			t.Fatal("attempt context not done after caller cancel")
+		}
+		require.ErrorIs(t, attemptCtx.Err(), context.Canceled)
+		return attemptCtx.Err()
+	})
+	require.Equal(t, 1, calls)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 // A nested retry can exhaust its own budget while the pool still has attempts left.
 func TestRetryCanceledWithWrappedExhaustion(t *testing.T) {
 	t.Parallel()

@@ -180,6 +180,35 @@ func TestDeliverCancelDuringRequestWithZeroBackoff(t *testing.T) {
 	require.Equal(t, StatusPending, store.saved[0].Status)
 }
 
+// Exhausting the final allowed attempt dead-letters the delivery even when the caller cancels mid-request.
+func TestDeliverCancelOnLastAttemptDeadLettersWithoutCanceledError(t *testing.T) {
+	t.Parallel()
+	store := &fakeDeliverStore{}
+	d := newDeliverTestDispatcher(store, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
+	d.opts.MaxAttempts = 1
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var requests atomic.Int32
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		require.NoError(t, r.Context().Err())
+		cancel()
+		return nil, r.Context().Err()
+	})}
+	del := &Delivery{ID: "d1", Status: StatusPending}
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.Equal(t, int32(1), requests.Load())
+	require.EqualError(t, err, "webhooks/out: delivery d1 dead-lettered after 1 attempts: send request: request canceled")
+	require.NotErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, del.Attempts)
+	require.Equal(t, StatusFailed, del.Status)
+	require.Len(t, store.saved, 2)
+	require.Equal(t, StatusPending, store.saved[0].Status)
+	require.Equal(t, StatusFailed, store.saved[1].Status)
+}
+
 // Negative: cancel during the wait returns context.Canceled, sends no
 // further request and saves no failed state.
 func TestDeliverCancelDuringWaitStopsWithoutDeadLetter(t *testing.T) {
