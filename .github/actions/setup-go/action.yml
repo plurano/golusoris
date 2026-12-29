@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 name: Set up repository Go toolchain
-description: Install the go.mod toolchain with the shared all-module cache key
+description: Install the go.mod toolchain with the shared all-module cache key; only main saves the caches
 
 inputs:
   cache:
@@ -13,8 +13,32 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+    # Go cannot detect cgo library changes between runner images.
+    - id: image
+      shell: bash
+      run: |
+        printf 'name=%s\n' "${ImageOS:-none}" >> "$GITHUB_OUTPUT"
+    # Upstream caching saves on every ref and has no restore-only input; the steps below split it.
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
       with:
         go-version-file: go.mod
-        cache: ${{ inputs.cache }}
-        cache-dependency-path: '**/go.sum'
+        cache: false
+    # Only main saves: one full set is about 12.4 GB against the 10 GB store limit.
+    - name: Restore and save Go caches on main
+      if: inputs.cache == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        # The build cache is Linux-only; an empty line is dropped by the cache action.
+        path: |
+          ${{ steps.go.outputs.GOMODCACHE }}
+          ${{ runner.os == 'Linux' && steps.go.outputs.GOCACHE || '' }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+    - name: Restore Go caches
+      if: inputs.cache == 'true' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.GOMODCACHE }}
+          ${{ runner.os == 'Linux' && steps.go.outputs.GOCACHE || '' }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}

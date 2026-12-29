@@ -12,6 +12,8 @@ names="$(git rev-parse --local-env-vars)"
 unset $names
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$script_dir/lib/policy-test.sh"
 fixture="$(mktemp -d)"
 outside="$(mktemp -d)"
 trap 'rm -rf "$fixture" "$outside"' EXIT
@@ -64,7 +66,7 @@ expect 0 'nothing to run again' 'no alias' <<<$'a:\n  id-token: write\n  id-toke
 printf 'a: &level read\nb:\n  id-token: write\n  contents: *level\n' >"$workflow"
 git -C "$fixture" add .github Makefile
 before="$(git -C "$fixture" write-tree)"
-GIT_DIR="$fixture/.git" bash "$script_dir/policy-tests-expanded.sh" "$fixture" >/dev/null
+GIT_DIR="$fixture/.git" expect_success bash "$script_dir/policy-tests-expanded.sh" "$fixture"
 if [[ "$(git -C "$fixture" write-tree)" != "$before" ]]; then
 	printf 'policy-tests-expanded: changed the index of the repository it was given\n' >&2
 	exit 1
@@ -74,7 +76,7 @@ fi
 printf 'gone\n' >"$fixture/gone"
 git -C "$fixture" add gone
 rm "$fixture/gone"
-bash "$script_dir/policy-tests-expanded.sh" "$fixture" >/dev/null
+expect_success bash "$script_dir/policy-tests-expanded.sh" "$fixture"
 
 # A workflow that links to a file outside the repository: expect writes and
 # compares through the link, so it reports a target that the run rewrote.
