@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/web3/evm. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/web3/evm
 
 go 1.27.5
