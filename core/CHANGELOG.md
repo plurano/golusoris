@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.2](https://github.com/plurano/golusoris/compare/core/v0.14.1...core/v0.14.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** point the old module paths at their new home ([#1787](https://github.com/plurano/golusoris/issues/1787)) ([97964c8](https://github.com/plurano/golusoris/commit/97964c83181c5698f1dc2ad8969f954a96772ddf))
+
 ## [0.14.1](https://github.com/plurano/golusoris/compare/core/v0.14.0...core/v0.14.1) (2026-12-27)
 
 
