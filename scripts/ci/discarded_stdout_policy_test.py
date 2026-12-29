@@ -6,10 +6,14 @@
 from __future__ import annotations
 
 import io
+import itertools
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -159,7 +163,7 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("report", 2, "block-append-then-1to2", "#!/usr/bin/env bash\n{ bash a >>saved.log 1>&2; } >/dev/null 2>&1"),
     ("report", 2, "file-then-1to2-fd2-null", "#!/usr/bin/env bash\nbash a >saved.log 2>/dev/null 1>&2"),
     ("accept", 0, "1to2-then-fd2-null", "#!/usr/bin/env bash\nbash a 1>&2 2>/dev/null"),
-    ("report", 2, "block-inner-1to2-in-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null"),
+    ("accept", 0, "block-inner-1to2-in-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null"),
     ("report", 2, "block-inner-1to2-both-null", "#!/usr/bin/env bash\n{ bash a 1>&2; } >/dev/null 2>&1"),
     ("report", 2, "dup-roundtrip-3-alone", "#!/usr/bin/env bash\nbash a 3>&1 1>&3"),
     ("report", 2, "block-inner-roundtrip-3-inherits-null", "#!/usr/bin/env bash\n{ bash a 3>&1 1>&3; } >/dev/null"),
@@ -395,6 +399,33 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("report", 2, "block-fd2-close-then-1to2", "#!/usr/bin/env bash\n{ bash a 2>&- 1>&2; } >/dev/null"),
     ("accept", 0, "fd2-close-then-file-1to2", "#!/usr/bin/env bash\nbash a 2>&- 2>saved.log 1>&2"),
     ("accept", 0, "block-fd2-close-then-file-1to2", "#!/usr/bin/env bash\n{ bash a 2>&- 2>saved.log 1>&2; } >/dev/null"),
+    ("report", 2, "if-inherit-stderr", "if true; then\nbash a >&2; fi 2>/dev/null"),
+    ("report", 2, "else-inherit-stderr", "if false; then :; else\nbash a >&2; fi 2>/dev/null"),
+    ("report", 2, "for-inherit-stderr", "for i in 1; do\nbash a 1>&2; done 2>/dev/null"),
+    ("report", 2, "while-inherit-stderr", "while true; do\nbash a >&2; break; done 2>/dev/null"),
+    ("report", 2, "until-inherit-stderr", "until false; do\nbash a >&2; break; done 2>/dev/null"),
+    ("report", 2, "case-inherit-stderr", "case x in *)\nbash a >&2 ;; esac 2>/dev/null"),
+    ("report", 2, "subshell-inherit-stderr", "(\nbash a >&2 ) 2>/dev/null"),
+    ("report", 2, "block-pipe-both-null", "{\nbash a >&2 | cat; } &>/dev/null"),
+    ("report", 2, "if-pipe-stderr-null", "if true; then\nbash a >&2 | cat; fi 2>/dev/null"),
+    ("report", 3, "nested-stderr-copy", "{\n( if true; then\nsh a >&2; fi ) 2>&1; } >/dev/null"),
+    ("report", 1, "nested-time-inherit", "{\n( time python3 a ); } >/dev/null"),
+    ("report", 2, "time-copy-stderr", "{\ntime bash a >&2; } 2>/dev/null"),
+    ("report", 1, "pipe-right-inherit", "{\ncat | bash a; } >/dev/null"),
+    ("report", 2, "pipe-both-copy-first", "{\nbash a >&2 |& cat; } 2>/dev/null"),
+    ("report", 2, "pipe-both-redirect-first", "{\nbash a >&2; } >/dev/null |& cat"),
+    ("report", 2, "unknown-outer-stderr", "{\nbash a >&2 | cat; } 2>&3"),
+    ("report", 2, "closed-outer-stderr", "{\nbash a >&2; } 2>&-"),
+    ("accept", 0, "nested-rescue-file", "{ ( bash a 2>file >&2 ); } &>/dev/null"),
+    ("accept", 0, "pipe-rescue-copy", "{ bash a 2>&1 >&2 | cat; } &>/dev/null"),
+    ("accept", 0, "pipe-both-implicit-copy", "{ bash a >&2; } 2>/dev/null |& cat"),
+    ("accept", 0, "pipe-chain-implicit-copy", "{ cat | { bash a >&2; } |& cat; } 2>/dev/null"),
+    ("report", 2, "pipe-chain-left-stderr", "{\nbash a >&2 | cat |& cat; } 2>/dev/null"),
+    ("accept", 0, "nested-status", "{ bash a >&2 || status=$?; } 2>/dev/null"),
+    ("accept", 0, "nested-negated", "{ ! bash a >&2; } 2>/dev/null"),
+    ("accept", 0, "nested-condition", "if bash a >&2; then :; fi 2>/dev/null"),
+    ("accept", 0, "captured-stdout", '{ x="$(bash a)"; } >/dev/null'),
+    ("accept", 0, "function-definition", "{ f() { bash a; }; } >/dev/null"),
 )
 
 
@@ -446,6 +477,78 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
                 else:
                     code, out, err = self.run_main([str(planted)])
                     self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_inherited_finding_locations(self) -> None:
+        """Group shared redirects but preserve distinct calls and known null targets."""
+        source = (
+            "{ bash a; sh b; } >/dev/null\n"
+            "{ bash c >&2; sh d >&2; } 2>/dev/null\n"
+            "{ bash e >&2 | cat; } 2>/dev/null 3>&1\n"
+            "{ bash f >&2 | cat; } 2>&3\n"
+        )
+        self.assertEqual(
+            policy.check_source("locations.sh", source),
+            [
+                policy.Finding("locations.sh", 1),
+                policy.Finding("locations.sh", 2),
+                policy.Finding("locations.sh", 2),
+                policy.Finding("locations.sh", 3),
+                policy.Finding("locations.sh", 4, policy.UNSUPPORTED_REDIR_MESSAGE),
+            ],
+        )
+
+    def _bash_markers(self, source: str, count: int) -> set[str]:
+        """Check each stub ran once and collect markers from both streams and saved files."""
+        bash = shutil.which("bash")
+        self.assertIsNotNone(bash)
+        stub = (
+            "set -eo pipefail\n"
+            "bash() { printf '%s\\n' \"$1\" >>calls; printf '%s\\n' \"$1\"; }\n"
+        )
+        result = subprocess.run(  # noqa: S603 - fixed Bash program and generated literal cases
+            [bash, "--noprofile", "--norc"],
+            input=stub + source,
+            cwd=self.root,
+            text=True,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        calls = (self.root / "calls").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(calls, [f"marker{i}" for i in range(1, count + 1)])
+        kept = set(result.stdout.splitlines() + result.stderr.splitlines())
+        for i in range(1, count + 1):
+            saved = self.root / f"file{i}"
+            if saved.exists():
+                kept.update(saved.read_text(encoding="utf-8").splitlines())
+        return kept
+
+    def test_inherited_redirects_against_bash(self) -> None:
+        """Compare exactly one finding per lost marker with a single real Bash batch."""
+        constructs = (
+            "%s", "{ %s; }", "( %s )", "if true; then %s; fi",
+            "if false; then :; else %s; fi", "for i in 1; do %s; done",
+            "while true; do %s; break; done", "until false; do %s; break; done",
+            "case x in *) %s ;; esac", "{ ( %s ); }",
+        )
+        inner = ("", ">&2", "1>&2", ">&2 2>&1", "2>&1 >&2", ">&2 | cat", "2>file >&2")
+        outer = (
+            "", "2>/dev/null", "&>/dev/null", ">/dev/null", ">/dev/null 2>&1",
+            "2>&1 >/dev/null", "2>file",
+        )
+        cases = []
+        for i, (form, local, enclosing) in enumerate(itertools.product(constructs, inner, outer), 1):
+            command = form % f"bash marker{i} {local}"
+            cases.append(f"{command} {enclosing}".replace("file", f"file{i}"))
+        source = "\n".join(cases) + "\n"
+        kept = self._bash_markers(source, len(cases))
+        reports = Counter(f.line for f in policy.check_source("matrix.sh", source))
+        compared = 0
+        for line, case in enumerate(cases, 1):
+            expected = int(f"marker{line}" not in kept)
+            self.assertEqual(reports[line], expected, case)
+            compared += 1
+        self.assertEqual(compared, 490)
 
     def test_regression_sed_nested_quotes_in_command_substitution(self) -> None:
         """Report a discarded interpreter call after v=\"$(sed -n 's/x\"\\([^\"]*\\)\".*/\\1/p' \"$f\")\"."""

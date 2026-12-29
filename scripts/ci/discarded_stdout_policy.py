@@ -4,24 +4,25 @@
 """Report shell test statements that discard or obscure bash, sh or python3 stdout.
 
 Without CLI arguments, scans every regular *_test.sh file at any depth below scripts/ in
-sorted order. Decides each statement's redirections by a fixed allow-list: <, <<, <<- and
-<<< on fd 0, >, >> and >| on fd 2, 2>&1, and 2>&- leave stdout untouched; >, >> and >| on
-fd 1 plus unnumbered &>, &>> and >&word to a target that is not /dev/null send stdout to a
-file; >&2 and 1>&2 copy fd 2's current target to fd 1 (refused after 2>&-); any /dev/null
-output target and every other form, >&- and 1>&- included, are reported on calls
-that run bash, sh or python3 directly, by path basename, through env, or inside a
-redirected subshell, { } block, && or || chain, loop, if or case whose inner statement
-does not send stdout to a file or pipe it. A call through env is accepted only as env,
-plain NAME=value words, and a plain command name that is neither an interpreter nor env;
-any other env call is reported. Excludes conditions of if, elif, while and until, negated
-(!) statements, and the left side of || whose right side is a single NAME=$? or NAME="$?"
-assignment. Outside its reach: shell functions, eval, exec, command, coproc, other wrapper
+sorted order. Track inherited stdout and stderr through compound commands, pipelines
+and time. Apply redirections left to right, so >&2 and 1>&2 copy stderr's current
+target. A pipe supplies stdout before redirections and |& copies the resulting stdout
+to stderr afterwards. Report calls whose stdout ends at /dev/null, explicit stdout
+redirects to /dev/null even if overridden, and unsupported forms including >&- and
+copies from closed stderr. Attribute an unredirected call to its enclosing redirect.
+
+Allowed forms are <, <<, <<- and <<< on fd 0, >, >> and >| on fd 1 or 2, unnumbered
+&>, &>> and >&word, 2>&1, 2>&-, >&2 and 1>&2. Match bash, sh and python3 by path
+basename. Treat env as a possible interpreter unless it has only plain NAME=value
+assignments and an optional plain command other than an interpreter or env.
+
+Exempt conditions of if, elif, while and until, negated (!) statements and the left
+side of || followed by a single NAME=$? or NAME="$?" assignment.
+The scan cannot follow shell function calls, eval, exec, command, coproc, other wrapper
 programs, command words from a variable or with a $'...' escape (for calls without env), a
 process substitution that drops its input, a target that reaches /dev/null through a
-variable or another spelling such as /dev/stderr, a call behind time inside a redirected
-construct (block, subshell or if), and a call that copies stdout to fd 2 either inside a
-block or subshell whose fd 2 alone goes to /dev/null, or on the left of a pipe inside any
-construct whose fd 2 goes to /dev/null, as in { bash a >&2 | cat; } &>/dev/null.
+variable or another spelling such as /dev/stderr, and output consumed or discarded
+by a downstream pipeline command.
 """
 
 from __future__ import annotations
@@ -45,8 +46,10 @@ UNTOUCHED_INPUT_REDIRS = frozenset(
 FD_STDOUT = "stdout"
 FD_STDERR = "stderr"
 FD_FILE = "file"
+FD_PIPE = "pipe"
 FD_NULL = "/dev/null"
 FD_CLOSED = "closed"
+FD_UNKNOWN = "unknown"
 FD1_OUT_REDIRS = frozenset((op, fd) for op in (">", ">>", ">|") for fd in (None, "1"))
 FD2_OUT_REDIRS = frozenset((op, "2") for op in (">", ">>", ">|"))
 BOTH_OUT_REDIRS = frozenset({("&>", None), ("&>>", None)})
@@ -56,33 +59,28 @@ DUP_ACTIONS = {
     (None, "2"): "copy_fd2",
     ("1", "2"): "copy_fd2",
 }
+FD1_STATE_BY_TAG = {"fd1_file": FD_FILE, "fd1_null": FD_NULL}
 FD2_STATE_BY_TAG = {
     "fd2_file": FD_FILE,
     "fd2_null": FD_NULL,
     "close_fd2": FD_CLOSED,
 }
+BOTH_STATE_BY_TAG = {"both_file": FD_FILE, "both_null": FD_NULL}
 DUP_FD_RE = re.compile(r"[0-9]+-?")
 DBL_QUOTE_ESCAPES = frozenset({"$", "`", '"', "\\"})
 PLAIN_WORD_RE = re.compile(r"[A-Za-z0-9_./:,@%+=-]+")
 ASSIGN_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DISALLOWED_ENV_COMMANDS = INTERPRETERS | {"env"}
-COMPOUND_STMTS_KEY = {
-    "Subshell": "Stmts",
-    "Block": "Stmts",
-    "WhileClause": "Do",
-    "ForClause": "Do",
-}
 FINDING_MESSAGE = "interpreter stdout discarded to /dev/null; use expect_success"
 UNSUPPORTED_REDIR_MESSAGE = (
     "unsupported redirection on an interpreter call; use expect_success or a plain form"
 )
-REFUSED_MESSAGES = frozenset({FINDING_MESSAGE, UNSUPPORTED_REDIR_MESSAGE})
-RESULT_BY_FD1: dict[str, str | bool | None] = {
-    FD_NULL: FINDING_MESSAGE,
-    FD_FILE: False,
-    FD_STDOUT: None,
-    FD_STDERR: None,
+REFUSALS = {
+    "fd1_null": FINDING_MESSAGE,
+    "both_null": FINDING_MESSAGE,
+    "unsupported": UNSUPPORTED_REDIR_MESSAGE,
 }
+LOST_TARGETS = {FD_NULL: FINDING_MESSAGE, FD_UNKNOWN: UNSUPPORTED_REDIR_MESSAGE}
 
 
 class PolicyError(RuntimeError):
@@ -95,6 +93,23 @@ class Finding(NamedTuple):
     path: str
     line: int
     message: str = FINDING_MESSAGE
+
+
+class _Report(NamedTuple):
+    """Identify a redirecting statement even when several share one line."""
+
+    line: int
+    offset: int
+    message: str
+
+
+class _Flow(NamedTuple):
+    """Carry both targets and the nearest reportable statement down one AST branch."""
+
+    fd1: str = FD_STDOUT
+    fd2: str = FD_STDERR
+    report: _Report | None = None
+    pipe_stderr: bool = False
 
 
 class _Budget:
@@ -161,55 +176,73 @@ def _word_value(word: dict[str, Any], budget: _Budget) -> tuple[str, str | None]
 
 
 def _classify_dup_redir(raw_fd: str | None, target: str | None) -> str:
-    """Classify one >& redirection into a state tag or finding message."""
+    """Classify one >& redirection into a state tag."""
     action = DUP_ACTIONS.get((raw_fd, target))
     if action is not None:
         return action
     if raw_fd is None and target is not None and target != "-" and not DUP_FD_RE.fullmatch(target):
-        return FINDING_MESSAGE if target == FD_NULL else "both_file"
-    return UNSUPPORTED_REDIR_MESSAGE
+        return "both_null" if target == FD_NULL else "both_file"
+    return "unsupported"
 
 
 def _classify_redir(redir: dict[str, Any], budget: _Budget) -> str:
-    """Classify one shfmt Redir node into a state tag or finding message."""
+    """Classify one shfmt Redir node into a state tag."""
     key = (str(redir.get("Op", "")), redir.get("N", {}).get("Value"))
     if key in UNTOUCHED_INPUT_REDIRS:
         return "untouched"
     _prefix, target = _word_value(redir["Word"], budget)
     if key in FD1_OUT_REDIRS:
-        return FINDING_MESSAGE if target == FD_NULL else "fd1_file"
+        return "fd1_null" if target == FD_NULL else "fd1_file"
     if key in FD2_OUT_REDIRS:
         return "fd2_null" if target == FD_NULL else "fd2_file"
     if key in BOTH_OUT_REDIRS:
-        return FINDING_MESSAGE if target == FD_NULL else "both_file"
+        return "both_null" if target == FD_NULL else "both_file"
     if key[0] == ">&":
         return _classify_dup_redir(key[1], target)
-    return UNSUPPORTED_REDIR_MESSAGE
+    return "unsupported"
 
 
-def _stdout_redirect(redirs: list[dict[str, Any]], budget: _Budget) -> str | bool | None:
-    """Return a finding message if refused, False if stdout goes to a file, or None."""
-    fd1 = FD_STDOUT
-    fd2 = FD_STDERR
+def _apply_redirect(tag: str, fd1: str, fd2: str) -> tuple[str, str]:
+    """Copy targets at the instant of duplication and fail closed on unknown forms."""
+    if tag in FD1_STATE_BY_TAG:
+        return FD1_STATE_BY_TAG[tag], fd2
+    if tag in FD2_STATE_BY_TAG:
+        return fd1, FD2_STATE_BY_TAG[tag]
+    if tag in BOTH_STATE_BY_TAG:
+        return BOTH_STATE_BY_TAG[tag], BOTH_STATE_BY_TAG[tag]
+    if tag == "copy_fd1":
+        return fd1, fd1
+    if tag == "copy_fd2":
+        return fd2, fd2
+    if tag == "untouched":
+        return fd1, fd2
+    return (
+        FD_NULL if fd1 == FD_NULL else FD_UNKNOWN,
+        FD_NULL if fd2 == FD_NULL else FD_UNKNOWN,
+    )
+
+
+def _stdout_redirect(stmt: dict[str, Any], flow: _Flow, budget: _Budget) -> _Flow:
+    """Apply local redirects, retaining explicit refusals while tracking both targets."""
+    redirs = stmt.get("Redirs", ())
+    # A chained pipeline passes the pending |& copy to its last command.
+    if not redirs and (not flow.pipe_stderr or stmt["Cmd"]["Type"] == "BinaryCmd"):
+        return flow
+    fd1, fd2 = flow.fd1, flow.fd2
+    refusal = None
     for redir in redirs[: MAX_AST_NODES + 1]:
         budget.step()
         tag = _classify_redir(redir, budget)
-        if tag in REFUSED_MESSAGES:
-            return tag
-        # Redirections apply left to right; N>&M copies M's target at that moment.
-        if tag == "fd1_file":
-            fd1 = FD_FILE
-        elif tag == "both_file":
-            fd1 = fd2 = FD_FILE
-        elif tag in FD2_STATE_BY_TAG:
-            fd2 = FD2_STATE_BY_TAG[tag]
-        elif tag == "copy_fd1":
-            fd2 = fd1
-        elif tag == "copy_fd2":
-            if fd2 == FD_CLOSED:
-                return UNSUPPORTED_REDIR_MESSAGE
-            fd1 = fd2
-    return RESULT_BY_FD1[fd1]
+        if tag == "copy_fd2" and fd2 == FD_CLOSED:
+            tag = "unsupported"
+        refusal = refusal or REFUSALS.get(tag)
+        fd1, fd2 = _apply_redirect(tag, fd1, fd2)
+    if flow.pipe_stderr:
+        fd2 = fd1
+    message = refusal or LOST_TARGETS.get(fd1)
+    pos = stmt["Position"]
+    report = _Report(pos["Line"], pos["Offset"], message) if message else None
+    return _Flow(fd1, fd2, report)
 
 
 def _command_name(exact: str | None) -> str:
@@ -267,95 +300,59 @@ def _is_status_assign(stmt: dict[str, Any], budget: _Budget) -> bool:
     return bool(part.get("Short")) and part.get("Param", {}).get("Value") == "?"
 
 
-def _push_inner_stmts(
-    stack: list[tuple[str, dict[str, Any]]], stmts: list[dict[str, Any]]
-) -> None:
-    """Push inner statements onto the stdout-inheriting command stack."""
-    stack.extend(("stmt", stmt) for stmt in reversed(stmts))
-
-
-def _expand_compound_cmd(
-    cmd: dict[str, Any],
-    stack: list[tuple[str, dict[str, Any]]],
-    budget: _Budget,
-) -> None:
-    """Push child statements of a compound command that inherit its stdout."""
-    kind = str(cmd.get("Type", ""))
-    if kind in COMPOUND_STMTS_KEY:
-        _push_inner_stmts(stack, cmd.get(COMPOUND_STMTS_KEY[kind], ()))
-    elif kind == "BinaryCmd":
-        op = cmd.get("Op")
-        stack.append(("stmt", cmd["Y"]))
-        if op == "&&" or (op == "||" and not _is_status_assign(cmd["Y"], budget)):
-            stack.append(("stmt", cmd["X"]))
-    elif kind == "CaseClause":
-        for item in reversed(cmd.get("Items", ())):
-            _push_inner_stmts(stack, item.get("Stmts", ()))
-    elif "Then" in cmd:
-        if "Else" in cmd:
-            stack.append(("cmd", cmd["Else"]))
-        _push_inner_stmts(stack, cmd.get("Then", ()))
-
-
-def _cmd_runs_interpreter(root_cmd: dict[str, Any], budget: _Budget) -> bool:
-    """Return whether root_cmd runs an interpreter or disallowed env call unredirected."""
-    stack: list[tuple[str, dict[str, Any]]] = [("cmd", root_cmd)]
-    for _ in range(MAX_AST_NODES + 1):
-        if not stack:
-            break
-        budget.step()
-        mode, node = stack.pop()
-        if mode == "stmt":
-            if node.get("Negated"):
-                continue
-            if _stdout_redirect(node.get("Redirs", ()), budget) is not None:
-                continue
-            stack.append(("cmd", node.get("Cmd", {})))
-        elif node.get("Type") == "CallExpr":
-            if _call_runs_interpreter(node, budget):
-                return True
-        else:
-            _expand_compound_cmd(node, stack, budget)
-    return False
+def _child_flow(node: dict[str, Any], key: str, flow: _Flow) -> _Flow:
+    """Connect pipeline inputs and isolate captured output and deferred function bodies."""
+    kind = node.get("Type")
+    if kind == "BinaryCmd" and key == "X" and node["Op"] in {"|", "|&"}:
+        return _Flow(FD_PIPE, flow.fd2, pipe_stderr=node["Op"] == "|&")
+    if kind == "CmdSubst" or (kind == "ProcSubst" and node["Op"] == "<("):
+        return _Flow(FD_PIPE, flow.fd2)
+    if kind in {"FuncDecl", "CoprocClause"}:
+        return _Flow()
+    return flow
 
 
 def _push_ast_children(
     node: dict[str, Any],
     exempt: bool,
-    stack: list[tuple[dict[str, Any], bool]],
+    flow: _Flow,
+    stack: list[tuple[dict[str, Any], bool, _Flow]],
     budget: _Budget,
 ) -> None:
-    """Push child AST dicts of node onto stack with updated exemption state."""
+    """Push child AST dicts with branch-local exemptions and descriptor targets."""
     saved_or = node.get("Op") == "||" and _is_status_assign(node["Y"], budget)
     for key, val in node.items():
         if key == "Hdoc":
             continue
         child_exempt = exempt or key == "Cond" or saved_or
+        child_flow = _child_flow(node, key, flow)
         if isinstance(val, dict):
-            stack.append((val, child_exempt))
+            stack.append((val, child_exempt, child_flow))
         elif isinstance(val, list):
-            stack.extend((item, child_exempt) for item in reversed(val))
+            stack.extend((item, child_exempt, child_flow) for item in reversed(val))
 
 
 def scan_tree(path: str, tree: dict[str, Any]) -> list[Finding]:
-    """Walk a shfmt JSON AST iteratively and return discarded-stdout findings."""
+    """Report each redirecting statement once when an interpreter uses its output."""
     budget = _Budget(MAX_AST_NODES)
-    findings: list[Finding] = []
-    stack: list[tuple[dict[str, Any], bool]] = [(tree, False)]
+    reports: set[_Report] = set()
+    stack = [(tree, False, _Flow())]
     for _ in range(MAX_AST_NODES + 1):
         if not stack:
             break
         budget.step()
-        node, exempt = stack.pop()
-        if node.get("Negated"):
-            exempt = True
-        if not exempt:
-            msg = _stdout_redirect(node.get("Redirs", ()), budget)
-            if isinstance(msg, str) and _cmd_runs_interpreter(node.get("Cmd", {}), budget):
-                findings.append(Finding(path, int(node["Position"]["Line"]), msg))
-        _push_ast_children(node, exempt, stack, budget)
-    findings.sort(key=lambda item: item.line)
-    return findings
+        node, exempt, flow = stack.pop()
+        exempt = exempt or bool(node.get("Negated"))
+        cmd = node.get("Cmd")
+        if cmd and not exempt:
+            redirected = _stdout_redirect(node, flow, budget)
+            # Simple command arguments expand before the command's redirects.
+            if cmd["Type"] != "CallExpr":
+                flow = redirected
+            elif redirected.report and _call_runs_interpreter(cmd, budget):
+                reports.add(redirected.report)
+        _push_ast_children(node, exempt, flow, stack, budget)
+    return [Finding(path, report.line, report.message) for report in sorted(reports)]
 
 
 def check_source(path: str, source: str) -> list[Finding]:
