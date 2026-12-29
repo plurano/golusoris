@@ -53,6 +53,9 @@ jobs:
         if: github.event_name != 'merge_group'
         with:
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Run Scorecard
         if: github.event_name != 'merge_group'
         uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0

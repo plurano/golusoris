@@ -38,6 +38,7 @@ import (
 	"github.com/jonboulle/clockwork"
 
 	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/retry"
 	"github.com/plurano/golusoris/core/validate"
 	"github.com/plurano/golusoris/internal/requesterr"
 )
@@ -239,45 +240,42 @@ func (d *Dispatcher) Replay(ctx context.Context, deliveryID string) error {
 	return d.deliver(ctx, ep, &del)
 }
 
+// errAttemptFailed marks an attempt the endpoint did not acknowledge; the detail is del.Error.
+var errAttemptFailed = errors.New("webhooks/out: attempt not acknowledged")
+
 // deliver attempts delivery up to MaxAttempts times with exponential backoff.
 func (d *Dispatcher) deliver(ctx context.Context, ep Endpoint, del *Delivery) error {
 	sig := sign([]byte(ep.Secret), del.Payload)
 
-	for del.Attempts < d.opts.MaxAttempts {
-		if err := d.waitBeforeRetry(ctx, del.Attempts); err != nil {
-			return err
-		}
-
-		code, err := d.post(ctx, ep.URL, del.ID, del.Event, sig, del.Payload)
-		delivered, recordErr := d.recordAttempt(ctx, del, code, err)
-		if recordErr != nil {
+	var storeErr error // a store failure ends the run and is returned as is
+	attempt := func(attemptCtx context.Context) error {
+		code, err := d.post(attemptCtx, ep.URL, del.ID, del.Event, sig, del.Payload)
+		delivered, recordErr := d.recordAttempt(attemptCtx, del, code, err)
+		switch {
+		case recordErr != nil:
+			storeErr = recordErr
 			return recordErr
+		case !delivered:
+			return fmt.Errorf("%w: %s", errAttemptFailed, del.Error)
 		}
-		if delivered {
-			return nil
-		}
+		return nil
+	}
+	policy := retry.Policy{
+		MaxAttempts: d.opts.MaxAttempts,
+		Delay:       func(failed int) time.Duration { return d.opts.Backoff(failed - 1) },
+		Retryable:   func(error) bool { return storeErr == nil },
 	}
 
-	return d.deadLetter(ctx, del)
-}
-
-// waitBeforeRetry blocks for the backoff duration before a retry attempt
-// (attempts > 0); the first attempt (attempts == 0) never waits. It returns
-// ctx.Err() if the context is cancelled while waiting.
-func (d *Dispatcher) waitBeforeRetry(ctx context.Context, attempts int) error {
-	if attempts == 0 {
+	err := retry.Do(ctx, attempt, policy, d.clk)
+	switch {
+	case err == nil:
 		return nil
+	case storeErr != nil:
+		return storeErr
+	case errors.Is(err, retry.ErrExhausted):
+		return d.deadLetter(ctx, del)
 	}
-	wait := d.opts.Backoff(attempts - 1)
-	if wait <= 0 {
-		return nil
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-d.clk.After(wait):
-		return nil
-	}
+	return fmt.Errorf("webhooks/out: delivery %s: %w", del.ID, err)
 }
 
 // recordAttempt updates del with the outcome of one delivery attempt,

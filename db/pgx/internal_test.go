@@ -122,14 +122,6 @@ func TestValidateOptionsRejectsInvalidBounds(t *testing.T) {
 	}
 }
 
-func TestNextRetryDelaySaturatesWithoutOverflow(t *testing.T) {
-	t.Parallel()
-	maximum := time.Duration(math.MaxInt64)
-	if got := nextRetryDelay(maximum-1, maximum); got != maximum {
-		t.Fatalf("nextRetryDelay = %v, want saturation %v", got, maximum)
-	}
-}
-
 func TestConnectBudget(t *testing.T) {
 	t.Parallel()
 	if got := DefaultOptions().connectBudget(); got != 10*(5*time.Second+5*time.Second) {

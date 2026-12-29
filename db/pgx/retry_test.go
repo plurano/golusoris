@@ -7,6 +7,7 @@ package pgx_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/plurano/golusoris/core/clock"
 	"github.com/plurano/golusoris/core/log"
+	"github.com/plurano/golusoris/core/retry"
 	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
@@ -24,6 +26,15 @@ func retryOptions() dbpgx.Options {
 		ConnectTimeout: time.Second,
 		Retry:          dbpgx.RetryOptions{Attempts: 3, Initial: time.Millisecond, Max: 2 * time.Millisecond},
 	}
+}
+
+type instantClock struct{ *clockwork.FakeClock }
+
+// NewTimer advances immediately so retries need no background clock driver.
+func (c instantClock) NewTimer(d time.Duration) clockwork.Timer {
+	timer := c.FakeClock.NewTimer(d)
+	c.Advance(d)
+	return timer
 }
 
 func TestRetrySucceedsAfterFailures(t *testing.T) {
@@ -52,17 +63,97 @@ func TestRetrySucceedsAfterFailures(t *testing.T) {
 	}
 }
 
+// Callers rely on the final driver error without the retry wrapper in the message.
 func TestRetryExhausted(t *testing.T) {
 	t.Parallel()
 	sentinel := errors.New("database unavailable")
 	calls := 0
-	err := dbpgx.Retry(t.Context(), retryOptions(), log.New(log.Options{}), clockwork.NewRealClock(), func(context.Context) error {
+	clk := instantClock{clock.NewFake()}
+	err := dbpgx.Retry(t.Context(), retryOptions(), log.New(log.Options{}), clk, func(context.Context) error {
 		calls++
+		if calls < 3 {
+			return errors.New("database starting")
+		}
 		return sentinel
 	})
-	require.ErrorContains(t, err, "connect failed after 3 attempts")
+	require.EqualError(t, err, "db/pgx: connect failed after 3 attempts: database unavailable")
 	require.ErrorIs(t, err, sentinel)
 	require.Equal(t, 3, calls)
+}
+
+// A canceled startup must never open a connection.
+func TestRetryCanceledBeforeStart(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	calls := 0
+	err := dbpgx.Retry(ctx, retryOptions(), log.New(log.Options{}), clock.NewFake(), func(context.Context) error {
+		calls++
+		return nil
+	})
+	require.Zero(t, calls)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// An in-flight connect attempt must observe caller cancellation without waiting for ConnectTimeout.
+func TestRetryCancelsAttemptContextOnCallerCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	err := dbpgx.Retry(ctx, retryOptions(), log.New(log.Options{}), clock.NewFake(), func(attemptCtx context.Context) error {
+		calls++
+		require.NoError(t, attemptCtx.Err())
+		cancel()
+		select {
+		case <-attemptCtx.Done():
+		default:
+			t.Fatal("attempt context not done after caller cancel")
+		}
+		require.ErrorIs(t, attemptCtx.Err(), context.Canceled)
+		return attemptCtx.Err()
+	})
+	require.Equal(t, 1, calls)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// A nested retry can exhaust its own budget while the pool still has attempts left.
+func TestRetryCanceledWithWrappedExhaustion(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	err := dbpgx.Retry(ctx, retryOptions(), log.New(log.Options{}), clock.NewFake(), func(context.Context) error {
+		calls++
+		cancel()
+		return fmt.Errorf("nested retry: %w", retry.ErrExhausted)
+	})
+	require.Equal(t, 1, calls)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, retry.ErrExhausted)
+	require.EqualError(t, err, "db/pgx: connect canceled: context canceled")
+}
+
+// Late cancellation must preserve the cause of the final connection failure.
+func TestRetryCanceledOnLastAttemptIsExhausted(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	last := errors.New("database unavailable")
+	calls := 0
+	clk := instantClock{clock.NewFake()}
+	err := dbpgx.Retry(ctx, retryOptions(), log.New(log.Options{}), clk, func(context.Context) error {
+		calls++
+		if calls < 3 {
+			return errors.New("database starting")
+		}
+		cancel()
+		return last
+	})
+	require.Equal(t, 3, calls)
+	require.ErrorIs(t, err, last)
+	require.NotErrorIs(t, err, context.Canceled)
+	require.EqualError(t, err, "db/pgx: connect failed after 3 attempts: database unavailable")
 }
 
 func TestRetrySingleAttemptNeverWaits(t *testing.T) {
