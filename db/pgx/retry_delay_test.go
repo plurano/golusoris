@@ -20,6 +20,35 @@ import (
 	dbpgx "github.com/golusoris/golusoris/db/pgx"
 )
 
+// A larger budget distinguishes the successful attempt from the retry limit.
+func TestRetryLogsSuccessfulAttempt(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	clk := instantClock{clock.NewFake()}
+	opts := retryOptions()
+	opts.Retry.Attempts = 5
+	calls := 0
+	err := dbpgx.Retry(t.Context(), opts, logger, clk, func(context.Context) error {
+		calls++
+		if calls < 3 {
+			return errors.New("database starting")
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 3, calls)
+
+	var entry struct {
+		Msg     string `json:"msg"`
+		Attempt int    `json:"attempt"`
+	}
+	lines := bytes.TrimSpace(logs.Bytes())
+	require.NoError(t, json.Unmarshal(lines[bytes.LastIndexByte(lines, '\n')+1:], &entry))
+	require.Equal(t, "db/pgx: connected", entry.Msg)
+	require.Equal(t, 3, entry.Attempt)
+}
+
 // Boundary: five attempts log four warnings whose delays start at Initial, double, then stay at Max.
 func TestRetryWarnsWithDoublingDelaysCappedAtMax(t *testing.T) {
 	t.Parallel()

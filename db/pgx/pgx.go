@@ -345,7 +345,7 @@ func Retry(ctx context.Context, opts Options, logger *slog.Logger, clk clock.Clo
 	case err == nil:
 		logger.InfoContext(ctx, "db/pgx: connected", slog.Int("attempt", attempts))
 		return nil
-	case errors.Is(err, retry.ErrExhausted):
+	case attempts == opts.Retry.Attempts: // connect itself can wrap retry.ErrExhausted.
 		return fmt.Errorf("db/pgx: connect failed after %d attempts: %w", opts.Retry.Attempts, lastErr)
 	case ctx.Err() != nil:
 		return fmt.Errorf("db/pgx: connect canceled: %w", ctx.Err())

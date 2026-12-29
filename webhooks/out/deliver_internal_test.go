@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jonboulle/clockwork"
+	"github.com/stretchr/testify/require"
 )
 
 // fakeDeliverStore is a minimal Store fake for exercising deliver's
@@ -131,6 +132,52 @@ func TestDeliverZeroBackoffNeedsNoClockAdvance(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "dead-lettered after 3 attempts") || requests.Load() != 3 {
 		t.Fatalf("deliver = %v after %d requests, want dead letter after 3", err, requests.Load())
 	}
+}
+
+// Cancellation before the first post must leave the pending record untouched.
+func TestDeliverCanceledBeforeStart(t *testing.T) {
+	t.Parallel()
+	store := &fakeDeliverStore{}
+	var requests atomic.Int32
+	d := newRetryTestDispatcher(store, clockwork.NewFakeClock(), 3, func(int) time.Duration { return 0 }, &requests)
+	del := &Delivery{ID: "d1", Status: StatusPending}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.Zero(t, requests.Load())
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, del.Attempts)
+	require.Equal(t, StatusPending, del.Status)
+	require.Empty(t, store.saved)
+}
+
+// Without a backoff wait, cancellation still has to reach the transport and prevent another post.
+func TestDeliverCancelDuringRequestWithZeroBackoff(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := &fakeDeliverStore{}
+	d := newDeliverTestDispatcher(store, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
+	requests := 0
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		require.NoError(t, r.Context().Err())
+		cancel()
+		require.ErrorIs(t, r.Context().Err(), context.Canceled)
+		return nil, context.Canceled
+	})}
+	del := &Delivery{ID: "d1", Status: StatusPending}
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.Equal(t, 1, requests)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, del.Attempts)
+	require.Equal(t, StatusPending, del.Status)
+	require.Len(t, store.saved, 1)
+	require.Equal(t, StatusPending, store.saved[0].Status)
 }
 
 // Negative: cancel during the wait returns context.Canceled, sends no
