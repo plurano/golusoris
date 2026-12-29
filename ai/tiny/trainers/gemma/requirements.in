@@ -3,4 +3,4 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 keras-hub==0.34.1
-tensorflow[and-cuda]==2.22.0
+tensorflow[and-cuda]==2.22.1
