@@ -113,7 +113,7 @@ run_tests() {
 	shift 2
 	if [[ -f "$root/scripts/ci/ci_scope.py" ]]; then
 		local rc=0
-		"$python_bin" "$root/scripts/ci/ci_scope.py" --root "$root" any '*.py' 'scripts/ci/*' '.config/lefthook/*' '*AGENTS.md' '*SKILL.md' || rc=$?
+		"$python_bin" "$root/scripts/ci/ci_scope.py" --root "$root" any '*.py' 'scripts/ci/*' 'scripts/*_test.sh' '.config/lefthook/*' '*AGENTS.md' '*SKILL.md' || rc=$?
 		case "$rc" in
 			0) ;;
 			1)
@@ -138,9 +138,11 @@ run_tests() {
 		'scripts/ci/skill_frontmatter_test.py'
 		'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
 		'scripts/ci/docstring_coverage_policy_test.py'
+		'scripts/ci/discarded_stdout_policy_test.py'
 		'scripts/ci/docker_mirror_order_test.py'
 		'scripts/ci/bash32_compat_test.py'
 		'scripts/ci/download_retry_test.py'
+		'scripts/ci/cache_save_policy_test.py'
 	)
 	local test_file bare_before seen_suites=$'\n'
 	local -a seen=()
