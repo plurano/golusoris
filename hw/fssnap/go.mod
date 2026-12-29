@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/hw/fssnap. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/hw/fssnap
 
 go 1.27.5

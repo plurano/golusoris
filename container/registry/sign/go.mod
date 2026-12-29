@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/container/registry/sign. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/container/registry/sign
 
 go 1.27.5
