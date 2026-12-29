@@ -580,6 +580,33 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
             found = policy.check_source("words.sh", case + "\n")
             self.assertEqual(len(found), int(f"marker{i}" not in kept), case)
 
+    def test_argument_substitutions_against_bash(self) -> None:
+        """Substitutions in simple commands see none of the command's redirects, as in Bash."""
+        commands = (
+            'echo "$(bash marker0 >&2)" %s', "y0=$(bash marker0 >&2) %s",
+            "export y0=$(bash marker0 >&2) %s", "declare y0=$(bash marker0 >&2) %s",
+            "typeset y0=$(bash marker0 >&2) %s", "readonly y0=$(bash marker0 >&2) %s",
+        )
+        local = ("", "2>/dev/null", "2>saved.log", "2>&1", "|& cat")
+        inner = [command % after for command, after in itertools.product(commands, local)]
+        inner.append(': 2>"$(bash marker0 >&2)saved.log"')
+        cases = [form % case for case, form in itertools.product(inner, ("%s", "{ %s; } 2>/dev/null"))]
+        for i, case in enumerate(cases, 1):
+            case = case.replace("marker0", f"marker{i}").replace("saved.log", f"file{i}")
+            cases[i - 1] = case.replace("y0", f"y{i}")
+        self.assertEqual(len(cases), 62)
+        kept = self._bash_markers("\n".join(cases) + "\n", len(cases))
+        self.assertEqual(len(kept - {""}), 31)
+        for i, case in enumerate(cases, 1):
+            found = policy.check_source("arguments.sh", case + "\n")
+            self.assertEqual(len(found), int(f"marker{i}" not in kept), case)
+
+    def test_stderr_pipe_ends_at_process_substitution(self) -> None:
+        """The implied 2>&1 of a |& pipe does not reach into a process substitution."""
+        for pipe in ("|", "|&"):
+            source = f"{{ echo >({{ bash a >&2; }}) {pipe} cat; }} 2>/dev/null\n"
+            self.assertEqual(len(policy.check_source("process.sh", source)), 1, source)
+
     def test_regression_sed_nested_quotes_in_command_substitution(self) -> None:
         """Report a discarded interpreter call after v=\"$(sed -n 's/x\"\\([^\"]*\\)\".*/\\1/p' \"$f\")\"."""
         suite = "\n".join(

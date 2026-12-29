@@ -11,7 +11,8 @@ to stderr afterwards. Report calls whose stdout ends at /dev/null, explicit stdo
 redirects to /dev/null even if overridden, and unsupported forms including >&- and
 copies from closed stderr. Attribute an unredirected call to its enclosing redirect.
 A substitution in a redirect, such as in an unquoted here-document, sees only the
-redirects before it on that statement.
+redirects before it on that statement. One in an argument or assignment of a simple
+command, export and similar builtins included, sees none of that command's redirects.
 
 Allowed forms are <, <<, <<- and <<< on fd 0, >, >> and >| on fd 1 or 2, unnumbered
 &>, &>> and >&word, 2>&1, 2>&-, >&2 and 1>&2. Match bash, sh and python3 by path
@@ -41,6 +42,8 @@ from docstring_coverage_policy import ShellParserUnavailable, parse_shell
 
 MAX_AST_NODES = 500_000
 MAX_WALK_ENTRIES = 50_000
+# shfmt gives export, declare, typeset, local and readonly a node type of their own.
+SIMPLE_COMMANDS = frozenset({"CallExpr", "DeclClause"})
 INTERPRETERS = frozenset({"bash", "sh", "python3"})
 UNTOUCHED_INPUT_REDIRS = frozenset(
     (op, fd) for op in ("<", "<<", "<<-", "<<<") for fd in (None, "0")
@@ -309,6 +312,8 @@ def _child_flow(node: dict[str, Any], key: str, flow: _Flow) -> _Flow:
         return _Flow(FD_PIPE, flow.fd2, pipe_stderr=node["Op"] == "|&")
     if kind == "CmdSubst" or (kind == "ProcSubst" and node["Op"] == "<("):
         return _Flow(FD_PIPE, flow.fd2)
+    if kind == "ProcSubst":
+        return flow._replace(pipe_stderr=False)
     if kind in {"FuncDecl", "CoprocClause"}:
         return _Flow()
     return flow
@@ -366,7 +371,7 @@ def scan_tree(path: str, tree: dict[str, Any]) -> list[Finding]:
         if cmd and not exempt:
             redirected = _stdout_redirect(node, flow, budget)
             # Simple command arguments expand before the command's redirects.
-            if cmd["Type"] != "CallExpr":
+            if cmd["Type"] not in SIMPLE_COMMANDS:
                 flow = redirected
             elif redirected.report and _call_runs_interpreter(cmd, budget):
                 reports.add(redirected.report)
