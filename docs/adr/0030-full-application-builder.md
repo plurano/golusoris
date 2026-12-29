@@ -106,9 +106,11 @@ The backend comes first because the front end waits for a template in another re
 
 The caller names a target directory. The server writes only below it and refuses `..`, symlinks that lead outside, and any `init` target below the root of an existing Git repository or not empty apart from `.git` at a repository root. Standard output stays reserved for the protocol.
 
+Before any Git command, the server also refuses a target whose `.git` is not a directory. A `.git` file, as in a linked worktree or a submodule, points to a Git directory elsewhere, and adding `origin` would write there. Users of such a checkout run the command line instead.
+
 The caller also controls the answers file and the Git configuration of the directory it names. Every update checks `_src_path` and `_commit` against the fixed list before Copier starts. The server never runs install, generate, build or test steps for an update. The named directory counts as trusted because Git reads its configuration and hooks.
 
-Over HTTP (`--transport http`), the writing tools exist only when the server was started with a fixed root directory, because Git can run a program that the configuration of a named directory sets.
+The writing tools exist only over stdio, where the client that starts the server already runs as the user. Over HTTP (`--transport http`) they are not registered. The `/mcp` route has no client authentication today, and Git can run a program that the configuration of a named directory sets, for example through `core.fsmonitor`. Offering them over HTTP needs its own decision record that covers client authentication, authorization and who vets the repositories.
 
 The `## Never` section of `cmd/golusoris-mcp/AGENTS.md` forbids side effects today. Afterwards it says: never run a command or fetch a template address that the caller supplies, never fetch an address recorded in the application unless it matches the fixed list, never pass `--trust`, never write outside the named directory.
 
@@ -130,6 +132,7 @@ One application is one repository. Copier updates only clean Git repositories th
 | No `origin`, and neither the module path nor an option names a repository | Stops before rendering |
 | Target below the root of an existing Git repository | Stops before rendering |
 | Target not empty, apart from `.git` at a repository root | Stops before rendering |
+| `.git` is not a directory (MCP server only) | Stops before any Git command |
 | Answers file names another address or no release tag | Stops before Copier starts |
 | No Git repository, no commit or uncommitted files at an update | Stops before Copier starts and names what to do |
 | No network | Stops at the deadline and removes its temporary directory |
