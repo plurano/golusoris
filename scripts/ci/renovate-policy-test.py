@@ -18,6 +18,7 @@ from collections import Counter
 from collections.abc import Generator
 from pathlib import Path
 
+import renovate_vulnerability
 import repo_git
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,7 +78,10 @@ EXPECTED = {
     ("tools/tool-versions.env", "helm.sh/helm/v4", "go"),
     ("tools/tool-versions.env", "github.com/bufbuild/buf", "go"),
     ("tools/tool-versions.env", "koalaman/shellcheck", "github-releases"),
+    ("tools/tool-versions.env", "mstorsjo/llvm-mingw", "github-release-attachments"),
     ("tools/tool-versions.env", "github.com/rhysd/actionlint", "go"),
+    ("tools/tool-versions.env", "mvdan.cc/sh/v3", "go"),
+    ("tools/tool-versions.env", "github.com/mikefarah/yq/v4", "go"),
     ("tools/tool-versions.env", "github.com/daveshanley/vacuum", "go"),
     ("tools/tool-versions.env", "docker/buildx", "github-releases"),
     ("tools/tool-versions.env", "goreleaser/goreleaser", "github-releases"),
@@ -91,6 +95,7 @@ EXPECTED = {
     ("internal/testimages/images.go", "pgvector/pgvector", "docker"),
     ("internal/testimages/images.go", "timescale/timescaledb", "docker"),
     ("internal/testimages/images.go", "redis", "docker"),
+    ("internal/testimages/images.go", "ghcr.io/dragonflydb/dragonfly", "docker"),
     ("internal/testimages/images.go", "nats", "docker"),
     ("internal/testimages/images.go", "clickhouse/clickhouse-server", "docker"),
     ("internal/testimages/images.go", "redpandadata/redpanda", "docker"),
@@ -119,6 +124,7 @@ EXPECTED = {
     (".github/testcontainers-images.txt", "pgvector/pgvector", "docker"),
     (".github/testcontainers-images.txt", "timescale/timescaledb", "docker"),
     (".github/testcontainers-images.txt", "redis", "docker"),
+    (".github/testcontainers-images.txt", "ghcr.io/dragonflydb/dragonfly", "docker"),
     (".github/testcontainers-images.txt", "nats", "docker"),
     (".github/testcontainers-images.txt", "clickhouse/clickhouse-server", "docker"),
     (".github/testcontainers-images.txt", "redpandadata/redpanda", "docker"),
@@ -149,6 +155,7 @@ EXPECTED = {
         "https://github.com/datreeio/CRDs-catalog.git",
         "git-refs",
     ),
+    ("tools/tool-versions.env", "https://github.com/semgrep/semgrep-rules.git", "git-refs"),
     ("tools/tool-versions.env", "kubernetes/kubernetes", "github-releases"),
     ("tools/tool-versions.env", "kubernetes-sigs/kind", "github-releases"),
     ("tools/tool-versions.env", "cloudnative-pg/cloudnative-pg", "github-releases"),
@@ -187,11 +194,13 @@ EXPECTED_MULTIPLICITY = {
 }
 
 EXPECTED_DIGESTS = {
+    "mstorsjo/llvm-mingw",
     "tonistiigi/binfmt",
     "fsfe/reuse",
     "ghcr.io/yannh/kubeconform",
     "https://github.com/yannh/kubernetes-json-schema.git",
     "https://github.com/datreeio/CRDs-catalog.git",
+    "https://github.com/semgrep/semgrep-rules.git",
     "squidfunk/mkdocs-material",
     "hashicorp/terraform",
     "semgrep/semgrep",
@@ -204,6 +213,7 @@ EXPECTED_DIGESTS = {
     "pgvector/pgvector",
     "timescale/timescaledb",
     "redis",
+    "ghcr.io/dragonflydb/dragonfly",
     "nats",
     "clickhouse/clickhouse-server",
     "redpandadata/redpanda",
@@ -482,6 +492,94 @@ def test_localstack_hold(config: dict[str, object]) -> bool:
     ]
     if localstack_hold_valid(mutated):
         print("LocalStack hold negative control was accepted", file=sys.stderr)
+        return False
+    return True
+
+
+ENGINE_PIN_RULE = {
+    "matchDepNames": ["praetor-workflow-engine-pin"],
+    "addLabels": ["hold"],
+    "automerge": False,
+}
+
+
+def engine_pin_hold_valid(config: dict[str, object]) -> bool:
+    """Require one rule that keeps an engine pin bump waiting for its adoption, with no later automerge."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list) or not all(isinstance(rule, dict) for rule in rules):
+        return False
+    own = [
+        index
+        for index, rule in enumerate(rules)
+        if {key: value for key, value in rule.items() if key != "description"} == ENGINE_PIN_RULE
+    ]
+    return len(own) == 1 and not any(rule.get("automerge") for rule in rules[own[0] :])
+
+
+def test_engine_pin_hold(config: dict[str, object]) -> bool:
+    """Report an engine pin that can land alone and prove the check refuses each way to allow it."""
+    if not engine_pin_hold_valid(config):
+        print("renovate.json must hold praetor-workflow-engine-pin for the adoption pull request", file=sys.stderr)
+        return False
+    rules = config["packageRules"]
+    others = [rule for rule in rules if rule.get("matchDepNames") != ENGINE_PIN_RULE["matchDepNames"]]
+    weakened = {
+        "rule removed": others,
+        "automerge on": [*others, {**ENGINE_PIN_RULE, "automerge": True}],
+        "label missing": [*others, {**ENGINE_PIN_RULE, "addLabels": []}],
+        "narrowed": [*others, {**ENGINE_PIN_RULE, "matchUpdateTypes": ["major"]}],
+        "later automerge": [*rules, {"matchUpdateTypes": ["digest"], "automerge": True}],
+        "duplicate": [*rules, ENGINE_PIN_RULE],
+    }
+    accepted = [
+        label for label, mutated in weakened.items() if engine_pin_hold_valid({**config, "packageRules": mutated})
+    ]
+    if accepted:
+        print(f"engine pin hold negative control was accepted: {accepted}", file=sys.stderr)
+    return not accepted
+
+
+K8S_HOLD_MODULES = [
+    "k8s.io/api",
+    "k8s.io/apiextensions-apiserver",
+    "k8s.io/apimachinery",
+    "k8s.io/client-go",
+    "k8s.io/dynamic-resource-allocation",
+]
+
+
+def k8s_hold_valid(config: dict[str, object], gomod: str) -> bool:
+    """Require the k8s.io limit that belongs to the controller-runtime line in the root go.mod."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list):
+        return False
+    holds = [
+        rule
+        for rule in rules
+        if isinstance(rule, dict)
+        and {key: value for key, value in rule.items() if key != "description"}
+        == {"matchDatasources": ["go"], "matchPackageNames": K8S_HOLD_MODULES, "allowedVersions": "<0.38"}
+    ]
+    return len(holds) == 1 and "\tsigs.k8s.io/controller-runtime v0.25." in gomod
+
+
+def test_k8s_hold(config: dict[str, object], gomod: str) -> bool:
+    """Report a k8s.io limit that is missing or outlived its controller-runtime line."""
+    if not k8s_hold_valid(config, gomod):
+        print(
+            "renovate.json must hold k8s.io below v0.38 while go.mod requires controller-runtime v0.25; "
+            "raise both together",
+            file=sys.stderr,
+        )
+        return False
+    others = [rule for rule in config["packageRules"] if rule.get("matchPackageNames") != K8S_HOLD_MODULES]
+    hold = next(rule for rule in config["packageRules"] if rule.get("matchPackageNames") == K8S_HOLD_MODULES)
+    # A further key can switch the hold off or limit it to some updates.
+    weakened = [[], [{**hold, "enabled": False}], [{**hold, "matchUpdateTypes": ["major"]}]]
+    newer = gomod.replace("sigs.k8s.io/controller-runtime v0.25.", "sigs.k8s.io/controller-runtime v0.26.")
+    accepted = [rules for rules in weakened if k8s_hold_valid({**config, "packageRules": others + rules}, gomod)]
+    if accepted or k8s_hold_valid(config, newer):
+        print("k8s.io hold negative control was accepted", file=sys.stderr)
         return False
     return True
 
@@ -802,6 +900,249 @@ def test_chromedp_group(config: dict[str, object]) -> bool:
     return True
 
 
+def goenvoy_group_valid(config: dict[str, object]) -> bool:
+    """Require one active goenvoy package rule with the canonical goenvoy pattern."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list):
+        return False
+    matching = 0
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("enabled") is False:
+            continue
+        if rule.get("matchDatasources") != ["go"] or rule.get("groupName") != "goenvoy modules":
+            continue
+        if rule.get("matchPackageNames") != ["github.com/golusoris/goenvoy/**"]:
+            return False
+        matching += 1
+    return matching == 1
+
+
+def test_goenvoy_group(config: dict[str, object]) -> bool:
+    """Report a missing goenvoy group; refuse removed, widened, renamed, external-added and single-star rules."""
+    if not goenvoy_group_valid(config):
+        print(
+            'renovate.json must group goenvoy module updates in one "goenvoy modules" branch',
+            file=sys.stderr,
+        )
+        return False
+    patches: tuple[tuple[str, dict[str, object] | None], ...] = (
+        ("removed", None),
+        ("widened", {"matchPackageNames": ["github.com/golusoris/**"]}),
+        ("renamed", {"groupName": "goenvoy"}),
+        (
+            "external added",
+            {"matchPackageNames": ["github.com/golusoris/goenvoy/**", "github.com/google/uuid"]},
+        ),
+        ("single star", {"matchPackageNames": ["github.com/golusoris/goenvoy/*"]}),
+    )
+    for name, patch in patches:
+        mutated = json.loads(json.dumps(config))
+        if patch is None:
+            mutated["packageRules"] = [
+                rule
+                for rule in mutated["packageRules"]
+                if rule.get("groupName") != "goenvoy modules"
+            ]
+        else:
+            for rule in mutated["packageRules"]:
+                if rule.get("groupName") == "goenvoy modules":
+                    rule.update(patch)
+        if goenvoy_group_valid(mutated):
+            print(f"goenvoy group negative control ({name}) was accepted", file=sys.stderr)
+            return False
+    return True
+
+
+GO_MODULES_GROUP = "go modules (non-major)"
+MAX_PACKAGE_RULES = 256
+GO_MODULES_RULE_SPEC: dict[str, object] = {
+    "groupName": GO_MODULES_GROUP,
+    "matchManagers": ["gomod"],
+    "matchDepTypes": ["require", "indirect"],
+    "matchUpdateTypes": ["minor", "patch", "digest"],
+}
+GO_MODULES_ALLOWED_KEYS = frozenset({*GO_MODULES_RULE_SPEC, "description", "enabled"})
+
+
+def _package_rules_list(config: dict[str, object]) -> list[dict[str, object]] | None:
+    """Return validated packageRules entries when bounded and well-typed, else None."""
+    rules = config.get("packageRules")
+    if not isinstance(rules, list) or len(rules) > MAX_PACKAGE_RULES:
+        return None
+    for rule in rules[:MAX_PACKAGE_RULES]:
+        if not isinstance(rule, dict) or not isinstance(rule.get("enabled", True), bool):
+            return None
+    return rules
+
+
+def _is_go_modules_group_rule(rule: dict[str, object]) -> bool:
+    """Return True when rule is enabled and matches the Go modules group allow-list."""
+    if rule.get("enabled", True) is not True:
+        return False
+    if len(rule) > len(GO_MODULES_ALLOWED_KEYS) or not set(rule).issubset(GO_MODULES_ALLOWED_KEYS):
+        return False
+    return all(rule.get(key) == value for key, value in GO_MODULES_RULE_SPEC.items())
+
+
+def go_modules_group_valid(config: dict[str, object]) -> bool:
+    """Require one enabled non-major Go modules group rule before every other groupName rule."""
+    rules = _package_rules_list(config)
+    if rules is None:
+        return False
+    group_rules = [rule for rule in rules[:MAX_PACKAGE_RULES] if "groupName" in rule]
+    if not group_rules or not _is_go_modules_group_rule(group_rules[0]):
+        return False
+    return not any(
+        rule.get("enabled", True) is True and rule.get("groupName") == GO_MODULES_GROUP
+        for rule in group_rules[1:MAX_PACKAGE_RULES]
+    )
+
+
+def _patch_go_modules_rule(
+    config: dict[str, object], patch: dict[str, object]
+) -> dict[str, object]:
+    """Return a copy of config with patch applied to the Go modules group rule."""
+    mutated = json.loads(json.dumps(config))
+    for rule in mutated["packageRules"][:MAX_PACKAGE_RULES]:
+        if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP:
+            rule.update(patch)
+    return mutated
+
+
+def _move_go_modules_rule_after(
+    config: dict[str, object], after_group: str
+) -> dict[str, object] | None:
+    """Return a copy of config with the Go modules group rule moved after after_group."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    source_idx = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP
+        ),
+        None,
+    )
+    if source_idx is None:
+        return None
+    moved = rules.pop(source_idx)
+    after_idx = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and rule.get("groupName") == after_group
+        ),
+        None,
+    )
+    if after_idx is None:
+        return None
+    rules.insert(after_idx + 1, moved)
+    return mutated
+
+
+def _duplicate_go_modules_rule(config: dict[str, object]) -> dict[str, object] | None:
+    """Return a copy of config with a second copy of the Go modules group rule appended."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    source = next(
+        (
+            rule
+            for rule in rules[:MAX_PACKAGE_RULES]
+            if isinstance(rule, dict) and rule.get("groupName") == GO_MODULES_GROUP
+        ),
+        None,
+    )
+    if source is None:
+        return None
+    rules.append(dict(source))
+    return mutated
+
+
+def _non_group_rule_first(config: dict[str, object]) -> dict[str, object] | None:
+    """Return a copy of config with its first rule without groupName moved to the front."""
+    mutated = json.loads(json.dumps(config))
+    rules = mutated["packageRules"]
+    index = next(
+        (
+            idx
+            for idx, rule in enumerate(rules[:MAX_PACKAGE_RULES])
+            if isinstance(rule, dict) and "groupName" not in rule
+        ),
+        None,
+    )
+    if index is None:
+        return None
+    rules.insert(0, rules.pop(index))
+    return mutated
+
+
+def _go_modules_mutants(
+    config: dict[str, object],
+) -> tuple[tuple[str, dict[str, object] | None], ...]:
+    """Return named weakening mutations of config that the Go modules check must refuse."""
+    removed = json.loads(json.dumps(config))
+    removed["packageRules"] = [
+        rule
+        for rule in removed["packageRules"][:MAX_PACKAGE_RULES]
+        if not isinstance(rule, dict) or rule.get("groupName") != GO_MODULES_GROUP
+    ]
+    return (
+        ("removed", removed),
+        (
+            "major added",
+            _patch_go_modules_rule(
+                config, {"matchUpdateTypes": ["minor", "patch", "digest", "major"]}
+            ),
+        ),
+        (
+            "golang added",
+            _patch_go_modules_rule(config, {"matchDepTypes": ["require", "indirect", "golang"]}),
+        ),
+        ("moved after goenvoy", _move_go_modules_rule_after(config, "goenvoy modules")),
+        ("moved after chromedp", _move_go_modules_rule_after(config, "chromedp")),
+        ("renamed", _patch_go_modules_rule(config, {"groupName": "go modules"})),
+        ("disabled", _patch_go_modules_rule(config, {"enabled": False})),
+        ("duplicated", _duplicate_go_modules_rule(config)),
+        (
+            "narrowed to package",
+            _patch_go_modules_rule(config, {"matchPackageNames": ["github.com/google/uuid"]}),
+        ),
+    )
+
+
+def test_go_modules_group(config: dict[str, object]) -> bool:
+    """Require the leading non-major Go modules group rule and refuse weakening mutations."""
+    if not go_modules_group_valid(config):
+        print(
+            'renovate.json must group non-major gomod updates in "go modules (non-major)" '
+            "before every other groupName rule",
+            file=sys.stderr,
+        )
+        return False
+    variant = _non_group_rule_first(config)
+    if variant is None or not go_modules_group_valid(variant):
+        print(
+            "go modules group positive control (non-group rule first) was refused",
+            file=sys.stderr,
+        )
+        return False
+    for base, label in ((config, ""), (variant, ", non-group rule first")):
+        for name, mutated in _go_modules_mutants(base):
+            if mutated is None:
+                print(
+                    f"go modules group negative control ({name}{label}) could not be built",
+                    file=sys.stderr,
+                )
+                return False
+            if go_modules_group_valid(mutated):
+                print(
+                    f"go modules group negative control ({name}{label}) was accepted",
+                    file=sys.stderr,
+                )
+                return False
+    return True
+
+
 def test_pin_inventory(found: list[dict[str, str]]) -> bool:
     """Require the exact declared nonstandard dependency inventory."""
     actual = identities(found)
@@ -822,6 +1163,96 @@ def test_digest_inventory(found: list[dict[str, str]]) -> bool:
     if digest_names != EXPECTED_DIGESTS:
         print(f"digest-coupled pins differ: {sorted(digest_names)}", file=sys.stderr)
         return False
+    return True
+
+
+def has_final_automerge_veto(config: dict[str, object], package: str) -> bool:
+    """Require a package-specific veto after the automerge enabling rules."""
+    rules = config["packageRules"]
+    last_enabled = max((index for index, rule in enumerate(rules) if rule.get("automerge") is True), default=-1)
+    return any(
+        index > last_enabled
+        and rule.get("matchPackageNames") == [package]
+        and rule.get("automerge") is False
+        for index, rule in enumerate(rules)
+    )
+
+
+def test_semgrep_rule_review(config: dict[str, object]) -> bool:
+    """Require review for a new Semgrep rules commit and reject an overriding rule."""
+    package = "https://github.com/semgrep/semgrep-rules.git"
+    if not has_final_automerge_veto(config, package):
+        print("semgrep-rules requires a final automerge veto", file=sys.stderr)
+        return False
+    override = {"packageRules": [*config["packageRules"], {"automerge": True}]}
+    if has_final_automerge_veto(override, package):
+        print("semgrep-rules negative control accepted a later automerge rule", file=sys.stderr)
+        return False
+    return True
+
+
+def llvm_mingw_pair_valid(
+    config: dict[str, object], found: list[dict[str, str]], contents: dict[str, str],
+) -> bool:
+    """Require one archive pair and an automerge veto after every enabling rule."""
+    content = contents["tools/tool-versions.env"]
+    versions = re.findall(r"(?m)^LLVM_MINGW_VERSION=([0-9]{8})$", content)
+    digests = re.findall(r"(?m)^LLVM_MINGW_UCRT_AARCH64_SHA256=([a-f0-9]{64})$", content)
+    if len(versions) != 1 or len(digests) != 1:
+        return False
+    pins = [item for item in found if item["dep_name"] == "mstorsjo/llvm-mingw"]
+    expected = {
+        "path": "tools/tool-versions.env", "dep_name": "mstorsjo/llvm-mingw",
+        "datasource": "github-release-attachments", "versioning": "loose",
+        "current_value": versions[0], "current_digest": digests[0],
+    }
+    return pins == [expected] and has_final_automerge_veto(config, "mstorsjo/llvm-mingw")
+
+
+def test_llvm_mingw_pair(
+    config: dict[str, object], found: list[dict[str, str]], contents: dict[str, str],
+) -> bool:
+    """Prove uncoupled digests, duplicate tracking and missing or early vetoes fail."""
+    if not llvm_mingw_pair_valid(config, found, contents):
+        print("llvm-mingw requires one release-attachment pair and a final automerge veto", file=sys.stderr)
+        return False
+    missing_digest = json.loads(json.dumps(config))
+    for manager in missing_digest["customManagers"]:
+        if manager.get("depNameTemplate") == "mstorsjo/llvm-mingw":
+            manager["matchStrings"] = [
+                pattern.replace("(?<currentDigest>", "(?:") for pattern in manager["matchStrings"]
+            ]
+    missing_veto = json.loads(json.dumps(config))
+    missing_veto["packageRules"] = [
+        rule for rule in missing_veto["packageRules"]
+        if rule.get("matchPackageNames") != ["mstorsjo/llvm-mingw"]
+    ]
+    early_veto = json.loads(json.dumps(config))
+    early_veto["packageRules"].append({"automerge": True})
+    duplicate = dict(contents)
+    duplicate["tools/tool-versions.env"] = duplicate["tools/tool-versions.env"].replace(
+        "LLVM_MINGW_VERSION=",
+        "# renovate: datasource=github-releases depName=mstorsjo/llvm-mingw versioning=loose\nLLVM_MINGW_VERSION=",
+        1,
+    )
+    mutations = [
+        ("missing digest capture", missing_digest, contents),
+        ("missing automerge veto", missing_veto, contents),
+        ("later automerge rule", early_veto, contents),
+        ("generic double tracking", config, duplicate),
+    ]
+    for name, mutated_config, mutated_contents in mutations:
+        if llvm_mingw_pair_valid(mutated_config, extract(mutated_config, mutated_contents), mutated_contents):
+            print(f"llvm-mingw negative control accepted {name}", file=sys.stderr)
+            return False
+    for field in ("datasource", "versioning", "current_value", "current_digest"):
+        mutated_found = [dict(item) for item in found]
+        for item in mutated_found:
+            if item["dep_name"] == "mstorsjo/llvm-mingw":
+                item[field] = "wrong"
+        if llvm_mingw_pair_valid(config, mutated_found, contents):
+            print(f"llvm-mingw negative control accepted drifting {field}", file=sys.stderr)
+            return False
     return True
 
 
@@ -907,7 +1338,7 @@ def core_indirect_rule_valid(config: dict[str, object], core_gomod: str) -> bool
     ]
     if len(rules) != 1 or rules[0].get("enabled") is not True:
         return False
-    if "gomodTidy" not in config.get("postUpdateOptions", []):
+    if "gomodTidyAll" not in config.get("postUpdateOptions", []):
         return False
     return sorted(rules[0].get("matchPackageNames", [])) == sorted(core_direct_requires(core_gomod))
 
@@ -916,7 +1347,7 @@ def test_core_indirect_rule(config: dict[str, object], core_gomod: str) -> bool:
     """Report drift between the core-indirect rule and core/go.mod, with negative controls."""
     if not core_indirect_rule_valid(config, core_gomod):
         print("renovate core-indirect rule differs from core/go.mod direct requirements "
-              "or gomodTidy is missing", file=sys.stderr)
+              "or gomodTidyAll is missing", file=sys.stderr)
         return False
     added_dependency = core_gomod.replace("require (\n", "require (\n\texample.com/new v1.0.0\n", 1)
     if core_indirect_rule_valid(config, added_dependency):
@@ -925,7 +1356,12 @@ def test_core_indirect_rule(config: dict[str, object], core_gomod: str) -> bool:
     without_tidy = json.loads(json.dumps(config))
     without_tidy["postUpdateOptions"] = []
     if core_indirect_rule_valid(without_tidy, core_gomod):
-        print("negative control accepted the rule without gomodTidy", file=sys.stderr)
+        print("negative control accepted the rule without gomodTidyAll", file=sys.stderr)
+        return False
+    gomod_tidy_only = json.loads(json.dumps(config))
+    gomod_tidy_only["postUpdateOptions"] = ["gomodTidy"]
+    if core_indirect_rule_valid(gomod_tidy_only, core_gomod):
+        print("negative control accepted the rule with gomodTidy only", file=sys.stderr)
         return False
     return True
 
@@ -1024,6 +1460,181 @@ def test_runner_hold(config: dict[str, object]) -> bool:
             print(f"runner hold negative control was accepted: {label}", file=sys.stderr)
             return False
     return True
+
+
+# Each Renovate push starts about nine workflows on the shared organisation runner pool, so
+# pushes, not open PRs, set the queue depth; commitHourlyLimit is the knob that paces them.
+RATE_LIMIT_CAPS = {
+    "prConcurrentLimit": 5,
+    "branchConcurrentLimit": 5,
+    "prHourlyLimit": 2,
+    "commitHourlyLimit": 4,
+}
+LIMIT_PRESETS: dict[str, dict[str, int]] = {
+    ":disableRateLimiting": {
+        "commitHourlyLimit": 0,
+        "prConcurrentLimit": 0,
+        "prHourlyLimit": 0,
+    },
+    ":prConcurrentLimit10": {"prConcurrentLimit": 10},
+    ":prConcurrentLimit20": {"prConcurrentLimit": 20},
+    ":prConcurrentLimitNone": {"prConcurrentLimit": 0},
+    ":prHourlyLimit1": {"prHourlyLimit": 1},
+    ":prHourlyLimit2": {"prHourlyLimit": 2},
+    ":prHourlyLimit4": {"prHourlyLimit": 4},
+    ":prHourlyLimitNone": {"prHourlyLimit": 0},
+}
+LIFTING_PRESETS = frozenset(
+    preset
+    for preset, limits in LIMIT_PRESETS.items()
+    if any(value == 0 or value > RATE_LIMIT_CAPS[key] for key, value in limits.items())
+)
+
+
+MAX_CONFIG_NODES = 65536
+
+
+def preset_key(name: str) -> str:
+    """Normalize default-prefixed presets to Renovate's colon shorthand."""
+    return ":" + name.removeprefix("default:") if name.startswith("default:") else name
+
+
+def extends_entries(value: object) -> list[str]:
+    """Return preset strings from either scalar or list extends values."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [entry for entry in value if isinstance(entry, str)]
+    return []
+
+
+def limit_overrides(config: dict[str, object]) -> list[str]:
+    """Return every limit key or limit preset below the top level to preserve repository pacing."""
+    found: list[str] = []
+    pending: list[object] = list(config.values())
+    for _ in range(MAX_CONFIG_NODES):
+        if not pending:
+            return found
+        node = pending.pop()
+        if isinstance(node, dict):
+            found.extend(key for key in RATE_LIMIT_CAPS if key in node)
+            # Package rules can override repository pacing through presets as well as explicit limits.
+            nested = extends_entries(node.get("extends"))
+            found.extend(p for p in nested if preset_key(p) in LIMIT_PRESETS)
+            pending.extend(node.values())
+        elif isinstance(node, list):
+            pending.extend(node)
+    return [f"more than {MAX_CONFIG_NODES} config nodes"]
+
+
+def rate_limits_valid(config: dict[str, object]) -> bool:
+    """Require explicit, bounded, non-zero run pacing that no rule or preset lifts."""
+    for key, cap in RATE_LIMIT_CAPS.items():
+        value = config.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= cap:
+            return False
+    extends = config.get("extends")
+    if not isinstance(extends, list) or LIFTING_PRESETS.intersection(
+        {preset_key(p) for p in extends if isinstance(p, str)}
+    ):
+        return False
+    return not limit_overrides(config)
+
+
+def rate_limit_mutants(config: dict[str, object]) -> dict[str, dict[str, object]]:
+    """Build the configurations the pacing check must refuse."""
+    mutants: dict[str, dict[str, object]] = {}
+    for key in RATE_LIMIT_CAPS:
+        dropped = json.loads(json.dumps(config))
+        del dropped[key]
+        mutants[f"{key} dropped"] = dropped
+    unlimited = json.loads(json.dumps(config))
+    unlimited["commitHourlyLimit"] = 0
+    raised = json.loads(json.dumps(config))
+    raised["prHourlyLimit"] = 10
+    preset = json.loads(json.dumps(config))
+    preset["extends"].append(":disableRateLimiting")
+    rule = json.loads(json.dumps(config))
+    rule["packageRules"].append({"matchManagers": ["gomod"], "prHourlyLimit": 0})
+    manager = json.loads(json.dumps(config))
+    manager["gomod"]["branchConcurrentLimit"] = 0
+    rule_preset = json.loads(json.dumps(config))
+    rule_preset["packageRules"].append({"matchManagers": ["gomod"], "extends": [":disableRateLimiting"]})
+    rule_hourly_preset = json.loads(json.dumps(config))
+    rule_hourly_preset["packageRules"].append(
+        {"matchManagers": ["gomod"], "extends": [":prHourlyLimit4"]}
+    )
+    concurrent_preset = json.loads(json.dumps(config))
+    concurrent_preset["extends"].append(":prConcurrentLimit20")
+    scalar_rule_preset = json.loads(json.dumps(config))
+    scalar_rule_preset["packageRules"].append(
+        {"matchManagers": ["gomod"], "extends": ":prHourlyLimit4"}
+    )
+    default_rule_preset = json.loads(json.dumps(config))
+    default_rule_preset["packageRules"].append(
+        {"matchManagers": ["gomod"], "extends": ["default:prHourlyLimit4"]}
+    )
+    default_concurrent_preset = json.loads(json.dumps(config))
+    default_concurrent_preset["extends"].append("default:prConcurrentLimit20")
+    mutants.update(
+        {
+            "commit limit zero means unlimited": unlimited,
+            "hourly limit raised": raised,
+            "unlimiting preset": preset,
+            "package rule lifts a limit": rule,
+            "manager block lifts a limit": manager,
+            "package rule extends an unlimiting preset": rule_preset,
+            "package rule extends a preset above the hourly cap": rule_hourly_preset,
+            "preset above the concurrent cap": concurrent_preset,
+            "package rule extends a scalar preset above the hourly cap": scalar_rule_preset,
+            "package rule extends a default-prefixed preset": default_rule_preset,
+            "default-prefixed preset above the concurrent cap": default_concurrent_preset,
+        }
+    )
+    return mutants
+
+
+def rate_limit_accepted(config: dict[str, object]) -> dict[str, dict[str, object]]:
+    """Build the configurations the pacing check must accept."""
+    default_hourly_preset = json.loads(json.dumps(config))
+    default_hourly_preset["extends"].append("default:prHourlyLimit2")
+    unrelated_rule_preset = json.loads(json.dumps(config))
+    unrelated_rule_preset["packageRules"].append(
+        {"matchManagers": ["gomod"], "extends": "default:semanticCommits"}
+    )
+    return {
+        "default-prefixed preset at the hourly cap": default_hourly_preset,
+        "package rule extends an unrelated preset": unrelated_rule_preset,
+    }
+
+
+def test_rate_limits(config: dict[str, object]) -> bool:
+    """Keep Renovate's push rate under the runner pool and prove the check refuses each weakening."""
+    if not rate_limits_valid(config):
+        caps = ", ".join(f"{key} 1..{cap}" for key, cap in RATE_LIMIT_CAPS.items())
+        print(
+            f"renovate.json must set {caps} at top level, extend no preset that lifts a cap "
+            "and neither override a limit nor extend a limit preset in a rule or manager block",
+            file=sys.stderr,
+        )
+        return False
+    for label, mutated in rate_limit_mutants(config).items():
+        if rate_limits_valid(mutated):
+            print(f"rate limit negative control was accepted: {label}", file=sys.stderr)
+            return False
+    for label, accepted in rate_limit_accepted(config).items():
+        if not rate_limits_valid(accepted):
+            print(f"rate limit positive control was refused: {label}", file=sys.stderr)
+            return False
+    return True
+
+
+def test_vulnerability_gomod_range(config: dict[str, object]) -> bool:
+    """Report errors from the Go vulnerability range policy."""
+    errors = renovate_vulnerability.gomod_range_errors(config)
+    for error in errors:
+        print(error, file=sys.stderr)
+    return not errors
 
 
 def test_backup_restore_dockerfile(config: dict[str, object]) -> bool:
@@ -1159,6 +1770,8 @@ def main() -> int:
     checks = (
         test_pin_inventory(found),
         test_digest_inventory(found),
+        test_semgrep_rule_review(config),
+        test_llvm_mingw_pair(config, found, contents),
         test_image_authorities_match(found),
         test_split_image_authorities(found, contents[SPLIT_IMAGES_PATH]),
         test_trainer_manager_coverage(config),
@@ -1166,14 +1779,20 @@ def main() -> int:
         test_negative_controls(config, contents),
         test_core_indirect_rule(config, core_gomod),
         test_localstack_hold(config),
+        test_engine_pin_hold(config),
+        test_k8s_hold(config, (ROOT / "go.mod").read_text(encoding="utf-8")),
         test_own_module_rule(config),
         test_own_module_worktree_ignored(),
         test_own_module_dangling_symlink(),
         test_trainer_python_cap(config),
         test_sidecar_python_cap(config),
         test_chromedp_group(config),
+        test_goenvoy_group(config),
+        test_go_modules_group(config),
         test_minimum_age(config),
         test_runner_hold(config),
+        test_rate_limits(config),
+        test_vulnerability_gomod_range(config),
         test_backup_restore_dockerfile(config),
         test_syft_workflow_pins(config),
         test_current_value_template(),

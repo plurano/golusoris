@@ -625,6 +625,8 @@ func (s *localScratch) hasCompletion(id string) (bool, error) {
 	return false, nil
 }
 
+// lastActivity falls back to the .info time without a data file, so the sweep
+// also retires what an interrupted removal left behind.
 func (s *localScratch) lastActivity(ctx context.Context, id string) (time.Time, error) {
 	infoPath, err := s.infoPath(id)
 	if err != nil {
@@ -635,6 +637,9 @@ func (s *localScratch) lastActivity(ctx context.Context, id string) (time.Time, 
 		return time.Time{}, err
 	}
 	binStat, err := s.statBin(ctx, id)
+	if errors.Is(err, tusd.ErrNotFound) {
+		return infoActivity, nil
+	}
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -906,6 +911,7 @@ func (c *dirCursor) closeLocked() error {
 	return nil
 }
 
+// DeleteCompletion removes the completion record of id and syncs its directory; a missing record is no error.
 func (s *localScratch) DeleteCompletion(ctx context.Context, id string) error {
 	if err := checkScratchContext(ctx, "delete completion preflight"); err != nil {
 		return err
@@ -917,7 +923,7 @@ func (s *localScratch) DeleteCompletion(ctx context.Context, id string) error {
 	if err = checkScratchContext(ctx, "delete completion before remove"); err != nil {
 		return err
 	}
-	if err = robustfs.Remove(completionPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err = robustfs.Remove(ctx, completionPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("tus: remove completion: %w", err)
 	}
 	if err == nil {
@@ -960,18 +966,16 @@ func (s *localScratch) inspectBinForRemove(ctx context.Context, id string) error
 	return nil
 }
 
+// removeScratchUploadFiles removes the paths in order and stops at the first
+// failure: the .info file comes last, so data that stays is found by the next sweep.
 func removeScratchUploadFiles(ctx context.Context, paths ...string) error {
-	var removeErrs []error
 	for _, candidate := range paths {
 		if err := checkScratchContext(ctx, "remove upload before file remove"); err != nil {
-			return errors.Join(append([]error{err}, removeErrs...)...)
+			return err
 		}
-		if removeErr := robustfs.Remove(candidate); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			removeErrs = append(removeErrs, removeErr)
+		if err := robustfs.Remove(ctx, candidate); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("tus: remove scratch upload: %w", err)
 		}
-	}
-	if err := errors.Join(removeErrs...); err != nil {
-		return fmt.Errorf("tus: remove scratch upload: %w", err)
 	}
 	return nil
 }
@@ -1165,7 +1169,7 @@ func writeStateFile(ctx context.Context, path string, content []byte) (err error
 	if err = checkScratchContext(ctx, "save completion before rename"); err != nil {
 		return err
 	}
-	if err = robustfs.Rename(tempPath, path); err != nil {
+	if err = robustfs.Rename(ctx, tempPath, path); err != nil {
 		return fmt.Errorf("tus: replace completion state: %w", err)
 	}
 	return syncParentDir(path)

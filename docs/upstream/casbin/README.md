@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# casbin/casbin/v3 — v3.11.0 snapshot
+# casbin/casbin/v3 — v3.12.0 snapshot
 
-Pinned: **v3.11.0**
-Source: [tagged source](https://github.com/casbin/casbin/tree/v3.11.0)
+Pinned: **v3.12.0**
+Source: [tagged source](https://github.com/casbin/casbin/tree/v3.12.0)
 
 ## Core concepts
 
@@ -85,4 +85,4 @@ supported policy mutations through the configured adapter; handle
 ## Links
 
 - [Documentation](https://casbin.org/docs/overview)
-- [Tagged source](https://github.com/casbin/casbin/tree/v3.11.0)
+- [Tagged source](https://github.com/casbin/casbin/tree/v3.12.0)

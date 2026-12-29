@@ -15,6 +15,13 @@ need_tool() {
   command -v "$1" >/dev/null 2>&1 || skip "$1 is not on PATH — install with: $2"
 }
 
+# docker_available reports whether DOCKER_BIN (or docker on PATH) is present and responsive.
+docker_available() {
+  local docker_cmd="${DOCKER_BIN:-docker}"
+  command -v "$docker_cmd" >/dev/null 2>&1 || return 1
+  "$docker_cmd" info >/dev/null 2>&1
+}
+
 # go_files [files...] — the given (or staged) .go files that exist, minus testdata.
 go_files() {
   local listed f

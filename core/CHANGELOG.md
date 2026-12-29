@@ -1,5 +1,66 @@
 # Changelog
 
+## [0.14.2](https://github.com/plurano/golusoris/compare/core/v0.14.1...core/v0.14.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** point the old module paths at their new home ([#1787](https://github.com/plurano/golusoris/issues/1787)) ([97964c8](https://github.com/plurano/golusoris/commit/97964c83181c5698f1dc2ad8969f954a96772ddf))
+
+## [0.14.1](https://github.com/plurano/golusoris/compare/core/v0.14.0...core/v0.14.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update the Go modules of all packages ([#1772](https://github.com/plurano/golusoris/issues/1772)) ([55217ba](https://github.com/plurano/golusoris/commit/55217baebcf7d221250ac8323910f7005fbd0998))
+
+## [0.14.0](https://github.com/plurano/golusoris/compare/core/v0.13.0...core/v0.14.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** core/codec/yaml follows yaml v4.
+
+### Features
+
+* **core:** let retry callers set the delay and observe retries ([#1746](https://github.com/plurano/golusoris/issues/1746)) ([92a2f98](https://github.com/plurano/golusoris/commit/92a2f98b3c062c682f426332a5bb7f672217f7f2))
+
+
+### Bug Fixes
+
+* **core:** move the YAML codec to go.yaml.in/yaml/v4 ([f85ecd6](https://github.com/plurano/golusoris/commit/f85ecd68e29bdec9bdff88e104d7167672e91fa7)), closes [#1698](https://github.com/plurano/golusoris/issues/1698)
+* **deps:** update the open Go module updates in one branch ([#1691](https://github.com/plurano/golusoris/issues/1691)) ([3e9b8f2](https://github.com/plurano/golusoris/commit/3e9b8f265c8efb5cbf6acc49cf9420cc797c808a))
+
+## [0.13.0](https://github.com/plurano/golusoris/compare/core/v0.12.5...core/v0.13.0) (2026-12-17)
+
+
+### Features
+
+* **config:** let callers supply file bytes and require files ([#1682](https://github.com/plurano/golusoris/issues/1682)) ([12b095d](https://github.com/plurano/golusoris/commit/12b095d7580a2cd9aa67b52e8f23c2ca53cb534b))
+
+## [0.12.5](https://github.com/plurano/golusoris/compare/core/v0.12.4...core/v0.12.5) (2026-12-13)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.27.5 and x/net v0.64.0, renew the pact apicompat exception ([#1637](https://github.com/plurano/golusoris/issues/1637)) ([69d844f](https://github.com/plurano/golusoris/commit/69d844f9e1677ef00b7ebcb96527af20bf941942))
+
+## [0.12.4](https://github.com/plurano/golusoris/compare/core/v0.12.3...core/v0.12.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* **deps:** update module go.yaml.in/yaml/v3 to v3.0.6 ([#1502](https://github.com/plurano/golusoris/issues/1502)) ([3beccb1](https://github.com/plurano/golusoris/commit/3beccb12858227f2dff8548012540c547094aa83))
+
+## [0.12.3](https://github.com/golusoris/golusoris/compare/core/v0.12.2...core/v0.12.3) (2026-11-15)
+
+
+### Bug Fixes
+
+* **deps:** move to Go 1.27.4 for the net/http advisory GO-2026-6859 ([#1410](https://github.com/golusoris/golusoris/issues/1410)) ([c297e2a](https://github.com/golusoris/golusoris/commit/c297e2a6941fc7432206e60a3c0c25d49668c725))
+* **deps:** update module github.com/go-playground/validator/v10 to v10.30.6 ([#1322](https://github.com/golusoris/golusoris/issues/1322)) ([5131202](https://github.com/golusoris/golusoris/commit/513120216d405651e6968aa2051150ff53101e09))
+* **deps:** update module golang.org/x/crypto to v0.59.0 [security] ([#1414](https://github.com/golusoris/golusoris/issues/1414)) ([e2cf7b7](https://github.com/golusoris/golusoris/commit/e2cf7b742699f214753d5b605e8c7a4edfd62f5a))
+
 ## [0.12.2](https://github.com/golusoris/golusoris/compare/core/v0.12.1...core/v0.12.2) (2026-11-06)
 
 

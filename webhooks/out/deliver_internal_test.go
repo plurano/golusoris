@@ -9,18 +9,22 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jonboulle/clockwork"
+	"github.com/stretchr/testify/require"
 )
 
 // fakeDeliverStore is a minimal Store fake for exercising deliver's
 // extracted helpers directly, without going through Dispatch/Replay.
 type fakeDeliverStore struct {
-	saved []Delivery
-	err   error
+	saved     []Delivery
+	err       error
+	honourCtx bool // refuse a save on a done context, as a database does
 }
 
 func (s *fakeDeliverStore) SaveEndpoint(context.Context, Endpoint) error { return nil }
@@ -35,9 +39,13 @@ func (s *fakeDeliverStore) ListEndpoints(context.Context, string) ([]Endpoint, e
 
 func (s *fakeDeliverStore) DeleteEndpoint(context.Context, string) error { return nil }
 
-func (s *fakeDeliverStore) SaveDelivery(_ context.Context, d Delivery) error {
+// SaveDelivery records d and returns the configured error, or the context error when honourCtx is set.
+func (s *fakeDeliverStore) SaveDelivery(ctx context.Context, d Delivery) error {
 	if s.err != nil {
 		return s.err
+	}
+	if s.honourCtx && ctx.Err() != nil {
+		return ctx.Err()
 	}
 	s.saved = append(s.saved, d)
 	return nil
@@ -60,37 +68,228 @@ func newDeliverTestDispatcher(store Store, clk clockwork.Clock, backoff func(int
 	}
 }
 
-// Positive/boundary: the first attempt (attempts == 0) never waits, whatever
-// the configured backoff.
-func TestWaitBeforeRetry_FirstAttemptNoWait(t *testing.T) {
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// newRetryTestDispatcher answers every request with HTTP 500 and counts it, so no network is used.
+func newRetryTestDispatcher(
+	store Store, clk clockwork.Clock, maxAttempts int, backoff func(int) time.Duration, requests *atomic.Int32,
+) *Dispatcher {
+	d := newDeliverTestDispatcher(store, clk, backoff)
+	d.opts.MaxAttempts = maxAttempts
+	d.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests.Add(1)
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody}, nil
+	})}
+	return d
+}
+
+// startDeliver runs deliver in a goroutine so the test can drive the fake clock.
+func startDeliver(ctx context.Context, d *Dispatcher) <-chan error {
+	result := make(chan error, 1)
+	go func() {
+		result <- d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in", Secret: "s"},
+			&Delivery{ID: "d1", Event: "e", Payload: []byte("{}")})
+	}()
+	return result
+}
+
+// Positive: Backoff sees the 0-based index of each failure, in order, and
+// every wait runs on the injected clock.
+func TestDeliverBackoffGetsFailureIndexInOrder(t *testing.T) {
 	t.Parallel()
-	d := newDeliverTestDispatcher(&fakeDeliverStore{}, clockwork.NewFakeClock(), func(int) time.Duration {
-		t.Fatal("backoff should not be consulted for the first attempt")
-		return 0
-	})
-	if err := d.waitBeforeRetry(context.Background(), 0); err != nil {
-		t.Fatalf("waitBeforeRetry(0) = %v, want nil", err)
+	clk := clockwork.NewFakeClock()
+	var requests atomic.Int32
+	var got []int
+	d := newRetryTestDispatcher(&fakeDeliverStore{}, clk, 4, func(n int) time.Duration {
+		got = append(got, n)
+		return time.Second
+	}, &requests)
+
+	result := startDeliver(t.Context(), d)
+	for range 3 {
+		if err := clk.BlockUntilContext(t.Context(), 1); err != nil {
+			t.Fatalf("waiting for backoff timer: %v", err)
+		}
+		clk.Advance(time.Second)
+	}
+	err := <-result
+
+	if err == nil || !strings.Contains(err.Error(), "dead-lettered after 4 attempts") {
+		t.Fatalf("deliver error = %v, want dead letter after 4 attempts", err)
+	}
+	if !slices.Equal(got, []int{0, 1, 2}) || requests.Load() != 4 {
+		t.Fatalf("backoff args = %v, requests = %d; want [0 1 2], 4", got, requests.Load())
 	}
 }
 
-// Boundary: a zero/negative backoff duration skips the select/wait entirely.
-func TestWaitBeforeRetry_ZeroBackoffSkipsWait(t *testing.T) {
+// Boundary: a zero backoff never waits, so the run ends without any clock advance.
+func TestDeliverZeroBackoffNeedsNoClockAdvance(t *testing.T) {
 	t.Parallel()
-	d := newDeliverTestDispatcher(&fakeDeliverStore{}, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
-	if err := d.waitBeforeRetry(context.Background(), 1); err != nil {
-		t.Fatalf("waitBeforeRetry(1) with zero backoff = %v, want nil", err)
+	var requests atomic.Int32
+	d := newRetryTestDispatcher(&fakeDeliverStore{}, clockwork.NewFakeClock(), 3, func(int) time.Duration { return 0 }, &requests)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // guard only: a wait would end here
+	defer cancel()
+
+	err := <-startDeliver(ctx, d)
+
+	if err == nil || !strings.Contains(err.Error(), "dead-lettered after 3 attempts") || requests.Load() != 3 {
+		t.Fatalf("deliver = %v after %d requests, want dead letter after 3", err, requests.Load())
 	}
 }
 
-// Negative: a cancelled context aborts the wait with ctx.Err() instead of
-// blocking for the backoff duration.
-func TestWaitBeforeRetry_ContextCancelled(t *testing.T) {
+// Cancellation before the first post must leave the pending record untouched.
+func TestDeliverCanceledBeforeStart(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
+	store := &fakeDeliverStore{}
+	var requests atomic.Int32
+	d := newRetryTestDispatcher(store, clockwork.NewFakeClock(), 3, func(int) time.Duration { return 0 }, &requests)
+	del := &Delivery{ID: "d1", Status: StatusPending}
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	d := newDeliverTestDispatcher(&fakeDeliverStore{}, clockwork.NewFakeClock(), func(int) time.Duration { return time.Minute })
-	if err := d.waitBeforeRetry(ctx, 1); !errors.Is(err, context.Canceled) {
-		t.Fatalf("waitBeforeRetry with cancelled ctx = %v, want context.Canceled", err)
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.Zero(t, requests.Load())
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, del.Attempts)
+	require.Equal(t, StatusPending, del.Status)
+	require.Empty(t, store.saved)
+}
+
+// Without a backoff wait, cancellation still has to reach the transport and prevent another post.
+func TestDeliverCancelDuringRequestWithZeroBackoff(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	store := &fakeDeliverStore{}
+	d := newDeliverTestDispatcher(store, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
+	requests := 0
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		require.NoError(t, r.Context().Err())
+		cancel()
+		require.ErrorIs(t, r.Context().Err(), context.Canceled)
+		return nil, context.Canceled
+	})}
+	del := &Delivery{ID: "d1", Status: StatusPending}
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.Equal(t, 1, requests)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, del.Attempts)
+	require.Equal(t, StatusPending, del.Status)
+	require.Len(t, store.saved, 1)
+	require.Equal(t, StatusPending, store.saved[0].Status)
+}
+
+// Boundary: with a store that ignores the context, a cancel during the final
+// allowed attempt still dead-letters the delivery.
+func TestDeliverCancelOnLastAttemptDeadLettersWithoutCanceledError(t *testing.T) {
+	t.Parallel()
+	store := &fakeDeliverStore{}
+	d := newDeliverTestDispatcher(store, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
+	d.opts.MaxAttempts = 1
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var requests atomic.Int32
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests.Add(1)
+		require.NoError(t, r.Context().Err())
+		cancel()
+		return nil, r.Context().Err()
+	})}
+	del := &Delivery{ID: "d1", Status: StatusPending}
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.Equal(t, int32(1), requests.Load())
+	require.EqualError(t, err, "webhooks/out: delivery d1 dead-lettered after 1 attempts: send request: request canceled")
+	require.NotErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, del.Attempts)
+	require.Equal(t, StatusFailed, del.Status)
+	require.Len(t, store.saved, 2)
+	require.Equal(t, StatusPending, store.saved[0].Status)
+	require.Equal(t, StatusFailed, store.saved[1].Status)
+}
+
+// Boundary: a store that honours the context refuses the save after the same
+// cancel, so the save error comes back and nothing is stored as failed.
+func TestDeliverCancelOnLastAttemptReturnsSaveErrorFromContextAwareStore(t *testing.T) {
+	t.Parallel()
+	store := &fakeDeliverStore{honourCtx: true}
+	d := newDeliverTestDispatcher(store, clockwork.NewFakeClock(), func(int) time.Duration { return 0 })
+	d.opts.MaxAttempts = 1
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		cancel()
+		return nil, r.Context().Err()
+	})}
+	del := &Delivery{ID: "d1", Status: StatusPending}
+
+	err := d.deliver(ctx, Endpoint{URL: "https://hooks.example.test/in"}, del)
+
+	require.EqualError(t, err, "webhooks/out: save delivery d1: context canceled")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, 1, del.Attempts)
+	require.Equal(t, StatusPending, del.Status)
+	require.Empty(t, store.saved)
+}
+
+// Negative: cancel during the wait returns context.Canceled, sends no
+// further request and saves no failed state.
+func TestDeliverCancelDuringWaitStopsWithoutDeadLetter(t *testing.T) {
+	t.Parallel()
+	clk := clockwork.NewFakeClock()
+	store := &fakeDeliverStore{}
+	var requests atomic.Int32
+	d := newRetryTestDispatcher(store, clk, 3, func(int) time.Duration { return time.Minute }, &requests)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	result := startDeliver(ctx, d)
+	if err := clk.BlockUntilContext(t.Context(), 1); err != nil {
+		t.Fatalf("waiting for backoff timer: %v", err)
+	}
+	cancel()
+	err := <-result
+
+	if !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "dead-lettered") {
+		t.Fatalf("deliver error = %v, want context.Canceled without dead letter", err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("requests = %d, want 1", requests.Load())
+	}
+	for _, saved := range store.saved {
+		if saved.Status == StatusFailed {
+			t.Fatalf("saved failed state %+v after cancel", saved)
+		}
+	}
+}
+
+// Negative: a store failure on attempt 1 ends the run at once and comes back unprefixed.
+func TestDeliverStoreFailureEndsRunAfterOneRequest(t *testing.T) {
+	t.Parallel()
+	storeErr := errors.New("store unavailable")
+	var requests atomic.Int32
+	d := newRetryTestDispatcher(&fakeDeliverStore{err: storeErr}, clockwork.NewFakeClock(), 3,
+		func(int) time.Duration {
+			t.Error("backoff consulted after a store failure")
+			return time.Minute
+		}, &requests)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // guard only: a wait would end here
+	defer cancel()
+
+	err := <-startDeliver(ctx, d)
+
+	if !errors.Is(err, storeErr) || err.Error() != "webhooks/out: save delivery d1: store unavailable" {
+		t.Fatalf("deliver error = %v, want the bare store error", err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("requests = %d, want 1", requests.Load())
 	}
 }
 

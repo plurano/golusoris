@@ -4,8 +4,9 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-<!-- markdownlint-disable MD013 MD025 -->
-# golusoris Agent Operating Harness
+<!-- markdownlint-capture -->
+<!-- markdownlint-disable MD013 -->
+# plurano/golusoris Agent Operating Harness
 
 <!-- praetor:head -->
 
@@ -26,7 +27,7 @@ make verify-all
 | **HISS-03** | Memory | Rule 3 | No steady-state heap churn in hot paths; preallocate and pool instead. | `scripts/ci/allocation-budget.sh` fails on byte or allocation regressions in named `core/id`, `core/crypto`, and `cache/memory` benchmarks; other hot paths remain review-enforced |
 | **HISS-04** | Complexity | Rule 4 | Cyclomatic $\le 10$, cognitive $\le 15$, function $\le 60$ LOC, $\le 50$ statements. | `praetorctl audit`; all-module `.golangci.yml` gates |
 | **HISS-05** | Scoping | Rule 6 | Declare every binding at its smallest lexical scope; no shadowing, no ad-hoc import aliases. | All-module `.golangci.yml`: `govet`, `predeclared`, `reassign`, `importas` |
-| **HISS-06** | Concurrency | — | Every goroutine fan-out carries an explicit upper bound. | Required full-tree Semgrep fan-out rule; race tests across 31 modules |
+| **HISS-06** | Concurrency | — | Every goroutine fan-out carries an explicit upper bound. | Required full-tree Semgrep fan-out rule; race tests across 32 modules |
 | **HISS-07** | Error Handling | Rule 7 | Every error handled or wrapped with context; no discarded returns. | All-module lint: `errcheck`, `wrapcheck`, `errorlint`, `nilerr`; HISS scan |
 | **HISS-08** | Determinism | Rule 8 | No dynamic execution or dynamic code loading; no unsafe libc equivalents. | Required full-tree Semgrep dynamic-code rules; all-module `gosec` |
 | **HISS-09** | Reference Safety | Rule 9 | Mandatory `// SAFETY:` proof for every `unsafe` block and pointer cast. | All-module `gosec`; required full-tree Semgrep proof rule; HISS scan |
@@ -35,7 +36,7 @@ make verify-all
 | **HISS-12** | Secrets | — | Zero credentials in working tree or git history. | Lefthook staged `gitleaks`; CI full-history `gitleaks` |
 | **HISS-13** | Debt Ratchet | — | Total infractions may never increase; baseline only ratchets down. | `.standards-baseline.json` enforced by `praetorctl audit` |
 | **HISS-14** | Public ABI | — | Public contracts append-only; any break carries a `Migration:` footer. | Required all-module `apidiff` execution; incompatibilities informational before v1.0; PR checklist |
-| **HISS-15** | 3D Testing | Rule 5 | Positive, negative, and boundary tests mandatory for public interfaces. | Race tests across 31 Go modules; 48 Python policy regressions; 70% primary aggregate; shape review-enforced |
+| **HISS-15** | 3D Testing | Rule 5 | Positive, negative, and boundary tests mandatory for public interfaces. | Race tests across 32 Go modules; 48 Python policy regressions; 70% primary aggregate; shape review-enforced |
 | **HISS-16** | Context Integrity | Fleet | Single canonical `AGENTS.md`; vendor files compiled, never hand-edited. | `praetorctl compile-context --verify` in lefthook and `make verify-all` |
 | **HISS-17** | State Ledger Discipline | Fleet | `.workingdir/` remains private, ignored, current. | `praetorctl state sync .` post-commit |
 | **HISS-18** | Diff-Aware CI Efficiency | Fleet | Run only gates touched by diff. | `scripts/ci/ci_scope.py` scopes PR runs; full matrix on push to main, tags, schedule, dispatch, merge queue |
@@ -49,17 +50,17 @@ make verify-all
 
 2. **Lead with output.** Direct answers, diffs, commands. No filler preamble, no "Based on", no restatement, no chatter.
 
-3. **Context transpiler first.** Never edit `CLAUDE.md`, `.cursor/rules/*.mdc`, `.windsurfrules`, `.github/copilot-instructions.md` manually. All agent instruction updates -> `AGENTS.md`, then:
+3. **Context transpiler first.** Never edit `CLAUDE.md`, `.gemini/GEMINI.md`, `.codex/rules.md` manually. All agent instruction updates -> `AGENTS.md`, then:
 
    ```bash
    praetorctl compile-context
    ```
 
-   - `AGENTS.md` = agent-only text -> caveman (internal register). `praetorctl compile-context --verify` + `praetorctl audit` run caveman lint; findings fail gate; no opt-out. Check first: `praetorctl caveman check AGENTS.md`.
+   - `AGENTS.md` = agent-only text -> caveman (internal register). `praetorctl compile-context --verify` + `praetorctl audit` run caveman lint; findings fail gate; no opt-out. Check first: `praetorctl caveman check --kind=context AGENTS.md`.
 
 4. **SARIF diagnostic distillation.** Compiler/linter errors -> distill to $\le 1,500$ tokens ($< 60$ lines): top 3 root-cause failures with file/line pointers; full SARIF logs -> ephemeral storage.
 
-5. **No evasion.** Never attempt `--no-verify`, `LEFTHOOK=0`, or modifying `.git/hooks`. `cordana-standards[bot]` re-checks every pull request in ephemeral isolated sandbox.
+5. **No evasion.** Never attempt `--no-verify`, `LEFTHOOK=0`, or modifying `.git/hooks`. Adoption installed no hooks here (`lefthook.yml` not praetor-written, or `git-hooks` declined). Adoption adds no server-side `praetorctl` gate run. Scaffolded CI: `.github/workflows/praetor-docs.yml` runs step `Stop on a draft pull request`, `node tools/markdownlint/verify.mjs ${BASE:+--changed-since "$BASE"}`, step `Verify figures`; `.github/workflows/praetor-api.yml` runs step `Stop on a draft pull request`, step `Install system packages for the Go build`, step `Compare the API of every Go module`.
 
 6. **Anti-loop interception.** Same AST diff + error category repeats $\ge 3$ times -> halt immediately. Re-evaluate design; no micro-textual retries.
 
@@ -90,19 +91,23 @@ Breaking change: also `BREAKING CHANGE:` footer. Bundle text gaps upstream: `cor
 ## Primary Verification Commands
 
 ```bash
-# Declared application gate
-make verify-all
+# Fast local test suite
+# Declared commands only; run them before claiming application verification.
+'go' 'build' '-v' './...'
+'go' 'test' '-v' '-race' './...'
 
-# Cross-agent context verification
+# Recompile and verify cross-agent context outputs
 praetorctl compile-context --verify
 
-# Declared HISS audit
+# Audit repository against declared HISS standards
 praetorctl audit
 
-# HISS enforcement-coverage replay
-praetorctl hiss coverage --verify
+# Repository gate; steps live in Makefile
+make verify-all
 ```
 
+<!-- markdownlint-restore -->
+<!-- markdownlint-disable MD025 -->
 <!-- praetor:harness:end -->
 
 ---
@@ -127,41 +132,29 @@ praetorctl hiss coverage --verify
 5. Errors -> `golusoris/core/errors` or `fmt.Errorf("pkg: op: %w", err)`.
 6. Time -> `golusoris/core/clock`; `time.Now()` forbidden elsewhere.
 7. Logs -> `golusoris/core/log` slog handler; no `fmt.Println`, no global loggers.
-8. Every merged commit -> zero unreviewed lint, gosec, govulncheck findings; race-green. Exact vulnerability exception -> pinned module checksum + patched-source hash + fail-closed policy test. Every `//nolint` needs WHY comment.
+8. Every merged commit -> zero unreviewed lint, gosec, govulncheck findings; race-green. Vulnerability exception: [proof](docs/principles.md#ci-contract). Every `//nolint` needs WHY comment.
 
 ## Common Tasks
 
-| Task | Command / Skill |
-| :--- | :--- |
-| Add fx module | `/wire-fx-module` |
-| Add ogen handler stub | `/scaffold-ogen-handler` |
-| Add river worker | `/add-river-worker` |
-| Add DB migration | `/add-migration` |
-| Bump downstream Golusoris | `/bump-golusoris` or `golusoris bump <version>` |
-| Skill catalogue | `.claude/skills/` |
-| Hook catalogue | `.claude/hooks/README.md` |
+New or changed module (README, layout, `AGENTS.md`), handler, worker, migration, bump, research PR, catalogues: [`docs/principles.md`](docs/principles.md#common-tasks).
 
-## Pinned Upstream Docs
+## Upstream Docs
 
-Consult `docs/upstream/` before API suggestions; public docs may differ from pins. Pins + refresh recipe `make docs-upstream` in [`docs/upstream/README.md`](docs/upstream/README.md).
+Consult `docs/upstream/` before API suggestions; public docs may differ from pins. Pins + refresh: [`docs/upstream/README.md`](docs/upstream/README.md).
 
 ## CI Contract
 
-Linters, test, coverage, runner and mirror rules: [`docs/principles.md`](docs/principles.md#ci-contract).
+Linter, test, coverage, runner, mirror rules: [`docs/principles.md`](docs/principles.md#ci-contract).
+
+HISS-20 fixture steps: [`.config/hiss/README.md`](.config/hiss/README.md#adding-or-moving-a-fixture).
 
 ## Working Agreements
 
-- Scope: requested behavior only. No speculative features.
-- Comments: one-line WHY only. No multi-paragraph commentary.
+- Scope: requested behavior only, nothing speculative.
+- Comments: one-line WHY only.
 - Docs: no new Markdown unless explicitly requested.
 - Decisions: use `AskUserQuestion` popup where available. (#25)
 - Bug state: resolve each fixed, confirmed, or ruled-out item immediately via `praetorctl state bug resolve`. (#26)
-- Research/hardening PR: per-module `AGENTS.md`, decision or benchmark digest, STATE delta. (#28)
 - Session state: private `.workingdir/{OPEN,STATE,BACKLOG,BUGS,QUESTIONS}.md`; never link or stage.
 - Fresh checkout: `praetorctl state init --if-absent`.
 - Work completion: `praetorctl state sync .`.
-- New or changed module: update README landed list; update AGENTS layout for new top-level package; add per-subpackage `AGENTS.md`.
-
-## HISS-20 Coverage Updates
-
-Steps: [`.config/hiss/README.md`](.config/hiss/README.md#adding-or-moving-a-fixture).

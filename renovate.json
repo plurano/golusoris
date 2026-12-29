@@ -9,11 +9,18 @@
     "dependencies"
   ],
   "prConcurrentLimit": 5,
+  "branchConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "commitHourlyLimit": 4,
   "gomod": {
-    "enabled": true
+    "enabled": true,
+    "vulnerabilityAlerts": {
+      "description": "Go modules have no lock file version, so the default update-lockfile strategy skips security fixes for pseudo-version requirements as invalid-value; scripts/ci/renovate-policy-test.py keeps this setting.",
+      "rangeStrategy": "auto"
+    }
   },
   "postUpdateOptions": [
-    "gomodTidy"
+    "gomodTidyAll"
   ],
   "dockerfile": {
     "managerFilePatterns": [
@@ -122,6 +129,19 @@
     },
     {
       "customType": "regex",
+      "description": "Update llvm-mingw and its archive SHA-256 together.",
+      "managerFilePatterns": [
+        "/^tools/tool-versions\\.env$/"
+      ],
+      "matchStrings": [
+        "LLVM_MINGW_VERSION=(?<currentValue>[0-9]{8})\\nLLVM_MINGW_UCRT_AARCH64_SHA256=(?<currentDigest>[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "github-release-attachments",
+      "depNameTemplate": "mstorsjo/llvm-mingw",
+      "versioningTemplate": "loose"
+    },
+    {
+      "customType": "regex",
       "description": "Update kubeconform and its immutable validation image digest as one authority pair.",
       "managerFilePatterns": [
         "/^tools/tool-versions\\.env$/"
@@ -161,6 +181,20 @@
       "depNameTemplate": "https://github.com/datreeio/CRDs-catalog.git",
       "versioningTemplate": "git",
       "autoReplaceStringTemplate": "CRD_SCHEMA_REF={{{newValue}}}\\nCRD_SCHEMA_COMMIT={{{newDigest}}}"
+    },
+    {
+      "customType": "regex",
+      "description": "Refresh the pinned semgrep-rules commit from develop.",
+      "managerFilePatterns": [
+        "/^tools/tool-versions\\.env$/"
+      ],
+      "matchStrings": [
+        "SEMGREP_RULES_REF=(?<currentValue>[^\\s]+)\\nSEMGREP_RULES_COMMIT=(?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "https://github.com/semgrep/semgrep-rules.git",
+      "versioningTemplate": "git",
+      "autoReplaceStringTemplate": "SEMGREP_RULES_REF={{{newValue}}}\\nSEMGREP_RULES_COMMIT={{{newDigest}}}"
     },
     {
       "customType": "regex",
@@ -439,7 +473,7 @@
       "versioningTemplate": "semver"
     },
     {
-      "currentValueTemplate": "HEAD",
+      "currentValueTemplate": "main",
       "customType": "regex",
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "praetor-workflow-engine-pin",
@@ -451,10 +485,39 @@
         "(?m)^[\\t ]*(PRAETOR_COMMIT)[\\t ]*[:=][\\t ]*[\"']?(?<currentDigest>[0-9a-f]{40})[\"']?[\\t ]*(#[^\\r\\n]*)?\\r?$",
         "(?m)^[\\t ]*(PRAETOR_REF)[\\t ]*[:=][\\t ]*[\"']?(?<currentDigest>[0-9a-fA-F]{7,40})[\"']?[\\t ]*(#[^\\r\\n]*)?\\r?$"
       ],
-      "packageNameTemplate": "https://github.com/cordanaLLM/praetor"
+      "packageNameTemplate": "https://github.com/tekmora/praetor"
     }
   ],
   "packageRules": [
+    {
+      "description": "Non-major Go module updates arrive in one pull request so a Renovate run does not queue the full CI matrix once per module; majors, the go directive and toolchain stay separate and the specific groups below override this one.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepTypes": [
+        "require",
+        "indirect"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "groupName": "go modules (non-major)"
+    },
+    {
+      "description": "actionlint pins this pre-release; go mod tidy moves it with actionlint updates.",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchFileNames": [
+        "scripts/ci/cmd/workflow_actor_parser/go.mod"
+      ],
+      "matchPackageNames": [
+        "go.yaml.in/yaml/v4"
+      ],
+      "enabled": false
+    },
     {
       "description": "Resolve pinned Wolfi APK packages from the official x86_64 repository.",
       "matchDatasources": [
@@ -491,6 +554,20 @@
       "allowedVersions": "<2026"
     },
     {
+      "description": "controller-runtime v0.25 compiles against the k8s.io v0.37 modules only; v0.38 moves to structured-merge-diff v7. Raise the limit with the controller-runtime release that requires k8s.io v0.38.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apiextensions-apiserver",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "k8s.io/dynamic-resource-allocation"
+      ],
+      "allowedVersions": "<0.38"
+    },
+    {
       "description": "Auto-merge low-risk updates (pin/digest/patch/minor) once required checks pass — keeps the queue self-clearing.",
       "matchUpdateTypes": [
         "pin",
@@ -504,6 +581,20 @@
       "platformAutomerge": true
     },
     {
+      "description": "Require review of Semgrep rule changes.",
+      "matchPackageNames": [
+        "https://github.com/semgrep/semgrep-rules.git"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Review llvm-mingw updates because the digest comes from downloaded release assets and only the Windows arm64 leg proves the pair.",
+      "matchPackageNames": [
+        "mstorsjo/llvm-mingw"
+      ],
+      "automerge": false
+    },
+    {
       "description": "chromedp and cdproto move together: a tagged cdproto removes APIs that older chromedp calls (pdf build broke on #597), so one pull request bumps both.",
       "matchDatasources": [
         "go"
@@ -514,6 +605,14 @@
       ],
       "groupName": "chromedp",
       "automerge": false
+    },
+    {
+      "description": "Update the yq policy tool and backup-restore image together.",
+      "matchPackageNames": [
+        "github.com/mikefarah/yq/v4",
+        "mikefarah/yq"
+      ],
+      "groupName": "yq"
     },
     {
       "description": "Review media image and APK updates as one ABI-tested set.",
@@ -542,7 +641,7 @@
       "automerge": false
     },
     {
-      "description": "tensorflow 2.21 publishes wheels for CPython 3.10-3.13 only; keep the trainer Python base below 3.14. Revisit when tensorflow ships cp314 wheels.",
+      "description": "tensorflow requires h5py below 3.15, and h5py 3.14 publishes no cp314 wheel; keep the trainer Python base below 3.14. Revisit when tensorflow accepts h5py 3.15 or later.",
       "matchDatasources": [
         "docker"
       ],
@@ -602,6 +701,16 @@
       "groupName": "github actions"
     },
     {
+      "description": "goenvoy tags each module on its own; one branch carries every goenvoy bump of a Renovate run instead of one pull request per module.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "github.com/golusoris/goenvoy/**"
+      ],
+      "groupName": "goenvoy modules"
+    },
+    {
       "description": "Keep Go module directives current through reviewed product-org pull requests.",
       "matchManagers": [
         "gomod"
@@ -642,7 +751,7 @@
         "github.com/spf13/cobra",
         "github.com/spf13/pflag",
         "go.uber.org/fx",
-        "go.yaml.in/yaml/v3",
+        "go.yaml.in/yaml/v4",
         "golang.org/x/mod",
         "golang.org/x/net"
       ],
@@ -713,9 +822,31 @@
         "github.com/cordanaLLM/praetor/**",
         "github.com/cordanaLLM/praetor/cmd/standardsctl",
         "cordanaLLM/praetor",
-        "cordanaLLM/praetor/**"
+        "cordanaLLM/praetor/**",
+        "tekmora/praetor",
+        "tekmora/praetor/**"
       ],
       "enabled": false
+    },
+    {
+      "description": "The own stop-on-draft action is pinned by digest without a tag; github-digest finds no newer digest and a bump would only chase the own default branch.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "plurano/golusoris"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "An engine pin moves together with the files praetorctl adopt writes; alone it fails the audit commit hook on every branch, so the bump waits for the adoption pull request.",
+      "matchDepNames": [
+        "praetor-workflow-engine-pin"
+      ],
+      "addLabels": [
+        "hold"
+      ],
+      "automerge": false
     },
     {
       "description": "In-repo modules are replaced by local paths; pseudo-version bumps only feed a self-digest loop.",

@@ -4,33 +4,46 @@
 
 // Package gpio provides GPIO, SPI, and I²C helpers using periph.io.
 //
-// This is a separate go.mod sub-module because periph.io/x/conn pulls Linux
-// CGO drivers that are irrelevant on non-embedded targets.
+// This is a separate go.mod sub-module so that applications without
+// peripheral hardware do not pull periph.io into their module graph.
 // Import directly: github.com/golusoris/golusoris/hw/gpio
 //
 // # Initialization
 //
-// Call [Init] once at startup; it loads all available host drivers.
+// Call [Init] once at startup, after the host drivers are registered. This
+// module registers none itself: import a host driver package such as
+// periph.io/x/host/v3, whose package init registers them, so that [Init]
+// runs them.
 //
 //	if err := gpio.Init(); err != nil {
-//	    log.Fatal(err)
+//	    return err
 //	}
 //
 // # GPIO
 //
-//	pin, err := gpio.OpenPin("GPIO17", gpio.Out)
-//	pin.High()
-//	pin.Low()
-//	pin.Toggle()
+//	pin, err := gpio.OpenPin("GPIO17")
+//	if err != nil {
+//	    return err
+//	}
+//	if err := pin.High(); err != nil {
+//	    return err
+//	}
+//	level := pin.Read()
 //
 // # I²C
 //
-//	bus, err := gpio.OpenI2C(1)   // /dev/i2c-1
-//	err = bus.Tx(0x48, write, read)
+//	bus, err := gpio.OpenI2C(1) // /dev/i2c-1
+//	if err != nil {
+//	    return err
+//	}
+//	txErr := bus.Tx(0x48, write, read)
+//	return errors.Join(txErr, bus.Close())
 package gpio
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"reflect"
 
 	"periph.io/x/conn/v3/driver/driverreg"
@@ -47,19 +60,27 @@ import (
 type Dir = gpio.Level
 
 const (
-	// Out configures a pin as output.
+	// Out denotes the output direction.
 	Out = gpio.High
-	// In configures a pin as input (use OpenInputPin).
+	// In denotes the input direction.
 	In = gpio.Low
 )
 
-// Init loads all available host drivers.
+// Init runs registered periph drivers and reports failures, ignoring skipped drivers.
 // Must be called before any GPIO/SPI/I²C operations.
 func Init() error {
-	if _, err := driverreg.Init(); err != nil {
+	state, err := driverreg.Init()
+	if err != nil {
 		return fmt.Errorf("gpio: init drivers: %w", err)
 	}
-	return nil
+	if len(state.Failed) == 0 {
+		return nil
+	}
+	failures := make([]error, len(state.Failed))
+	for i, failure := range state.Failed {
+		failures[i] = fmt.Errorf("%s: %w", failure.D, failure.Err)
+	}
+	return fmt.Errorf("gpio: init drivers: %w", errors.Join(failures...))
 }
 
 // Pin wraps a gpio.PinIO.
@@ -70,6 +91,9 @@ type Pin struct {
 // OpenPin opens a named GPIO pin (e.g. "GPIO17") for output.
 func OpenPin(name string) (*Pin, error) {
 	p := gpioreg.ByName(name)
+	if alias, ok := p.(gpio.RealPin); ok {
+		p = alias.Real()
+	}
 	if isNilHardwareHandle(p) {
 		return nil, fmt.Errorf("gpio: pin %q not found", name)
 	}
@@ -103,17 +127,24 @@ type I2CBus struct {
 // OpenI2C opens the I²C bus at busNumber (e.g. 1 for /dev/i2c-1).
 func OpenI2C(busNumber int) (*I2CBus, error) {
 	b, err := i2creg.Open(fmt.Sprintf("/dev/i2c-%d", busNumber))
+	bus := &I2CBus{bus: b}
 	if err != nil {
+		if !isNilHardwareHandle(b) {
+			err = errors.Join(err, bus.Close())
+		}
 		return nil, fmt.Errorf("gpio: open i2c %d: %w", busNumber, err)
 	}
 	if isNilHardwareHandle(b) {
 		return nil, fmt.Errorf("gpio: open i2c %d: nil bus", busNumber)
 	}
-	return &I2CBus{bus: b}, nil
+	return bus, nil
 }
 
-// Tx performs a write then read transaction to addr.
+// Tx performs a write then read transaction to a 7-bit or 10-bit address.
 func (b *I2CBus) Tx(addr uint16, write, read []byte) error {
+	if addr > 0x3ff {
+		return fmt.Errorf("gpio: i2c tx 0x%02x: address exceeds 10 bits", addr)
+	}
 	dev := &i2c.Dev{Bus: b.bus, Addr: addr}
 	if err := dev.Tx(write, read); err != nil {
 		return fmt.Errorf("gpio: i2c tx 0x%02x: %w", addr, err)
@@ -137,13 +168,17 @@ type SPIPort struct {
 // OpenSPI opens an SPI port by name (e.g. "/dev/spidev0.0").
 func OpenSPI(portName string) (*SPIPort, error) {
 	p, err := spireg.Open(portName)
+	port := &SPIPort{port: p}
 	if err != nil {
+		if !isNilHardwareHandle(p) {
+			err = errors.Join(err, port.Close())
+		}
 		return nil, fmt.Errorf("gpio: open spi %s: %w", portName, err)
 	}
 	if isNilHardwareHandle(p) {
 		return nil, fmt.Errorf("gpio: open spi %s: nil port", portName)
 	}
-	return &SPIPort{port: p}, nil
+	return port, nil
 }
 
 func isNilHardwareHandle(value any) bool {
@@ -154,11 +189,17 @@ func isNilHardwareHandle(value any) bool {
 	return reflected.Kind() == reflect.Pointer && reflected.IsNil()
 }
 
-// Connect returns a full-duplex spi.Conn at the given speed and mode.
+// Connect configures the SPI connection. A zero speed leaves the device maximum unspecified.
 func (p *SPIPort) Connect(speedHz int64, mode spi.Mode, bits int) (spi.Conn, error) {
+	if speedHz < 0 || speedHz > math.MaxInt64/int64(physic.Hertz) {
+		return nil, fmt.Errorf("gpio: spi connect: speed %d Hz out of range", speedHz)
+	}
 	conn, err := p.port.Connect(physic.Frequency(speedHz)*physic.Hertz, mode, bits)
 	if err != nil {
 		return nil, fmt.Errorf("gpio: spi connect: %w", err)
+	}
+	if isNilHardwareHandle(conn) {
+		return nil, errors.New("gpio: spi connect: nil connection")
 	}
 	return conn, nil
 }

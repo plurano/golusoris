@@ -58,6 +58,15 @@ const (
 	StatusExperimental Status = "experimental"
 )
 
+// UnmarshalYAML decodes through a plain string. The YAML parser drops an
+// unquoted << for a named string type, and an empty status means stable.
+func (s *Status) UnmarshalYAML(decode func(any) error) error {
+	var text string
+	err := decode(&text)
+	*s = Status(text)
+	return err
+}
+
 // Package is one framework package and the capabilities it provides.
 type Package struct {
 	// Import is the full Go import path.

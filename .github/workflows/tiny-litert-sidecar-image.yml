@@ -29,8 +29,8 @@ permissions:
 
 concurrency:
   group: tiny-litert-sidecar-${{ inputs.version || github.ref }}
-  # Only build-only PR runs cancel; the publish job keeps its own non-cancelling group.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Build-only pull request and merge queue runs cancel; the publish job keeps its own non-cancelling group.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 jobs:
   contracts:
@@ -39,13 +39,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Stop on a draft pull request
-        uses: golusoris/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
+        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.7'
+          version: '0.14.0'
 
       - name: Run positive, negative, and boundary sidecar contracts
         shell: bash
@@ -54,7 +57,15 @@ jobs:
           PYTHONPATH="" uv run --python 3.14 --with-requirements ai/tiny/serve/tflite/sidecar/requirements.lock \
             --with pytest python -B -m pytest -q -p no:cacheprovider ai/tiny/serve/tflite/sidecar/test_sidecar.py
 
-      # tiny-trainer-images.yml contracts checks and audits the sidecar lock with the trainer locks.
+      - name: Check the Pillow exception against tracked Python code
+        shell: bash
+        run: bash scripts/ci/pillow-vex-exception.sh
+
+      # The publish job audits before it pushes; failing here would block resuming a pushed tag.
+      - name: Audit hash-locked dependencies
+        if: github.event_name != 'push' && !inputs.publish
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit ai/tiny/serve/tflite/sidecar
 
   build-smoke:
     name: Build and smoke (litert sidecar)
@@ -62,15 +73,21 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Stop on a draft pull request
-        uses: golusoris/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
+        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
+
+      - name: Configure Docker Hub mirror
+        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
 
       - uses: ./.github/actions/setup-go
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.7'
+          version: '0.14.0'
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
@@ -85,9 +102,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         with:
           version: v${{ env.BUILDX_VERSION }}
-
-      - name: Configure Docker Hub mirror
-        uses: ./.github/actions/docker-hub-mirror
 
       - name: Build multi-arch (validation only)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -152,6 +166,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
 
       - name: Read release tool pins
         shell: bash
@@ -160,12 +177,12 @@ jobs:
       - uses: ./.github/actions/setup-go
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: '0.13.7'
+          version: '0.14.0'
 
       - name: Configure Docker Hub mirror
-        uses: ./.github/actions/docker-hub-mirror
+        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
 
       - name: Resolve and validate immutable version
         id: version
@@ -214,19 +231,19 @@ jobs:
           version: v${{ env.BUILDX_VERSION }}
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install pinned cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v${{ env.COSIGN_VERSION }}
 
       - name: Install pinned Syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v${{ env.SYFT_VERSION }}
 
@@ -265,6 +282,12 @@ jobs:
             cat "$error_file" >&2
             exit 1
           fi
+
+      # A pushed tag is immutable, so only a new image needs a clean audit.
+      - name: Audit hash-locked dependencies before publishing
+        if: steps.existing.outputs.exists != 'true'
+        shell: bash
+        run: bash scripts/ci/tiny-trainer-locks.sh --audit ai/tiny/serve/tflite/sidecar
 
       - name: Build and push multi-arch candidate by digest
         id: push

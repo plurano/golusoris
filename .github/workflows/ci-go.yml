@@ -7,7 +7,7 @@
 # Apps call it with:
 #   jobs:
 #     ci:
-#       uses: golusoris/golusoris/.github/workflows/ci-go.yml@main
+#       uses: plurano/golusoris/.github/workflows/ci-go.yml@main
 #       with:
 #         runs-on: ubuntu-26.04
 #         working-directory: .
@@ -24,7 +24,7 @@ on:
         type: string
         default: ubuntu-26.04
       working-directory:
-        description: "Directory holding the Go module's go.mod, relative to the repository root (empty path segment = the repo root). Wired via job-level `defaults.run.working-directory`, so it only reaches `run:` steps — `uses:` steps (setup-go, upload-artifact, upload-sarif) take root-relative paths regardless and are adjusted explicitly where needed."
+        description: "Directory holding the Go module's go.mod, relative to the repository root (empty path segment = the repo root). Wired via job-level `defaults.run.working-directory`, so it only reaches `run:` steps — `uses` steps (setup-go, upload-artifact, upload-sarif) take root-relative paths regardless and are adjusted explicitly where needed."
         type: string
         default: "."
       go-version-file:
@@ -54,12 +54,12 @@ on:
         description: golang.org/x/tools version gosec is built against (Go 1.27.2 export data needs >= v0.51.0)
         type: string
         # renovate: datasource=go depName=golang.org/x/tools versioning=semver
-        default: v0.52.0
+        default: v0.54.0
       govulncheck-version:
         description: Exact govulncheck version
         type: string
         # renovate: datasource=go depName=golang.org/x/vuln versioning=semver
-        default: v1.9.0
+        default: v1.11.0
       apidiff-version:
         description: Exact go-apidiff version
         type: string
@@ -162,6 +162,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -169,10 +172,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
@@ -198,7 +205,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -209,10 +216,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/retry.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-retry
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check gofumpt formatting
         env:
           GOFUMPT_VERSION: ${{ inputs.gofumpt-version }}
@@ -235,7 +246,7 @@ jobs:
             printf 'not gofumpt-formatted:\n%s\n' "$unformatted" >&2
             exit 1
           }
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: ${{ inputs.golangci-version }}
           working-directory: ${{ inputs.working-directory }}
@@ -258,6 +269,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -265,10 +279,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
@@ -294,7 +312,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -305,6 +323,7 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: |
             tools/gosec-scan.sh
             tools/tool-versions.env
@@ -313,6 +332,9 @@ jobs:
           sparse-checkout-cone-mode: false
           path: .golusoris-gosec
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: gosec
         shell: bash
         env:
@@ -341,7 +363,7 @@ jobs:
       # A fork pull request gets no security-events write token; skip rather than fail open.
       - name: Upload SARIF
         if: always() && github.event.pull_request.head.repo.fork != true
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: ${{ inputs.working-directory }}/gosec.sarif
           # One category per module: uploads that share a category on the same
@@ -363,6 +385,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -370,10 +395,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
@@ -399,7 +428,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -410,10 +439,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/retry.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-retry
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: govulncheck
         env:
           GOVULNCHECK_VERSION: ${{ inputs.govulncheck-version }}
@@ -456,6 +489,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' && runner.os == 'Linux' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -463,10 +499,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' && runner.os == 'Linux' }}
         shell: bash
@@ -492,7 +532,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -521,28 +561,33 @@ jobs:
       - name: Run tests (Linux — full suite)
         if: runner.os == 'Linux'
         env:
-          # v0.44.0 can reuse a stopped shared Ryuk after a package gap
+          # v0.45.0 can reuse a stopped shared Ryuk after a package gap
           # (testcontainers/testcontainers-go#3867). Keep it alive within this
           # bounded job until testcontainers/testcontainers-go#3868 ships.
           RYUK_RECONNECTION_TIMEOUT: 30m
         run: go test -race -count=1 -timeout=${{ inputs.test-timeout }} -coverprofile=coverage.out -covermode=atomic ./...
       - name: Run tests (macOS — skip Docker-requiring packages)
         if: runner.os != 'Linux'
+        shell: bash
         run: |
           # macOS runners lack a Docker daemon; exclude testcontainers-backed
           # packages so this portability leg passes instead of failing on infra.
-          # macOS ships bash 3.2 (no mapfile); word-split is safe — Go import
-          # paths never contain spaces.
+          # macOS ships bash 3.2 (no mapfile), so a read loop fills the array.
           all_pkgs=$(go list ./...)
           # grep exits 1 when every package is filtered out; only exit 2 or higher is an error.
           filter_status=0
-          PKGS=$(printf '%s\n' "$all_pkgs" | grep -vE '/testutil(/|$)|/testutil/pg') || filter_status=$?
+          kept=$(printf '%s\n' "$all_pkgs" | grep -vE '/testutil(/|$)|/testutil/pg') || filter_status=$?
           if [ "$filter_status" -gt 1 ]; then
             echo "::error::package filter failed with status $filter_status"
             exit "$filter_status"
           fi
-          # shellcheck disable=SC2086 # Go package paths cannot contain spaces; deliberate list expansion.
-          go test -race -count=1 -timeout=${{ inputs.test-timeout }} $PKGS
+          if [ -z "$kept" ]; then
+            echo "::error::no package is left to test without Docker"
+            exit 1
+          fi
+          packages=()
+          while IFS= read -r package; do packages+=("$package"); done <<<"$kept"
+          go test -race -count=1 -timeout=${{ inputs.test-timeout }} "${packages[@]##-*}"
       - name: Check coverage threshold
         if: ${{ matrix.primary && inputs.coverage-threshold > 0 }}
         run: |
@@ -580,6 +625,9 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -587,10 +635,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
@@ -616,7 +668,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -636,11 +688,14 @@ jobs:
   # ruleset paths are always given by the caller relative to the repo root.
   spectral:
     name: OpenAPI lint (spectral)
-    if: ${{ github.actor != 'renovate[bot]' && inputs.openapi-spec != '' }}
+    if: ${{ inputs.openapi-spec != '' }}
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Resolve called workflow source
         id: workflow-source
         env:
@@ -663,16 +718,32 @@ jobs:
         with:
           repository: ${{ steps.workflow-source.outputs.repository }}
           ref: ${{ steps.workflow-source.outputs.sha }}
+          filter: blob:limit=1g
           sparse-checkout: |
             tools
             scripts/ci
           path: .golusoris-ci
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: .golusoris-ci/go.mod
           cache: false
+      - name: Compute the vacuum cache key
+        id: vacuum-key
+        run: |
+          key="$(bash .golusoris-ci/scripts/ci/install-vacuum.sh --cache-key)"
+          printf 'key=%s\n' "$key" >> "$GITHUB_OUTPUT"
+      - name: Cache verified vacuum
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vacuum-cache
+          key: ${{ steps.vacuum-key.outputs.key }}
       - name: Install vacuum (module sum pinned)
+        env:
+          VACUUM_CACHE_DIR: ${{ runner.temp }}/vacuum-cache
         run: bash .golusoris-ci/scripts/ci/install-vacuum.sh "$RUNNER_TEMP/vacuum-bin"
       - name: Verify default OpenAPI ruleset contract
         run: VACUUM="$RUNNER_TEMP/vacuum-bin/vacuum" bash .golusoris-ci/scripts/ci/openapi-ruleset-test.sh
@@ -706,6 +777,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Check out golusoris system-package script
         if: ${{ inputs.system-packages != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -713,10 +787,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/verify-system-packages.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-ci
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Provide system packages
         if: ${{ inputs.system-packages != '' }}
         shell: bash
@@ -742,7 +820,7 @@ jobs:
             mode=(--install)
           fi
           bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: true
@@ -753,10 +831,14 @@ jobs:
         with:
           repository: ${{ fromJSON(toJSON(job)).workflow_repository }}
           ref: ${{ fromJSON(toJSON(job)).workflow_sha }}
+          filter: blob:limit=1g
           sparse-checkout: scripts/ci/retry.sh
           sparse-checkout-cone-mode: false
           path: .golusoris-retry
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Install apidiff
         env:
           GO_COMPAT_TOOL_VERSION: ${{ inputs.apidiff-version }}

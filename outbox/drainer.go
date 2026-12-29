@@ -249,15 +249,17 @@ var Module = fx.Module(
 		if !opts.Enabled {
 			return
 		}
-		var cancel context.CancelFunc
-		var done chan struct{}
+		// gosec G118 follows a cancel function stored in a field, not one stored in a captured variable.
+		var run struct {
+			cancel context.CancelFunc
+			done   chan struct{}
+		}
 		lc.Append(fx.Hook{
 			OnStart: func(ctx context.Context) error {
-				runCtx, runCancel := context.WithCancel(context.WithoutCancel(ctx))
-				cancel = runCancel
-				done = make(chan struct{})
+				runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+				run.cancel, run.done = cancel, make(chan struct{})
 				go func() {
-					defer close(done)
+					defer close(run.done)
 					if runErr := d.Run(runCtx); runErr != nil {
 						d.logger.ErrorContext(runCtx, "outbox/drainer: run", slog.String("error", runErr.Error()))
 					}
@@ -265,12 +267,12 @@ var Module = fx.Module(
 				return nil
 			},
 			OnStop: func(ctx context.Context) error {
-				if cancel == nil {
+				if run.cancel == nil {
 					return nil
 				}
-				cancel()
+				run.cancel()
 				select {
-				case <-done:
+				case <-run.done:
 					return nil
 				case <-ctx.Done():
 					return fmt.Errorf("outbox: stop drainer: %w", ctx.Err())

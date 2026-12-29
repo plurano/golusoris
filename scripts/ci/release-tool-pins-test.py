@@ -2,7 +2,10 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Regression tests proving release workflow tool pins agree with assertions."""
+"""Regression tests proving release workflow tool pins agree with assertions.
+
+Workflows are read with their YAML aliases written out; findings give the line in that text.
+"""
 
 from __future__ import annotations
 
@@ -10,8 +13,11 @@ import json
 import re
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
+
+import workflow_aliases
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -256,7 +262,7 @@ def parse_workflow_file(
     """Parses action pins and assertions in single workflow pass."""
     if not path.is_file():
         return [], [], [], [f"{rel_path}:1: tool: file does not exist"]
-    lines = read_bounded_lines(path)
+    lines = workflow_aliases.expand([line.rstrip("\n") for line in read_bounded_lines(path)])
     pins: list[Pin] = []
     assertions: list[Assertion] = []
     problems: list[str] = []
@@ -394,6 +400,16 @@ def check_group_b_workflow(
     return wf_env, problems
 
 
+def _yaml_lines(lines: list[str]) -> Iterator[tuple[int, str, str, int]]:
+    """Yield index, right-stripped line, stripped text and indent of each YAML content line."""
+    for idx, raw_line in enumerate(lines):
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        yield idx, line, stripped, len(line) - len(line.lstrip())
+
+
 def check_group_a_env_redeclarations(
     rel_path: str,
     lines: list[str],
@@ -402,12 +418,7 @@ def check_group_a_env_redeclarations(
     problems: list[str] = []
     in_env = False
     env_indent = -1
-    for idx, raw_line in enumerate(lines):
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
+    for idx, _line, stripped, indent in _yaml_lines(lines):
         if in_env:
             if indent <= env_indent and not stripped.startswith("-"):
                 in_env = False
@@ -432,12 +443,7 @@ def check_group_a_export_before_install(
     in_jobs = False
     current_job = ""
     has_exported = False
-    for idx, raw_line in enumerate(lines):
-        line = raw_line.rstrip()
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
+    for idx, line, stripped, indent in _yaml_lines(lines):
         if not in_jobs:
             if re.match(r"^jobs:\s*$", line):
                 in_jobs = True
@@ -616,18 +622,8 @@ SYFT_VERSION=1.56.0
 GORELEASER_VERSION=2.19.0
 """
 
-VALID_FIXTURE_GROUP_A = r"""
-name: Test Group A
-on: push
-jobs:
-  test:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Read release tool pins
-        shell: bash
-        run: bash scripts/ci/export-release-tool-pins.sh
-      - name: Install cosign
+# Tool install and verify steps both workflow fixtures end with.
+_FIXTURE_INSTALL_STEPS = r"""      - name: Install cosign
         uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
         with:
           cosign-release: v${{ env.COSIGN_VERSION }}
@@ -655,6 +651,19 @@ jobs:
           goreleaser_version="$(goreleaser --version)"; grep -Eq "GitVersion:[[:space:]]+v?${GORELEASER_VERSION//./\\.}([[:space:]]|$)" <<<"$goreleaser_version"
           test "$(node --version)" = "v${NODE_VERSION}"
 """
+
+VALID_FIXTURE_GROUP_A = r"""
+name: Test Group A
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Read release tool pins
+        shell: bash
+        run: bash scripts/ci/export-release-tool-pins.sh
+""" + _FIXTURE_INSTALL_STEPS
 
 VALID_FIXTURE_GROUP_B = r"""
 name: Test Group B
@@ -680,34 +689,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Install cosign
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
-        with:
-          cosign-release: v${{ env.COSIGN_VERSION }}
-      - name: Install syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
-        with:
-          syft-version: v${{ env.SYFT_VERSION }}
-      - name: Install goreleaser
-        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: v${{ env.GORELEASER_VERSION }}
-      - name: Install buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
-        with:
-          version: v${{ env.BUILDX_VERSION }}
-      - name: Install node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - name: Verify tools
-        run: |
-          buildx_version="$(docker buildx version)"; grep -Eq "^github.com/docker/buildx v${BUILDX_VERSION//./\\.}([[:space:]]|$)" <<<"$buildx_version"
-          cosign_version="$(cosign version)"; grep -Eq "^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\+dirty)?[[:space:]]*$" <<<"$cosign_version"
-          syft_version="$(syft version)"; grep -Eq "Version:[[:space:]]+${SYFT_VERSION//./\\.}([[:space:]]|$)" <<<"$syft_version"
-          goreleaser_version="$(goreleaser --version)"; grep -Eq "GitVersion:[[:space:]]+v?${GORELEASER_VERSION//./\\.}([[:space:]]|$)" <<<"$goreleaser_version"
-          test "$(node --version)" = "v${NODE_VERSION}"
-"""
+""" + _FIXTURE_INSTALL_STEPS
 
 
 def create_valid_fixture(root: Path) -> None:
@@ -785,6 +767,25 @@ class ReleaseToolPinsTest(unittest.TestCase):
             self.assert_planted_defect(
                 problems, "buildx: assertion contains literal version"
             )
+
+    def test_planted_assertion_in_anchored_run_blocks(self) -> None:
+        """An anchor in front of the block, or of the inline command, hides no literal version."""
+        guard = next(ln.strip() for ln in VALID_FIXTURE_GROUP_A.splitlines() if "buildx version" in ln)
+        literal = guard.replace(r"${BUILDX_VERSION//./\\.}", r"0\.38\.1")
+        self.assertNotEqual(literal, guard)
+        for run in (f"run: &script |\n          {literal}", f"run: &script {literal}"):
+            with self.subTest(run), tempfile.TemporaryDirectory() as tmp_str:
+                root = Path(tmp_str)
+                create_valid_fixture(root)
+                path = root / ".github/workflows/ci.yml"
+                text = path.read_text(encoding="utf-8").rstrip("\n")
+                path.write_text(
+                    f"{text}\n      - name: Planted\n        {run}\n"
+                    "      - name: Again\n        run: *script\n",
+                    encoding="utf-8",
+                )
+                found = [p for p in check_release_tool_pins(root) if "buildx: assertion contains" in p]
+                self.assertEqual(len(found), 2, found)
 
     def test_planted_node_assertion_mismatch(self) -> None:
         """Tests detection of node assertion with literal version."""

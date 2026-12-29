@@ -55,6 +55,7 @@ if suppressed, _ := unsubSvc.IsSuppressed(ctx, email); suppressed {
 ## Don't
 
 - Transactional fan-out: `Multi`, never `Send`.
+- HTTP senders wrap `Do`, new-request and URL-parse errors with `requesterr.Redact(err)`: `*url.Error` text repeats URL, URL can hold token.
 - Never build HTML directly in Sender — templates live in app,
  senders receive rendered string.
 
