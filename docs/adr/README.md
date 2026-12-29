@@ -53,6 +53,7 @@ This directory captures every architectural decision worth preserving — pinned
 | [ADR-0027](0027-keep-handwritten-man-renderer.md) | Keep the hand-written man page renderer | Accepted | clikit, cli, dependencies |
 | [ADR-0028](0028-outbound-http-cache-transport.md) | Outbound HTTP response cache as a transport on bartventer/httpcache and cache/twotier | Accepted | http, cache, security, dependencies |
 | [ADR-0029](0029-scorecard-publication-workflow.md) | Publish OpenSSF Scorecard results from a dedicated workflow | Accepted | ci, security, supply-chain |
+| [ADR-0030](0030-full-application-builder.md) | Build full applications with `golusoris init` | Proposed | cli, mcp, scaffold, governance |
 
 ## Numbering policy
 
