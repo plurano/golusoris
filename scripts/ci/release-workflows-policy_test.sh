@@ -173,13 +173,14 @@ check_root_release() {
 	}
 }
 
+# check_release_caller verifies root release caller contracts and forbids caller provenance or goreleaser runs.
 check_release_caller() {
 	local path="$1"
 	# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 	for contract in \
 		'    needs: [require-green-ci, apidiff, depth-evidence]' \
-		"if: \${{ !cancelled() && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}" \
-		'bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"' \
+		"if: \${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}" \
+		'bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"' \
 		'uses: ./.github/workflows/release-build.yml'; do
 		grep -Fq -- "$contract" "$path" || {
 			printf 'release caller lacks contract %s\n' "$contract" >&2
@@ -194,6 +195,360 @@ check_release_caller() {
 		printf 'release caller must not run goreleaser: %s\n' "$path" >&2
 		return 1
 	fi
+}
+
+# Compare the complete normalised release.yml text so no partial parser leaves a job or key unchecked.
+# An intended edit of .github/workflows/release.yml changes this expected text in the same commit.
+core_release_caller_expected="$suite_root/release-caller-expected.txt"
+readonly core_release_caller_expected
+cat >"$core_release_caller_expected" <<'EOF'
+name: release
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'core/v*.*.*'
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  require-green-ci:
+    uses: ./.github/workflows/require-green-ci.yml
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    with:
+      ref: ${{ github.sha }}
+  apidiff:
+    name: API compatibility summary
+    if: ${{ startsWith(github.ref_name, 'v') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      section: ${{ steps.section.outputs.section }}
+    steps:
+      - uses: actions/checkout@<sha>
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-go
+      # apidiff type-checks every module, including the cgo ones.
+      - name: Install cgo system libraries
+        timeout-minutes: 15
+        uses: ./.github/actions/install-cgo-libs
+      - name: Install apidiff
+        shell: bash
+        run: |
+          set -euo pipefail
+          . tools/tool-versions.env
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install "github.com/joelanford/go-apidiff@${GO_COMPAT_TOOL_VERSION}"
+      - name: Compose the API compatibility section
+        id: section
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          previous="$(scripts/ci/previous-published-release.sh "$RELEASE_TAG")"
+          if [[ -z "$previous" ]]; then
+            scripts/ci/release-notes-breaking.sh api none \
+              --unavailable 'there is no earlier published release to compare with' \
+              >"$RUNNER_TEMP/api-section.md"
+          else
+            # A checker error leaves no coverage line; the section then says the run did not finish.
+            if ! GO_APIDIFF_BIN="$(go env GOPATH)/bin/go-apidiff" \
+              scripts/ci/go-apidiff.sh "$previous" HEAD >"$RUNNER_TEMP/apidiff.txt" 2>&1; then
+              echo '::warning::go-apidiff.sh did not finish; the release notes state that.'
+            fi
+            cat "$RUNNER_TEMP/apidiff.txt"
+            scripts/ci/release-notes-breaking.sh api "$previous" \
+              --apidiff "$RUNNER_TEMP/apidiff.txt" >"$RUNNER_TEMP/api-section.md"
+          fi
+          cat "$RUNNER_TEMP/api-section.md"
+          echo "section=$(base64 -w0 <"$RUNNER_TEMP/api-section.md")" >>"$GITHUB_OUTPUT"
+  depth-evidence:
+    name: Depth evidence for a minor or major release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<sha>
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require e2e, upgrade and dogfood evidence for the released range
+        shell: bash
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"
+  release-build:
+    name: GoReleaser
+    needs: [require-green-ci, apidiff, depth-evidence]
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.require-green-ci.result == 'success' && needs.depth-evidence.result == 'success' }}
+    uses: ./.github/workflows/release-build.yml
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    with:
+      api-result: ${{ needs.apidiff.result }}
+      api-section: ${{ needs.apidiff.outputs.section }}
+  publish-core:
+    name: Publish core release
+    needs: [require-green-ci, depth-evidence]
+    if: ${{ startsWith(github.ref_name, 'core/v') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@<sha>
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Publish verified immutable core release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA"
+EOF
+
+core_release_caller_check="$suite_root/core-release-caller-check.py"
+readonly core_release_caller_check
+cat >"$core_release_caller_check" <<'PY'
+from itertools import islice
+import re
+import sys
+
+MAX_LINES = 20000
+USES_RE = re.compile(
+    r"^(?P<indent> *)- uses: "
+    r"(?P<action>[A-Za-z0-9_-][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)+)"
+    r"@(?P<sha>[0-9a-f]{40})(?: # v\S+)?$"
+)
+
+
+class PolicyError(Exception):
+    """Workflow policy check failure."""
+
+
+def report(message, path):
+    """Exit non-zero with one policy failure message naming the workflow path."""
+    sys.exit(f"{message}: {path}")
+
+
+def read_raw_text(path):
+    """Read up to MAX_LINES + 1 physical lines without translating carriage returns."""
+    with open(path, encoding="utf-8", newline="") as handle:
+        return "".join(islice(handle, MAX_LINES + 1))
+
+
+def split_raw_lines(text):
+    """Split text on LF while preserving CR and enforcing the 20000-line ceiling."""
+    if not text:
+        return []
+    body = text[:-1] if text.endswith("\n") else text
+    lines = body.split("\n", MAX_LINES)
+    if len(lines) > MAX_LINES:
+        raise PolicyError("release workflow exceeds 20000 lines")
+    return lines
+
+
+def normalise_uses(line, digests):
+    """Replace commit-pinned step uses digests with <sha> and reject mixed pins."""
+    match = USES_RE.fullmatch(line)
+    if match is None:
+        return line
+    action = match["action"]
+    sha = match["sha"]
+    previous = digests.setdefault(action, sha)
+    if previous != sha:
+        raise PolicyError(f"release caller pins {action} to multiple digests")
+    return f"{match['indent']}- uses: {action}@<sha>"
+
+
+def check_line_characters(lineno, line):
+    """Reject carriage returns, tabs, and characters outside printable ASCII."""
+    if "\r" in line:
+        raise PolicyError(f"release workflow contains a carriage return at line {lineno}")
+    if "\t" in line:
+        raise PolicyError(f"release workflow contains a tab at line {lineno}")
+    # YAML parsers end a line at U+0085, U+2028 and U+2029, so a comment could hide one.
+    if not (line.isascii() and line.isprintable()):
+        raise PolicyError(
+            f"release workflow contains a character outside printable ASCII at line {lineno}"
+        )
+
+
+def skip_comment(lineno, stripped, indent, in_jobs, comment_line):
+    """Classify comments, enforcing job-step comment rules once jobs: begins."""
+    # Safe before jobs:: YAML ignores comments outside block scalars, and exact comparison of non-comment lines forbids opening one.
+    if not in_jobs:
+        return stripped.startswith("#"), 0
+    if indent <= 4 and stripped.startswith("#"):
+        return True, comment_line or lineno
+    if comment_line and indent >= 8:
+        raise PolicyError(
+            f"release workflow has a comment inside a job step at line {comment_line}"
+        )
+    return False, 0
+
+
+def normalise(text, *, allow_placeholder=False):
+    """Normalise workflow text into [(lineno, line), ...] and total physical line count."""
+    raw_lines = split_raw_lines(text)
+    kept = []
+    digests = {}
+    last_line = ""
+    in_jobs = False
+    comment_line = 0
+    for lineno, line in enumerate(raw_lines[:MAX_LINES], start=1):
+        check_line_characters(lineno, line)
+        if not allow_placeholder and "<sha>" in line:
+            raise PolicyError(
+                f"release workflow contains the placeholder <sha> at line {lineno}"
+            )
+        # A blank line after a trailing backslash changes the shell command.
+        stripped = line.lstrip(" ")
+        if not stripped and not last_line.endswith("\\"):
+            continue
+        skip, comment_line = skip_comment(
+            lineno, stripped, len(line) - len(stripped), in_jobs, comment_line
+        )
+        if skip:
+            continue
+        if line == "jobs:":
+            in_jobs = True
+        last_line = normalise_uses(line, digests)
+        kept.append((lineno, last_line))
+    return kept, len(raw_lines)
+
+
+def compare(actual, total_lines, expected):
+    """Return the first line-difference message against expected, or None."""
+    limit = min(len(actual), len(expected), MAX_LINES)
+    for index in range(limit):
+        lineno, got = actual[index]
+        want = expected[index]
+        if got != want:
+            return (
+                "release caller differs from the expected workflow: "
+                f"expected {want}, got {got} (line {lineno})"
+            )
+    if len(actual) > len(expected):
+        lineno, got = actual[len(expected)]
+        return (
+            "release caller differs from the expected workflow: "
+            f"expected end of file, got {got} (line {lineno})"
+        )
+    if len(actual) < len(expected):
+        want = expected[len(actual)]
+        return (
+            "release caller differs from the expected workflow: "
+            f"expected {want}, got end of file (line {total_lines + 1})"
+        )
+    return None
+
+
+def main():
+    """Normalise actual and expected workflow texts, compare them, and report errors."""
+    workflow_path = sys.argv[1]
+    expected_path = sys.argv[2]
+    try:
+        actual, total_lines = normalise(read_raw_text(workflow_path))
+    except PolicyError as err:
+        report(str(err), workflow_path)
+    try:
+        expected_kept, _ = normalise(
+            read_raw_text(expected_path), allow_placeholder=True
+        )
+    except PolicyError as err:
+        report(str(err), expected_path)
+    expected = [line for _, line in expected_kept[:MAX_LINES]]
+    mismatch = compare(actual, total_lines, expected)
+    if mismatch is not None:
+        report(mismatch, workflow_path)
+
+
+main()
+PY
+
+# check_core_release_caller verifies that release.yml matches the complete expected caller workflow.
+check_core_release_caller() {
+	python3 -B "$core_release_caller_check" "$1" "$core_release_caller_expected"
+}
+
+# build_core_caller_base builds the standalone core caller fixture from the expected workflow text.
+build_core_caller_base() {
+	local expected_path="$1"
+	local dst_path="$2"
+	python3 -B -c 'import re
+import sys
+
+pin = "3333333333333333333333333333333333333333"
+with open(sys.argv[1], encoding="utf-8") as src:
+    text = src.read()
+text, digests = re.subn(r"@<sha>", f"@{pin} # v99.1.0", text)
+if digests != 3:
+    sys.exit(f"expected 3 @<sha> placeholders, replaced {digests}")
+text, jobs = re.subn(
+    r"^  depth-evidence:$",
+    "  # Depth gate comment.\n\n  depth-evidence:",
+    text,
+    flags=re.MULTILINE,
+)
+if jobs != 1:
+    sys.exit(f"expected 1 depth-evidence job header, replaced {jobs}")
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write("# Core caller fixture header.\n\n" + text)' "$expected_path" "$dst_path"
+}
+
+# rewrite_live_caller_accepted copies release.yml with rotated checkout pins, # v98, and a comment and blank line.
+rewrite_live_caller_accepted() {
+	local src_path="$1"
+	local dst_path="$2"
+	python3 -B -c 'import re
+import sys
+
+
+def rotate_checkout(match):
+    """Replace an actions/checkout digest with a distinct digest and # v98."""
+    old_sha = match.group(2)
+    new_sha = "4" * 40 if old_sha != "4" * 40 else "5" * 40
+    return f"{match.group(1)}{new_sha} # v98"
+
+
+with open(sys.argv[1], encoding="utf-8") as src:
+    text = src.read()
+text, digests = re.subn(
+    r"^( *- uses: actions/checkout@)([0-9a-f]{40})(?: # v\S+)?$",
+    rotate_checkout,
+    text,
+    flags=re.MULTILINE,
+)
+if digests < 1:
+    sys.exit("expected actions/checkout pins in live release workflow")
+text, jobs = re.subn(
+    r"^  depth-evidence:$",
+    "  # Live caller comment.\n\n  depth-evidence:",
+    text,
+    flags=re.MULTILINE,
+)
+if jobs != 1:
+    sys.exit(f"expected 1 depth-evidence job header, replaced {jobs}")
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write(text)' "$src_path" "$dst_path"
 }
 
 check_isolated_release_build() {
@@ -544,10 +899,22 @@ goreleaser_config="$repo_root/tools/.goreleaser.yml"
 release_please="$repo_root/.github/workflows/release-please.yml"
 release_please_config="$repo_root/release-please-config.json"
 
+# Tag creation must remain possible, but no existing core release tag may move.
+jq -e '
+	.target == "tag" and .enforcement == "active" and .bypass_actors == [] and
+	.conditions.ref_name == {"include":["refs/tags/core/v*"],"exclude":[]} and
+	([.rules[].type] | sort) == ["deletion","update"] and
+	any(.rules[]; .type == "update" and .parameters.update_allows_fetch_and_merge == false)
+' "$repo_root/.github/rulesets/core-release-tags.json" >/dev/null || {
+	echo "core release tags must reject updates and deletion" >&2
+	exit 1
+}
+
 check_release_go "$release_go"
 check_root_release "$release_build"
 check_isolated_release_build "$release_build"
 check_release_caller "$release"
+check_core_release_caller "$release"
 check_unprivileged_apidiff "$release"
 check_tag_release "$sbom"
 check_rebuild "$rebuild"
@@ -683,6 +1050,455 @@ sed 's/needs: \[require-green-ci, apidiff, depth-evidence\]/needs: [require-gree
 expect_failure 'release caller lacks contract' check_release_caller "$negative_depth"
 sed "s/ && needs.depth-evidence.result == 'success'//" "$release" >"$negative_depth"
 expect_failure 'release caller lacks contract' check_release_caller "$negative_depth"
+core_caller_base="$suite_root/core-caller-base.yml"
+readonly core_caller_base
+build_core_caller_base "$core_release_caller_expected" "$core_caller_base"
+check_core_release_caller "$core_caller_base"
+
+negative_core="$suite_root/negative-core.yml"
+awk '/^  publish-core:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected   publish-core:, got end of file' \
+	check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^    needs:/ { sub(/require-green-ci, */, "") } { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [depth-evidence]' \
+	check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^    needs:/ { sub(/, *depth-evidence/, "") } { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [require-green-ci]' \
+	check_core_release_caller "$negative_core"
+awk '/^  release-build:$/ { in_rb = 1 } in_rb && /^  [a-z]/ && !/^  release-build:$/ { in_rb = 0 } in_rb && /^    if:/ { sub(/startsWith\(github\.ref_name, '\''v'\''\) && /, "") } { print }' \
+	"$core_caller_base" >"$negative_core"
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+expect_failure 'release caller differs from the expected workflow: expected     if: ${{ !cancelled()' \
+	check_core_release_caller "$negative_core"
+awk '/^  require-green-ci:$/ { print; print "    if: ${{ startsWith(github.ref_name, '\''v'\'') }}"; next } { print }' \
+	"$core_caller_base" >"$negative_core"
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+expect_failure "release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     if: \${{ startsWith(github.ref_name, 'v') }}" \
+	check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^      contents: write$/ { print; print "      id-token: write"; next } { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected     steps:, got       id-token: write' \
+	check_core_release_caller "$negative_core"
+awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /persist-credentials: false/ { next } { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected           persist-credentials: false, got       - name: Publish verified immutable core release' \
+	check_core_release_caller "$negative_core"
+
+# rewrite_workflow_fixture writes a regex-mutated copy of src workflow to dst.
+rewrite_workflow_fixture() {
+	local src_path="$1"
+	local dst_path="$2"
+	shift 2
+	python3 -B -c 'import re
+import sys
+from itertools import islice
+
+MAX_LINES = 20000
+with open(sys.argv[1], encoding="utf-8") as src:
+    lines = list(islice(src, MAX_LINES + 1))
+if len(lines) > MAX_LINES:
+    sys.exit(f"fixture source exceeds {MAX_LINES} lines: {sys.argv[1]}")
+workflow = "".join(lines)
+for pattern, replacement in zip(sys.argv[3::2], sys.argv[4::2], strict=True):
+    workflow, count = re.subn(pattern, replacement, workflow, flags=re.MULTILINE)
+    if count != 1:
+        sys.exit(f"fixture expected one match for {pattern!r}, found {count}")
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write(workflow)' "$src_path" "$dst_path" "$@"
+}
+
+expect_failure 'fixture expected one match' \
+	rewrite_workflow_fixture "$core_caller_base" "$negative_core" '^no-such-workflow-line:$' 'unused: true'
+expect_failure 'fixture expected one match' \
+	rewrite_workflow_fixture "$core_caller_base" "$negative_core" 'actions/checkout@' 'actions/other@'
+
+six_space_base="$suite_root/six-space-tag-comment.yml"
+rewrite_workflow_fixture "$core_caller_base" "$six_space_base" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" \
+	"      # Fixture tag comment.\n      - 'core/v*.*.*'"
+check_core_release_caller "$six_space_base"
+
+six_space_changed="$suite_root/six-space-tag-comment-changed.yml"
+rewrite_workflow_fixture "$six_space_base" "$six_space_changed" \
+	'^      # Fixture tag comment\.$' \
+	'      # Core tags publish their draft page without moving releases/latest.'
+check_core_release_caller "$six_space_changed"
+
+six_space_deleted="$suite_root/six-space-tag-comment-deleted.yml"
+rewrite_workflow_fixture "$six_space_base" "$six_space_deleted" \
+	'^      # Fixture tag comment\.\n' ''
+check_core_release_caller "$six_space_deleted"
+
+indent_eight_header="$suite_root/indent-eight-comment-before-jobs.yml"
+rewrite_workflow_fixture "$release" "$indent_eight_header" \
+	'^jobs:$' \
+	'        # Indent-eight header note.\njobs:'
+check_core_release_caller "$indent_eight_header"
+
+indent_two_then_eight_header="$suite_root/indent-two-then-eight-comment-before-jobs.yml"
+rewrite_workflow_fixture "$release" "$indent_two_then_eight_header" \
+	'^jobs:$' \
+	'  # Indent-two header note.\n        # Indent-eight header note.\njobs:'
+check_core_release_caller "$indent_two_then_eight_header"
+
+# refuse_core_caller_change mutates core_caller_base and asserts check_core_release_caller fails with reason.
+refuse_core_caller_change() {
+	local reason="$1"
+	shift
+	rewrite_workflow_fixture "$core_caller_base" "$negative_core" "$@"
+	expect_failure "$reason" check_core_release_caller "$negative_core"
+}
+
+refuse_core_caller_change 'release caller differs from the expected workflow: expected on:, got on: [push]' \
+	'^on:$' 'on: [push]'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected permissions:, got on:' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\non:\n  workflow_dispatch:"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   push:, got     push:' \
+	'^  push:$' '    push:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected permissions:, got   push:' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n  push:"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   push:, got   workflow_dispatch:' \
+	'^on:$' "on:\n  workflow_dispatch:"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     tags:, got   tags:' \
+	'^    tags:$' '  tags:'
+refuse_core_caller_change "release caller differs from the expected workflow: expected       - 'core/v*.*.*', got     tags:" \
+	"^      - 'v\\*\\.\\*\\.\\*'$" "      - 'v*.*.*'\n    tags:"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     tags:, got     branches:' \
+	'^  push:$' "  push:\n    branches:"
+refuse_core_caller_change "release caller differs from the expected workflow: expected       - 'core/v*.*.*', got         - 'core/v*.*.*'" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "        - 'core/v*.*.*'"
+refuse_core_caller_change "release caller differs from the expected workflow: expected     tags:, got       - 'v*.*.*'" \
+	'^    tags:\n' ''
+refuse_core_caller_change "release caller differs from the expected workflow: expected       - 'core/v*.*.*', got       tag: 'core/v*.*.*'" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      tag: 'core/v*.*.*'"
+refuse_core_caller_change "release caller differs from the expected workflow: expected       - 'core/v*.*.*', got permissions:" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'\n" ''
+refuse_core_caller_change "release caller differs from the expected workflow: expected permissions:, got       - 'other/v*.*.*'" \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n      - 'other/v*.*.*'"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected permissions:, got     branches:' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" "      - 'core/v*.*.*'\n    branches:\n      - main"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got   jobs:' \
+	'^jobs:$' '  jobs:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got jobs: # x' \
+	'^jobs:$' 'jobs: # x'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected             # A checker error leaves no coverage line; the section then says the run did not finish., got             # Changed comment inside run block.' \
+	'^            # A checker error leaves no coverage line.*$' \
+	'            # Changed comment inside run block.'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - '\''core/v*.*.*'\'', got       - "core/v*.*.*"' \
+	"^      - 'core/v\\*\\.\\*\\.\\*'$" '      - "core/v*.*.*"'
+
+python3 -B -c 'import sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    body = src.read()
+pad = 20000 - len(body.splitlines())
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write("# line\n" * pad + body)' "$core_caller_base" "$negative_core"
+check_core_release_caller "$negative_core"
+python3 -B -c 'import sys
+with open(sys.argv[1], encoding="utf-8") as src:
+    body = src.read()
+with open(sys.argv[2], "w", encoding="utf-8") as dst:
+    dst.write("# line\n" * 20001 + body)' "$core_caller_base" "$negative_core"
+expect_failure 'release workflow exceeds 20000 lines' check_core_release_caller "$negative_core"
+refuse_core_caller_change 'release workflow contains a tab' \
+	'^  contents: read$' '\tcontents: read'
+refuse_core_caller_change 'release workflow contains a carriage return' \
+	'^name: release$' 'name: release\r'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   require-green-ci:, got     stray: true' \
+	'^jobs:$' "jobs:\n    stray: true"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got   extra-job: {}' \
+	'^  require-green-ci:$' "  require-green-ci:\n  extra-job: {}"
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected end of file, got   extra-job:' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA")$' \
+	'\1\n  extra-job:\n    runs-on: ubuntu-26.04\n    steps:\n      - run: echo extra'
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected end of file, got   rogue:' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA")$' \
+	'\1\n  rogue:\n    runs-on: ubuntu-26.04\n    "permissions": write-all\n    steps:\n      - run: echo rogue'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Publish core release, got     runs-on: self-hosted' \
+	'^  publish-core:$' "  publish-core:\n    runs-on: self-hosted\n  publish-core:"
+awk '/^  require-green-ci:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected   require-green-ci:, got   apidiff:' \
+	check_core_release_caller "$negative_core"
+awk '/^  depth-evidence:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected   depth-evidence:, got   release-build:' \
+	check_core_release_caller "$negative_core"
+awk '/^  release-build:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
+	"$core_caller_base" >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected   release-build:, got   publish-core:' \
+	check_core_release_caller "$negative_core"
+
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     needs: [apidiff]' \
+	'^  require-green-ci:$' "  require-green-ci:\n    needs: [apidiff]"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     needs: apidiff' \
+	'^  require-green-ci:$' "  require-green-ci:\n    needs: apidiff"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     needs: [apidiff]' \
+	'^  depth-evidence:$' "  depth-evidence:\n    needs: [apidiff]"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     needs: apidiff' \
+	'^  depth-evidence:$' "  depth-evidence:\n    needs: apidiff"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     continue-on-error: true' \
+	'^  require-green-ci:$' "  require-green-ci:\n    continue-on-error: true"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     "continue-on-error": true' \
+	'^  require-green-ci:$' '  require-green-ci:\n    "continue-on-error": true'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     "if":' \
+	'^  require-green-ci:$' "  require-green-ci:\n    \"if\": \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     if :' \
+	'^  require-green-ci:$' "  require-green-ci:\n    if : \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     if:' \
+	'^  depth-evidence:$' "  depth-evidence:\n    if: \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     "if":' \
+	'^  depth-evidence:$' "  depth-evidence:\n    \"if\": \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     if :' \
+	'^  depth-evidence:$' "  depth-evidence:\n    if : \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     continue-on-error: true' \
+	'^  depth-evidence:$' "  depth-evidence:\n    continue-on-error: true"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Depth evidence for a minor or major release, got     "continue-on-error": true' \
+	'^  depth-evidence:$' '  depth-evidence:\n    "continue-on-error": true'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         if:' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	"      - name: Require e2e, upgrade and dogfood evidence for the released range\n        if: \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         "if":' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	"      - name: Require e2e, upgrade and dogfood evidence for the released range\n        \"if\": \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         if :' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	"      - name: Require e2e, upgrade and dogfood evidence for the released range\n        if : \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         continue-on-error: true' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	"      - name: Require e2e, upgrade and dogfood evidence for the released range\n        continue-on-error: true"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         "continue-on-error": true' \
+	'^      - name: Require e2e, upgrade and dogfood evidence for the released range$' \
+	'      - name: Require e2e, upgrade and dogfood evidence for the released range\n        "continue-on-error": true'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}"' \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}") "\$\{GITHUB_SHA\}"$' \
+	'\1'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}" || true' \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}" "\$\{GITHUB_SHA\}")$' \
+	'\1 || true'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   release-build:, got           || true' \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}" "\$\{GITHUB_SHA\}")$' \
+	'\1\n          || true'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change "release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check \"\${GITHUB_REF_NAME}\" \"\${GITHUB_SHA}\", got         run: bash scripts/ci/release-depth-evidence.sh check \"\${GITHUB_REF_NAME}\" \"\${GITHUB_SHA}\" \\" \
+	'^(        run: bash scripts/ci/release-depth-evidence\.sh check "\$\{GITHUB_REF_NAME\}" "\$\{GITHUB_SHA\}")$' \
+	'\1 \\\n          || true'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: echo bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}"' \
+	'^        run: (bash scripts/ci/release-depth-evidence\.sh .*)$' \
+	'        run: echo \1'
+# shellcheck disable=SC2016 # Match literal runtime variable in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/release-depth-evidence.sh check "${GITHUB_REF_NAME}" "${GITHUB_SHA}", got         run: >' \
+	'^        run: (bash scripts/ci/release-depth-evidence\.sh .*)$' \
+	'        run: >\n          \1'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       ref: ${{ github.sha }}, got       ref: main' \
+	'^(  require-green-ci:\n(?:    .*\n)*?      ref:) \$\{\{ github\.sha \}\}$' \
+	'\1 main'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected           ref: ${{ github.sha }}, got           ref: main' \
+	'^(  depth-evidence:\n(?:    .*\n)*?          ref:) \$\{\{ github\.sha \}\}$' \
+	'\1 main'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   apidiff:, got       check-name: DCO' \
+	'^(  require-green-ci:\n(?:    .*\n)*?      ref: \$\{\{ github\.sha \}\})$' \
+	'\1\n      check-name: DCO'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     uses: ./.github/workflows/other-gate.yml' \
+	'^    uses: \./\.github/workflows/require-green-ci\.yml$' \
+	'    uses: ./.github/workflows/other-gate.yml'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     permissions:, got     uses: ./.github/workflows/other-gate.yml' \
+	'^(    uses: \./\.github/workflows/require-green-ci\.yml)$' \
+	'\1\n    uses: ./.github/workflows/other-gate.yml'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       contents: read, got       contents: "write"' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      contents:) read$' \
+	'\1 "write"'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       contents: read, got       "contents": write' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      )contents: read$' \
+	'\1"contents": write'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     permissions:, got     permissions: &ro' \
+	'^(  depth-evidence:\n(?:    .*\n)*?    permissions:)$' \
+	'\1 &ro'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     permissions:, got     permissions: {contents: read}' \
+	'^(  depth-evidence:\n(?:    .*\n)*?    permissions:)\n      contents: read$' \
+	'\1 {contents: read}'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected               --unavailable '\''there is no earlier published release to compare with'\'' \, got               # injected comment inside backslash continuation' \
+	'^(            scripts/ci/release-notes-breaking\.sh api none \\)$' \
+	'\1\n              # injected comment inside backslash continuation'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected               --unavailable '\''there is no earlier published release to compare with'\'' \, got ' \
+	'^(            scripts/ci/release-notes-breaking\.sh api none \\)$' \
+	'\1\n'
+refuse_core_caller_change 'release workflow contains a character outside printable ASCII' \
+	'^permissions:$' $'# note\xe2\x80\xa8env: {X: y}\npermissions:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   depth-evidence:, got      # indent-five comment' \
+	'^  depth-evidence:$' \
+	'     # indent-five comment\n  depth-evidence:'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     if: ${{ startsWith(github.ref_name, '\''v'\'') }}, got     strategy:' \
+	'^(  apidiff:\n    name: [^\n]+)$' \
+	'\1\n    strategy:\n      matrix:\n        shard: [1]'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     steps:, got       contents: write' \
+	'^(  apidiff:\n(?:    .*\n)*?    outputs:\n      section: [^\n]+)$' \
+	'\1\n      contents: write'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - name: Require e2e, upgrade and dogfood evidence for the released range, got           if: allowed' \
+	'^(  depth-evidence:\n(?:    .*\n)*?          persist-credentials: false)$' \
+	'\1\n          if: allowed'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     if: ${{ !cancelled()' \
+	"^(    if: \\$\\{\\{ !cancelled\\(\\) && startsWith\\(github\\.ref_name, 'v'\\)[^\\n]*)\\}\\}$" \
+	'\1 || true }}'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       contents: read, got       contents: write' \
+	'^(  apidiff:\n(?:    .*\n)*?      contents:) read$' '\1 write'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     permissions:, got     permissions: write-all' \
+	'^(  apidiff:\n(?:    .*\n)*?    permissions:)\n      contents: read$' '\1 write-all'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got env:' \
+	'^jobs:$' 'env:\n  BASH_ENV: ./hook\n\njobs:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got defaults:' \
+	'^jobs:$' 'defaults:\n  run:\n    shell: sh\n\njobs:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected   contents: read, got   contents: write' \
+	'^  contents: read$' '  contents: write'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected permissions:, got permissions: write-all' \
+	'^permissions:\n  contents: read$' 'permissions: write-all'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - uses: actions/checkout@<sha>, got       - uses: actions/checkout@v7 # v99.1.0' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v\S+)$' \
+	'\1v7\2'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - uses: actions/checkout@<sha>, got       - uses: actions/checkout@' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@[0-9a-f]{40}) # v\S+$' \
+	'\1 # main'
+refuse_core_caller_change 'release caller pins actions/checkout to multiple digests' \
+	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v\S+)$' \
+	'\g<1>2222222222222222222222222222222222222222\2'
+: >"$negative_core"
+expect_failure 'release caller differs from the expected workflow: expected name: release, got end of file' \
+	check_core_release_caller "$negative_core"
+
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA", got         run: echo bad' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh .*)$' \
+	'        run: echo bad\n\1'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - uses: actions/checkout@<sha>, got       uses: extra' \
+	'^(  publish-core:\n(?:    .*\n)*?    steps:)$' '\1\n      uses: extra'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - name: Publish verified immutable core release, got         - name: Publish verified immutable core release' \
+	'^      (- name: Publish verified immutable core release)$' '        \1'
+# shellcheck disable=SC2016 # Match literal runtime variables and expressions in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected           SOURCE_SHA: ${{ github.sha }}, got         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA"' \
+	'^(          SOURCE_SHA: \$\{\{ github\.sha \}\}\n)(        run: .*)$' '\2\n\1'
+# shellcheck disable=SC2016 # Match literal GitHub expressions in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected           SOURCE_SHA: ${{ github.sha }}, got             SOURCE_SHA: ${{ github.sha }}' \
+	'^          (SOURCE_SHA: \$\{\{ github\.sha \}\})$' '            \1'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         env:, got           extra: 1' \
+	'^(      - name: Publish verified immutable core release\n        shell: bash)$' \
+	'\1\n          extra: 1'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     permissions:, got       extra: 1' \
+	'^(  publish-core:\n(?:    .*\n)*?    timeout-minutes: 10)$' '\1\n      extra: 1'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       contents: write, got         contents: write' \
+	'^(  publish-core:\n(?:    .*\n)*?    permissions:\n)      contents: write$' \
+	'\1        contents: write'
+# shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
+refuse_core_caller_change "release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     if: \${{ startsWith(github.ref_name, 'core/v') }}" \
+	'^    needs: \[require-green-ci, depth-evidence\]\n' ''
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [require-green-ci, depth-evidence, apidiff]' \
+	'^    needs: \[require-green-ci, depth-evidence\]$' \
+	'    needs: [require-green-ci, depth-evidence, apidiff]'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Publish core release, got     continue-on-error: true' \
+	'^  publish-core:$' "  publish-core:\n    continue-on-error: true"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     timeout-minutes: 10, got     permissions:' \
+	'^(  publish-core:\n(?:    .*\n)*?)    timeout-minutes: 10\n' '\1'
+# shellcheck disable=SC2016 # Match literal GitHub expressions in workflow YAML.
+refuse_core_caller_change "release caller differs from the expected workflow: expected     if: \${{ startsWith(github.ref_name, 'core/v') }}, got     if: \${{ startsWith(github.ref_name, 'v') }}" \
+	"^    if: \\$\\{\\{ startsWith\\(github\\.ref_name, 'core/v'\\) \\}\\}$" \
+	"    if: \${{ startsWith(github.ref_name, 'v') }}"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     permissions:, got     steps:' \
+	'^(  publish-core:\n(?:    .*\n)*?)    permissions:\n      contents: write\n' '\1'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected     name: Publish core release, got     env:' \
+	'^  publish-core:$' "  publish-core:\n    env:\n      EXTRA: 1"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       contents: write, got       contents: read' \
+	'^(  publish-core:\n(?:    .*\n)*?    permissions:\n      contents:) write$' '\1 read'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected end of file, got       - run: echo extra' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh .*)$' \
+	'\1\n      - run: echo extra'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - uses: actions/checkout@<sha>, got       - name: Publish verified immutable core release' \
+	'^(  publish-core:\n(?:    .*\n)*?    steps:\n)(      - uses: .*\n        with:\n          ref: .*\n          persist-credentials: false\n)(      - name: Publish verified immutable core release\n(?:        .*\n?)+)' \
+	'\1\3\n\2'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         with:, got         continue-on-error: true' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@.*)$' \
+	'\1\n        continue-on-error: true'
+refuse_core_caller_change 'release caller pins actions/checkout to multiple digests' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v\S+)$' \
+	'\g<1>0000000000000000000000000000000000000000\2'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         with:, got       - name: Publish verified immutable core release' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: .*\n)        with:\n          ref: .*\n          persist-credentials: false\n' \
+	'\1'
+# shellcheck disable=SC2016 # Match literal GitHub expressions in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected           ref: ${{ github.sha }}, got           ref: ${{ github.ref }}' \
+	'^(  publish-core:\n(?:    .*\n)*?        with:\n          ref:) \$\{\{ github\.sha \}\}$' \
+	'\1 ${{ github.ref }}'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - name: Publish verified immutable core release, got           fetch-depth: 0' \
+	'^(  publish-core:\n(?:    .*\n)*?          persist-credentials: false)$' \
+	'\1\n          fetch-depth: 0'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         continue-on-error: true' \
+	'^      - name: Publish verified immutable core release$' \
+	"      - name: Publish verified immutable core release\n        continue-on-error: true"
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         if: true' \
+	'^      - name: Publish verified immutable core release$' \
+	"      - name: Publish verified immutable core release\n        if: true"
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA", got         run: echo scripts/ci/publish-core-release.sh' \
+	'^        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA"$' \
+	'        run: echo scripts/ci/publish-core-release.sh'
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA", got         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA" || true' \
+	'^(        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA")$' \
+	'\1 || true'
+# shellcheck disable=SC2016 # Match literal runtime variables and expressions in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA", got         run: bash scripts/ci/publish-core-release.sh "${{ github.ref_name }}" "$SOURCE_SHA"' \
+	'^        run: bash scripts/ci/publish-core-release\.sh "\$RELEASE_TAG" "\$SOURCE_SHA"$' \
+	'        run: bash scripts/ci/publish-core-release.sh "${{ github.ref_name }}" "$SOURCE_SHA"'
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         env:, got         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA"' \
+	'^(      - name: Publish verified immutable core release\n        shell: bash\n)        env:\n(?:          .*\n)+' \
+	'\1'
+# shellcheck disable=SC2016 # Match literal runtime variables and expressions in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected           SOURCE_SHA: ${{ github.sha }}, got         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA"' \
+	'^          SOURCE_SHA: \$\{\{ github\.sha \}\}\n' ''
+# shellcheck disable=SC2016 # Match literal GitHub expressions in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected           SOURCE_SHA: ${{ github.sha }}, got           SOURCE_SHA: ${{ github.ref }}' \
+	'^          SOURCE_SHA: \$\{\{ github\.sha \}\}$' \
+	'          SOURCE_SHA: ${{ github.ref }}'
+# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         run: bash scripts/ci/publish-core-release.sh "$RELEASE_TAG" "$SOURCE_SHA", got           POLL_ATTEMPTS: 1' \
+	'^(          SOURCE_SHA: \$\{\{ github\.sha \}\})$' \
+	'\1\n          POLL_ATTEMPTS: 1'
+
+new_pin='1111111111111111111111111111111111111111'
+rewrite_workflow_fixture "$core_caller_base" "$negative_core" \
+	'^(  apidiff:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40} # v\S+$' "\\g<1>$new_pin # v8.1.0" \
+	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40} # v\S+$' "\\g<1>$new_pin" \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40} # v\S+$' "\\g<1>$new_pin # v8.1.0" \
+	'^  depth-evidence:$' '  # Extra indent-2 note.\n\n    # Extra indent-4 note.\n  depth-evidence:'
+check_core_release_caller "$negative_core"
+
+live_accepted="$suite_root/live-accepted.yml"
+rewrite_live_caller_accepted "$release" "$live_accepted"
+check_core_release_caller "$live_accepted"
+
+rewrite_workflow_fixture "$core_caller_base" "$negative_core" \
+	'^      - name: Compose the API compatibility section$' \
+	'  # Section step follows the go-apidiff install run block.\n      - name: Compose the API compatibility section'
+check_core_release_caller "$negative_core"
+refuse_core_caller_change 'release workflow has a comment inside a job step' \
+	'^      - name: Publish verified immutable core release$' \
+	'      - name: Publish verified immutable core release\n  # step comment\n'
+refuse_core_caller_change 'release workflow contains the placeholder <sha>' \
+	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40} # v\S+$' \
+	'\1<sha>'
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 sed '/"$remote_sha" != "$SOURCE_SHA"/d' "$release_go" >"$negative"
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
@@ -795,23 +1611,9 @@ with open(sys.argv[2], "w", encoding="utf-8") as dst:
 	"$release_please_config" "$negative_config"
 expect_failure '. package include-v-in-tag must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
+# rewrite_release_please_workflow mutates release-please.yml into negative fixture path.
 rewrite_release_please_workflow() {
-	python3 -B -c 'import re
-import sys
-from itertools import islice
-
-MAX_LINES = 20000
-with open(sys.argv[1], encoding="utf-8") as src:
-    lines = list(islice(src, MAX_LINES + 1))
-if len(lines) > MAX_LINES:
-    sys.exit(f"fixture source exceeds {MAX_LINES} lines: {sys.argv[1]}")
-workflow = "".join(lines)
-for pattern, replacement in zip(sys.argv[3::2], sys.argv[4::2], strict=True):
-    workflow, count = re.subn(pattern, replacement, workflow, flags=re.MULTILINE)
-    if count != 1:
-        sys.exit(f"fixture expected one match for {pattern!r}, found {count}")
-with open(sys.argv[2], "w", encoding="utf-8") as dst:
-    dst.write(workflow)' "$release_please" "$negative" "$@"
+	rewrite_workflow_fixture "$release_please" "$negative" "$@"
 }
 
 rewrite_release_please_workflow '^    with:\n' '    with:\n      skip-github-release: true\n'

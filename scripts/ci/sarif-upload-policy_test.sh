@@ -48,6 +48,15 @@ expect_failure 'SARIF upload has continue-on-error true' \
 	python3 -B "$policy" "$(fixture open 'continue-on-error: true   # reason')"
 expect_failure 'SARIF upload has continue-on-error ${{ always() }}' \
 	python3 -B "$policy" "$(fixture expr 'continue-on-error: ${{ always() }}')"
+aliased="$suite_root/aliased"
+mkdir -p "$aliased"
+printf '%s\n' 'jobs:' '  scan:' '    steps:' '      - name: Upload SARIF' \
+	'        uses: &upload github/codeql-action/upload-sarif@0000000000000000000000000000000000000000 # v4' \
+	'      - name: Upload again' '        uses: *upload' '        continue-on-error: true' >"$aliased/ci.yml"
+expect_failure 'SARIF upload has continue-on-error true' python3 -B "$policy" "$aliased"
+mkdir -p "$suite_root/unknown-alias"
+sed 's/\*upload/*other/' "$aliased/ci.yml" >"$suite_root/unknown-alias/ci.yml"
+expect_failure 'value alias *other has no earlier value anchor' python3 -B "$policy" "$suite_root/unknown-alias"
 mkdir -p "$suite_root/empty"
 expect_failure 'no workflow files' python3 -B "$policy" "$suite_root/empty"
 mkdir -p "$suite_root/none"

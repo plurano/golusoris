@@ -140,6 +140,7 @@ run_tests() {
 		'scripts/ci/docstring_coverage_policy_test.py'
 		'scripts/ci/docker_mirror_order_test.py'
 		'scripts/ci/bash32_compat_test.py'
+		'scripts/ci/download_retry_test.py'
 	)
 	local test_file bare_before seen_suites=$'\n'
 	local -a seen=()

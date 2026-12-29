@@ -218,8 +218,8 @@ expect_failure 'usage:' bash "$script" api v1.0.0 --other value
 
 # --- previous published release ------------------------------------------------------------
 
-# The stand-in for gh answers the release list from GH_STUB_TAGS and applies the script's own
-# filter with jq; it refuses a call that would include drafts or pre-releases.
+# The stand-in for gh slices GH_STUB_TAGS to --limit N before running the script's jq filter;
+# it refuses calls without --exclude-drafts, --exclude-pre-releases, or a numeric --limit.
 cat >"$suite_root/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -228,25 +228,82 @@ set -euo pipefail
 	exit 1
 }
 filter=""
-while (($# > 0)); do
-	if [[ "$1" == --jq ]]; then
+limit=""
+for ((arg_idx = 0; arg_idx < 64 && $# > 0; arg_idx++)); do
+	case "$1" in
+	--jq)
+		[[ $# -ge 2 ]] || {
+			printf 'gh stub: missing --jq expression\n' >&2
+			exit 1
+		}
 		filter="$2"
-	fi
-	shift
+		shift 2
+		;;
+	--limit)
+		[[ $# -ge 2 ]] || {
+			printf 'gh stub: numeric --limit is required\n' >&2
+			exit 1
+		}
+		limit="$2"
+		shift 2
+		;;
+	--limit=*)
+		limit="${1#--limit=}"
+		shift
+		;;
+	*)
+		shift
+		;;
+	esac
 done
-printf '%s' "$GH_STUB_TAGS" | jq -r "$filter"
+if (($# > 0)); then
+	printf 'gh stub: argument count exceeds bound\n' >&2
+	exit 1
+fi
+if [[ ! "$limit" =~ ^(0|[1-9][0-9]*)$ ]]; then
+	printf 'gh stub: numeric --limit is required\n' >&2
+	exit 1
+fi
+printf '%s' "$GH_STUB_TAGS" | jq -e --argjson n "$limit" '.[0:$n]' | jq -r "$filter"
 STUB
 chmod +x "$suite_root/bin/gh"
+
+# previous_release runs previous-published-release.sh against the stubbed gh release list.
 previous_release() {
 	PATH="$suite_root/bin:$PATH" GH_STUB_TAGS="$1" \
 		bash "$repo_root/scripts/ci/previous-published-release.sh" "$2"
 }
+expect_failure 'gh stub: numeric --limit is required' \
+	env GH_STUB_TAGS='[]' "$suite_root/bin/gh" release list \
+	--exclude-drafts --exclude-pre-releases --jq '.'
+expect_failure 'gh stub: numeric --limit is required' \
+	env GH_STUB_TAGS='[]' "$suite_root/bin/gh" release list \
+	--exclude-drafts --exclude-pre-releases --limit twenty --jq '.'
 tags='[{"tagName":"v1.3.0"},{"tagName":"core/v1.1.0"},{"tagName":"v1.2.0"}]'
 [[ "$(previous_release "$tags" v1.4.0)" == v1.3.0 ]]
 # A re-run after publication must not name the release itself, and non-root tags never count.
 [[ "$(previous_release "$tags" v1.3.0)" == v1.2.0 ]]
+many_core_tags="$(
+	{
+		for ((i = 25; i >= 1; i--)); do
+			printf '{"tagName":"core/v0.%d.0"}\n' "$i"
+		done
+		printf '{"tagName":"v1.2.0"}\n'
+	} | jq -cs '.'
+)"
+got_after_many_core="$(previous_release "$many_core_tags" v1.3.0)"
+[[ "$got_after_many_core" == v1.2.0 ]] || {
+	printf '25 newer core tags hid v1.2.0: got %q\n' "$got_after_many_core" >&2
+	exit 1
+}
 [[ -z "$(previous_release '[{"tagName":"core/v1.1.0"}]' v1.0.0)" ]]
 [[ -z "$(previous_release '[]' v1.0.0)" ]]
+# A full window of non-root releases cannot prove the root history is empty.
+full_window="$(jq -cn '[range(1000) | {tagName: ("core/v1.0." + tostring)}]')"
+expect_failure 'release history truncated' previous_release "$full_window" v1.3.0
+last_root="$(jq -c '.[-1].tagName = "v1.2.0"' <<<"$full_window")"
+[[ "$(previous_release "$last_root" v1.3.0)" == v1.2.0 ]]
+[[ -z "$(previous_release "$(jq -c '.[0:999]' <<<"$full_window")" v1.3.0)" ]]
 expect_failure 'usage:' bash "$repo_root/scripts/ci/previous-published-release.sh"
 
 # --- release range ---------------------------------------------------------------------------

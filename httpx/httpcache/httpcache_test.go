@@ -341,3 +341,25 @@ func TestCacheHostTTL(t *testing.T) {
 		})
 	}
 }
+
+// TestCacheSignedURLQueryCached verifies signed-URL query parameters still hit the cache on repeat requests.
+func TestCacheSignedURLQueryCached(t *testing.T) {
+	t.Parallel()
+	c, _ := testCache(t, DefaultOptions())
+	calls := 0
+	var seen string
+	transport := c.Wrap(transportFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		seen = req.URL.RawQuery
+		return response(200, "signed-payload", "Cache-Control", "max-age=60"), nil
+	}))
+	const target = "http://provider.test/data?sig=signed-value"
+	first, firstBody := readResponse(t, transport, request(t, target))
+	require.NotEqual(t, "HIT", first.Header.Get("X-Httpcache-Status"))
+	require.Equal(t, "signed-payload", firstBody)
+	require.Equal(t, "sig=signed-value", seen)
+	second, secondBody := readResponse(t, transport, request(t, target))
+	require.Equal(t, "HIT", second.Header.Get("X-Httpcache-Status"))
+	require.Equal(t, "signed-payload", secondBody)
+	require.Equal(t, 1, calls)
+}

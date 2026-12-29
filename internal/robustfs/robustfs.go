@@ -8,26 +8,33 @@
 package robustfs
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/jonboulle/clockwork"
+
+	"github.com/golusoris/golusoris/core/clock"
+	"github.com/golusoris/golusoris/core/retry"
 )
 
 // Retry budget: waits double from 1ms to 32ms, about 1.9s over all
 // attempts, close to the 2s cmd/internal/robustio allows for Windows renames.
 const (
-	attempts  = 64
-	firstWait = time.Millisecond
-	maxWait   = 32 * time.Millisecond
+	attempts = 64
+	// runTimeout ends a run whose filesystem calls themselves are slow.
+	runTimeout = time.Minute
+	firstWait  = time.Millisecond
+	maxWait    = 32 * time.Millisecond
 )
 
 // retryer retries an operation when transient reports a retryable error.
 type retryer struct {
 	op        func() error
 	transient func(error) bool
-	sleep     func(time.Duration)
+	clk       clock.Clock
 }
 
 // osRetryer waits on the real clock: the backoff tracks other handles on the
@@ -36,38 +43,46 @@ func osRetryer(op func() error) retryer {
 	return retryer{
 		op:        op,
 		transient: isTransient,
-		sleep:     clockwork.NewRealClock().Sleep,
+		clk:       clockwork.NewRealClock(),
 	}
 }
 
-// run executes the operation, retrying transient errors up to attempts times.
-func (r retryer) run() error {
-	wait := firstWait
-	var err error
-	for attempt := range attempts {
-		if attempt > 0 {
-			r.sleep(wait)
-			wait = min(2*wait, maxWait)
-		}
-		err = r.op()
-		if err == nil {
-			return nil
-		}
-		if !r.transient(err) {
-			return err
-		}
+// run executes the operation, retrying transient errors up to attempts times
+// and starting no attempt after runTimeout or once ctx is done.
+func (r retryer) run(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	var last error
+	err := retry.Do(ctx, func(context.Context) error {
+		last = r.op()
+		return last
+	}, retry.Policy{
+		Initial:     firstWait,
+		Max:         maxWait,
+		Multiplier:  2,
+		MaxAttempts: attempts,
+		Retryable:   r.transient,
+	}, r.clk)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, retry.ErrPermanent):
+		return last
+	case errors.Is(err, retry.ErrExhausted):
+		return fmt.Errorf("%d attempts: %w", attempts, last)
+	default:
+		return fmt.Errorf("robustfs: %w", err)
 	}
-	return fmt.Errorf("%d attempts: %w", attempts, err)
 }
 
 // Rename moves oldpath to newpath, retrying transient sharing and access errors.
-func Rename(oldpath, newpath string) error {
-	return osRetryer(func() error { return os.Rename(oldpath, newpath) }).run()
+func Rename(ctx context.Context, oldpath, newpath string) error {
+	return osRetryer(func() error { return os.Rename(oldpath, newpath) }).run(ctx)
 }
 
 // Remove removes the named file, retrying transient sharing and access errors.
 // Non-transient errors (such as os.ErrNotExist) pass through unwrapped so
 // callers can inspect them with errors.Is.
-func Remove(path string) error {
-	return osRetryer(func() error { return os.Remove(path) }).run()
+func Remove(ctx context.Context, path string) error {
+	return osRetryer(func() error { return os.Remove(path) }).run(ctx)
 }
