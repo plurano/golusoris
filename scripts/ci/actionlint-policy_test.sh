@@ -288,6 +288,9 @@ action = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 keys = [line for line in action.splitlines() if line.startswith("        key: ")]
 if not keys or any("hashFiles('**/go.sum')" not in line for line in keys):
     raise SystemExit("setup-go composite does not use the all-module key")
+prefix = "        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-"
+if len(keys) != 2 or any(not line.startswith(prefix) for line in keys):
+    raise SystemExit("setup-go composite does not partition both keys by runner image")
 for ref_test in ("github.ref == 'refs/heads/main'", "github.ref != 'refs/heads/main'"):
     if f"      if: inputs.cache == 'true' && {ref_test}" not in action.splitlines():
         raise SystemExit("setup-go composite does not forward the cache input")
@@ -757,6 +760,11 @@ cache_key_negative="$suite_root/setup-go-cache-key-drift.yml"
 sed "s|hashFiles('\*\*/go.sum')|hashFiles('go.sum')|" "$cache_action" >"$cache_key_negative"
 expect_failure_matching 'setup-go composite does not use the all-module key' \
 	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_key_negative"
+
+cache_image_negative="$suite_root/setup-go-cache-image-drift.yml"
+sed 's/steps\.image\.outputs\.name/env.ImageOS/g' "$cache_action" >"$cache_image_negative"
+expect_failure_matching 'setup-go composite does not partition both keys by runner image' \
+	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_image_negative"
 
 cache_input_negative="$suite_root/setup-go-cache-input-drift.yml"
 sed "s/inputs.cache == 'true'/true/" "$cache_action" >"$cache_input_negative"

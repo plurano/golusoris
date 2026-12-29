@@ -13,6 +13,11 @@ inputs:
 runs:
   using: composite
   steps:
+    # Go cannot detect cgo library changes between runner images.
+    - id: image
+      shell: bash
+      run: |
+        printf 'name=%s\n' "${ImageOS:-none}" >> "$GITHUB_OUTPUT"
     # Upstream caching saves on every ref and has no restore-only input; the steps below split it.
     - id: go
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -28,7 +33,7 @@ runs:
         path: |
           ${{ steps.go.outputs.GOMODCACHE }}
           ${{ runner.os == 'Linux' && steps.go.outputs.GOCACHE || '' }}
-        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
     - name: Restore Go caches
       if: inputs.cache == 'true' && github.ref != 'refs/heads/main'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -36,4 +41,4 @@ runs:
         path: |
           ${{ steps.go.outputs.GOMODCACHE }}
           ${{ runner.os == 'Linux' && steps.go.outputs.GOCACHE || '' }}
-        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
