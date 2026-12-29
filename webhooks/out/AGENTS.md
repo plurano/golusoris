@@ -47,6 +47,7 @@ matching `webhooks/in.HMAC`. Also sets `X-Webhook-Event` and `X-Webhook-Delivery
 - Override via `Options.Backoff` (return 0 in tests to avoid sleeping).
 - Dead-letter = `StatusFailed` delivery after all attempts exhausted.
 - Replay resets `Attempts` to 0 and re-runs full retry loop.
+- Loop runs on `core/retry`: `Policy.Delay` = `Options.Backoff`; store failure ends run, never retried.
 
 ## Don't
 
