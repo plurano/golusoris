@@ -49,7 +49,8 @@ matching `webhooks/in.HMAC`. Also sets `X-Webhook-Event` and `X-Webhook-Delivery
 - Context done before retry loop starts -> loop makes no attempt, no save, no dead letter; stored delivery keeps its status.
   `Dispatch` saves new delivery (pending) before loop; store may refuse that save on done context -> `Dispatch` returns error. `Replay` saves nothing before loop.
 - Replay resets `Attempts` to 0 and re-runs full retry loop.
-- Loop runs on `core/retry`: `Policy.Delay` = `Options.Backoff`; store failure ends run, never retried.
+- Loop runs on `core/retry`; store failure ends run, never retried.
+- `Policy.Delay` receives failure count (from 1), `Options.Backoff` receives attempt index (from 0) -> `Backoff(failed - 1)`; passing `failed` shifts every delay.
 
 ## Don't
 
