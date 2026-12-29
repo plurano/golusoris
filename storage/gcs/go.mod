@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/storage/gcs. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/storage/gcs
 
 go 1.27.5

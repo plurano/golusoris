@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/testutil/promcheck. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/testutil/promcheck
 
 go 1.27.5

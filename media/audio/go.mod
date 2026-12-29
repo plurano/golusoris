@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/media/audio. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/media/audio
 
 go 1.27.5
