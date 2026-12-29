@@ -49,6 +49,7 @@ LOCKFILE = "tools/markdownlint/package-lock.json"
 CACHE = "actions/cache"
 RESTORE = "actions/cache/restore"
 SETUP_GO = "actions/setup-go"
+# Check each pinned action's source because its name can hide cache writes.
 NO_CACHE = {
     "actions/attest",
     "actions/attest-build-provenance",
@@ -59,7 +60,6 @@ NO_CACHE = {
     "actions/deploy-pages",
     "actions/download-artifact",
     "actions/labeler",
-    "actions/stale",
     "actions/upload-artifact",
     "actions/upload-pages-artifact",
 }
@@ -75,6 +75,7 @@ ALLOWED = {
     (DOCS, "actions/setup-node", LOCKFILE): "Praetor's generated npm cache for Markdown linting.",
     (REUSABLE, SETUP_GO, GO_FILE): "Reusable CI uses the adopter's store.",
     ("workflows/release-go.yml", SETUP_GO, GO_FILE): "Reusable release uses the adopter's store.",
+    ("workflows/stale.yml", "actions/stale", ""): "Saves issue-processing progress under _state.",
 }
 
 
@@ -281,6 +282,7 @@ class CacheSavePolicyTest(unittest.TestCase):
             ("actions/setup-python@v7", "{cache: pip}"),
             ("actions/setup-java@v5", "{cache: maven}"),
             ("actions/setup-dotnet@v5", "{cache: true}"),
+            ("actions/stale@v11", "{}"),
             ("actions/unknown@v1", "{cache: false}"),
         ]:
             action = uses.strip("'").partition("@")[0]
@@ -294,7 +296,9 @@ class CacheSavePolicyTest(unittest.TestCase):
 
     def test_stale_no_cache(self) -> None:
         """Retire a non-writer exemption when its last use disappears."""
-        self.plant("workflows/stale.yml", "actions/stale@", "other/stale@", "stale NO_CACHE entry for actions/stale")
+        self.plant(
+            "workflows/labeler.yml", "actions/labeler@", "other/labeler@", "stale NO_CACHE entry for actions/labeler",
+        )
 
     def test_discovery(self) -> None:
         """Report writers in both YAML extensions and nested directories."""
