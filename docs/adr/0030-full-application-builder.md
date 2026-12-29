@@ -106,7 +106,7 @@ The backend comes first because the front end waits for a template in another re
 
 The caller names a target directory. The server writes only below it and refuses `..`, symlinks that lead outside, and any `init` target below the root of an existing Git repository or not empty apart from `.git` at a repository root. Standard output stays reserved for the protocol.
 
-Before any Git command, the server also refuses a target whose `.git` is not a directory. A `.git` file, as in a linked worktree or a submodule, points to a Git directory elsewhere, and adding `origin` would write there. Users of such a checkout run the command line instead.
+Before any Git command, the server also refuses a target whose `.git` exists but is not a directory. `init` may target a directory without `.git`; an update needs a target that holds its own `.git` directory, because Git would otherwise write to a repository above the named directory. A `.git` file, as in a linked worktree or a submodule, points to a Git directory elsewhere, and adding `origin` would write there. Users of a linked worktree, a submodule or an application below a repository root run the command line instead.
 
 The caller also controls the answers file and the Git configuration of the directory it names. Every update checks `_src_path` and `_commit` against the fixed list before Copier starts. The server never runs install, generate, build or test steps for an update. The named directory counts as trusted because Git reads its configuration and hooks.
 
@@ -130,20 +130,22 @@ One application is one repository. Copier updates only clean Git repositories th
 | Python, Git or Copier missing or wrong version | Stops before any directory is created |
 | Unknown module | Stops before any file or network access |
 | No `origin`, and neither the module path nor an option names a repository | Stops before rendering |
+| `origin` exists, but its address names no owner and repository | Stops before rendering |
 | Target below the root of an existing Git repository | Stops before rendering |
 | Target not empty, apart from `.git` at a repository root | Stops before rendering |
-| `.git` is not a directory (MCP server only) | Stops before any Git command |
+| `.git` exists but is not a directory (MCP server only) | Stops before any Git command |
+| Update target without its own `.git` directory (MCP server only) | Stops before any Git command |
 | Answers file names another address or no release tag | Stops before Copier starts |
 | No Git repository, no commit or uncommitted files at an update | Stops before Copier starts and names what to do |
 | No network | Stops at the deadline and removes its temporary directory |
 | Template tag gone | Stops and does not fall back to a branch |
-| `go mod tidy`, package install, client generation or `praetorctl adopt` fails | Keeps the files, makes no commit, names the failed step, prints the commands that are left and exits with an error |
+| `git init`, adding `origin`, `go mod tidy`, package install, client generation or `praetorctl adopt` fails | Keeps the files, makes no commit, names the failed step, prints the commands that are left and exits with an error |
 | First commit of `init` fails | Keeps the files, names the step and exits with an error |
 | Conflict during an update | Lists the files and exits with an error |
 
 The last case needs its own check, because Copier exits 0 after a conflict. The Go code reads the Git status for unmerged files and searches for conflict markers.
 
-When `go mod tidy`, package install, client generation or `praetorctl adopt` fails, a second `init` refuses the target directory because it is not empty, so the user runs the printed commands or deletes the directory.
+When a step after rendering fails, a second `init` refuses the target directory because it is not empty, so the user runs the printed commands or deletes the directory.
 
 ## Alternatives considered
 
