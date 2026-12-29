@@ -142,6 +142,7 @@ run_tests() {
 		'scripts/ci/docker_mirror_order_test.py'
 		'scripts/ci/bash32_compat_test.py'
 		'scripts/ci/download_retry_test.py'
+		'scripts/ci/checkout_stall_policy_test.py'
 		'scripts/ci/cache_save_policy_test.py'
 	)
 	local test_file bare_before seen_suites=$'\n'
