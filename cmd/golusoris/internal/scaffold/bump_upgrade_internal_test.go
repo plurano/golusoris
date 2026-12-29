@@ -94,6 +94,7 @@ func requireGoTool(t *testing.T) {
 	}
 }
 
+// setupBumpProxy writes a file-based module proxy with two framework versions and returns its URL.
 func setupBumpProxy(t *testing.T) string {
 	t.Helper()
 	proxyDir := filepath.Join(t.TempDir(), "proxy")
@@ -117,6 +118,7 @@ func setupBumpProxy(t *testing.T) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
+// createModuleZip returns the module archive the proxy serves for one version.
 func createModuleZip(version string) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
@@ -144,6 +146,7 @@ func writeZipEntry(zw *zip.Writer, name, content string) error {
 	return err
 }
 
+// setupConsumerModule writes an application that requires v0.1.0, plus extraImport when it is not empty.
 func setupConsumerModule(t *testing.T, extraImport string) string {
 	t.Helper()
 	consumerDir := filepath.Join(t.TempDir(), "consumer")

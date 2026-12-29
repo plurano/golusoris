@@ -124,6 +124,7 @@ func TestAddCmd_listModules(t *testing.T) {
 	}
 }
 
+// TestAddCmd_knownModule checks that adding a known module prints its import and option.
 func TestAddCmd_knownModule(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer

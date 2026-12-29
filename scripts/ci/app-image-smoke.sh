@@ -33,6 +33,7 @@ require_tools() {
 	done
 }
 
+# scaffold_app creates an application with the CLI and vendors the local core module into it.
 scaffold_app() {
 	local repo_root="$1"
 	local work="$2"

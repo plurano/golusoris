@@ -100,6 +100,7 @@ func TestImportsAndThirdParty(t *testing.T) {
 	}
 }
 
+// testResolveMapping checks that a mapped prefix matches whole path elements only.
 func testResolveMapping(t *testing.T, mapping map[string]string) {
 	t.Helper()
 	tests := []struct {
@@ -129,6 +130,7 @@ func testRewriteImportsEdgeCases(t *testing.T, mapping map[string]string) {
 	}
 }
 
+// testRewriteImportsContent checks that a rewrite keeps aliases and comments.
 func testRewriteImportsContent(t *testing.T, mapping map[string]string) {
 	t.Helper()
 	src := []byte("// Package main does things.\npackage main\n\nimport (\n\t\"fmt\"\n\n\tcfg \"github.com/plurano/golusoris/config\" // keep alias\n\t\"gopkg.in/yaml.v3\"\n)\n\nfunc main() { fmt.Println(cfg.Module, yaml.Marshal) }\n")
@@ -159,6 +161,7 @@ func TestResolveAndRewriteImports(t *testing.T) {
 	testRewriteImportsEdgeCases(t, mapping)
 }
 
+// TestRewriteImportsFile checks that a second rewrite of the same file changes nothing.
 func TestRewriteImportsFile(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

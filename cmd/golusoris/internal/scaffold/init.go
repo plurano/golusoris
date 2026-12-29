@@ -44,6 +44,7 @@ func InitCmd() *cobra.Command {
 	return cmd
 }
 
+// initApp writes the starter files of a new application into a directory called name.
 func initApp(name, module string) error {
 	dir := name
 	if err := os.MkdirAll(dir, 0o750); err != nil {

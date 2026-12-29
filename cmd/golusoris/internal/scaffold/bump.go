@@ -45,6 +45,7 @@ func BumpCmd() *cobra.Command {
 	)
 }
 
+// bumpGolusoris moves the current module to the given framework version and tidies it.
 func bumpGolusoris(cmd *cobra.Command, version string) error {
 	ctx := cmd.Context()
 	pkg := "github.com/plurano/golusoris"

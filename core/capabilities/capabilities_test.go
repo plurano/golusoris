@@ -34,6 +34,7 @@ packages:
     replaces: [github.com/jackc/pgx, github.com/lib/pq, github.com/spf13/viper]
 `
 
+// checkCapabilitiesAndKeys checks the lookup by capability and the sorted key list.
 func checkCapabilitiesAndKeys(t *testing.T, idx *capabilities.Index) {
 	t.Helper()
 	if !idx.Covers("db.postgres") || idx.Covers("db.orm") {
@@ -48,6 +49,7 @@ func checkCapabilitiesAndKeys(t *testing.T, idx *capabilities.Index) {
 	}
 }
 
+// checkReplacements checks that a library with two providers lists both of them.
 func checkReplacements(t *testing.T, idx *capabilities.Index) {
 	t.Helper()
 	legacyReplacements := requireLegacyReplacements(idx.Replacements)
@@ -67,6 +69,7 @@ func checkReplacements(t *testing.T, idx *capabilities.Index) {
 	}
 }
 
+// checkLookupsAndKits checks the lookup by import path and the builder kit list.
 func checkLookupsAndKits(t *testing.T, idx *capabilities.Index) {
 	t.Helper()
 	if p, ok := idx.Lookup("github.com/plurano/golusoris/db/pgx"); !ok || p.Domain != "db" {
