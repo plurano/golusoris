@@ -116,6 +116,22 @@ def _override_location(path: list[str]) -> tuple[str, str] | None:
     return None
 
 
+def _hidden_override(path: list[str], text: str) -> str | None:
+    """Describe a non-key scalar that can change either variable without naming it as an env key."""
+    match path:
+        case ["jobs", job, "env"]:
+            return f"job {job} env must be a mapping"
+        case ["jobs", job, "container", "env"]:
+            return f"job {job} container env must be a mapping"
+        case ["jobs", job, "steps", step, "env"] if step.startswith("#"):
+            return f"job {job} step {step} env must be a mapping"
+        case ["jobs", job, "steps", step, "run"] if step.startswith("#"):
+            named = [name for name in REQUIRED_ENV if name.lower() in text.lower()]
+            if named:
+                return f"job {job} step {step} run names {', '.join(named)}"
+    return None
+
+
 def _record_step_uses(parsed: _ParsedWorkflow, rel: str, item: dict[str, Any]) -> None:
     """Record actions/checkout step usage and reject non-scalar step uses values."""
     match item["path"]:
@@ -138,6 +154,9 @@ def _inspect_scalars(rel: str, items: list[dict[str, Any]]) -> _ParsedWorkflow:
             continue
         _record_step_uses(parsed, rel, item)
         if not item["key"]:
+            hidden = _hidden_override(path, item["text"])
+            if hidden is not None:
+                parsed.overrides.append(f"{rel}:{item['line']}: {hidden}")
             continue
         loc = _override_location(path)
         if loc is not None and loc[1].lower() in REQUIRED_NAMES_LOWER:
@@ -441,6 +460,49 @@ class CheckoutStallPolicyTests(unittest.TestCase):
             self.assertEqual(len(findings), 2, findings)
             self.assertIn("job build step #0 env overrides GIT_HTTP_LOW_SPEED_LIMIT", findings[0])
             self.assertIn("job build step #1 env overrides GIT_HTTP_LOW_SPEED_TIME", findings[1])
+
+    def test_planted_hidden_override(self) -> None:
+        """Report env blocks built by an expression and run steps that name either variable."""
+        expression = "${{ fromJSON(inputs.env) }}"
+        job_line = "    timeout-minutes: 10\n"
+        cases = (
+            (
+                "job_env",
+                VALID_CHECKOUT_WORKFLOW.replace(job_line, f"{job_line}    env: {expression}\n", 1),
+                "job build env must be a mapping",
+            ),
+            (
+                "container_env",
+                VALID_CHECKOUT_WORKFLOW.replace(
+                    job_line,
+                    f"{job_line}    container:\n      image: golang:1.26\n      env: {expression}\n",
+                    1,
+                ),
+                "job build container env must be a mapping",
+            ),
+            (
+                "step_env",
+                f"{VALID_CHECKOUT_WORKFLOW}        env: {expression}\n",
+                "job build step #0 env must be a mapping",
+            ),
+            (
+                "github_env",
+                VALID_CHECKOUT_WORKFLOW.replace(
+                    "    steps:\n",
+                    "    steps:\n      - run: |\n"
+                    '          echo "GIT_HTTP_LOW_SPEED_TIME=0" >> "$GITHUB_ENV"\n',
+                    1,
+                ),
+                "job build step #0 run names GIT_HTTP_LOW_SPEED_TIME",
+            ),
+        )
+        for label, body, needle in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                _write_workflow(root, "ci.yml", body)
+                findings = check_workflows(root, exemptions={})
+                self.assertEqual(len(findings), 1, findings)
+                self.assertIn(needle, findings[0])
 
     def test_planted_new_workflow_without_env(self) -> None:
         """Detect a new .yml or .yaml workflow using actions/checkout (any case) without env."""
