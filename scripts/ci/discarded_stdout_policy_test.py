@@ -146,7 +146,17 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("accept", 0, "subshell-inner-file-redir", "#!/usr/bin/env bash\n(cd x && bash a >file) >/dev/null"),
     ("accept", 0, "if-compound-cond", "#!/usr/bin/env bash\nif a && bash b >/dev/null; then :; fi"),
     ("accept", 0, "heredoc-unquoted-text", "#!/usr/bin/env bash\ncat <<EOF\nbash a >/dev/null\nEOF"),
-    ("accept", 0, "heredoc-unquoted-cmdsubst", "#!/usr/bin/env bash\ncat <<EOF\n$(bash a >/dev/null)\nEOF"),
+    ("report", 3, "heredoc-unquoted-cmdsubst", "#!/usr/bin/env bash\ncat <<EOF\n$(bash a >/dev/null)\nEOF"),
+    ("accept", 0, "heredoc-quoted-cmdsubst", "#!/usr/bin/env bash\ncat <<'EOF'\n$(bash a >/dev/null)\nEOF"),
+    ("accept", 0, "heredoc-cmdsubst-kept", "#!/usr/bin/env bash\ncat <<EOF\n$(bash a)\nEOF"),
+    ("report", 3, "heredoc-after-fd2-null", "#!/usr/bin/env bash\ncat 2>/dev/null <<EOF\n$(bash a >&2)\nEOF"),
+    ("accept", 0, "heredoc-before-fd2-null", "#!/usr/bin/env bash\ncat <<EOF 2>/dev/null\n$(bash a >&2)\nEOF"),
+    ("report", 2, "herestring-after-fd2-null", '#!/usr/bin/env bash\ncat 2>/dev/null <<<"$(bash a >&2)"'),
+    ("accept", 0, "herestring-before-fd2-null", '#!/usr/bin/env bash\ncat <<<"$(bash a >&2)" 2>/dev/null'),
+    ("report", 2, "block-herestring-after-fd2-null", '#!/usr/bin/env bash\n{ cat; } 2>/dev/null <<<"$(bash a >&2)"'),
+    ("accept", 0, "block-herestring-before-fd2-null", '#!/usr/bin/env bash\n{ cat; } <<<"$(bash a >&2)" 2>/dev/null'),
+    ("report", 2, "herestring-before-implied-copy", '#!/usr/bin/env bash\n{ cat <<<"$(bash a >&2)" |& cat; } 2>/dev/null'),
+    ("accept", 0, "pipe-left-under-stdout-null", "#!/usr/bin/env bash\n{ bash a | cat >file; } >/dev/null"),
     ("report", 2, "dup-1to1-after-null", "#!/usr/bin/env bash\nbash a >/dev/null 1>&1"),
     ("report", 2, "dup-1to1-alone", "#!/usr/bin/env bash\nbash a 1>&1"),
     ("report", 2, "block-inner-1to1-inherits-null", "#!/usr/bin/env bash\n{ bash a 1>&1; } >/dev/null"),
@@ -550,6 +560,26 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
             compared += 1
         self.assertEqual(compared, 490)
 
+    def test_redirect_word_substitutions_against_bash(self) -> None:
+        """Substitutions in redirects see only the redirects before them, as in Bash."""
+        forms = (
+            "cat <<EOF %s\n$(bash marker0 %s)\nEOF", "cat %s <<EOF\n$(bash marker0 %s)\nEOF",
+            "{ cat; } <<EOF %s\n$(bash marker0 %s)\nEOF", "{ cat; } %s <<EOF\n$(bash marker0 %s)\nEOF",
+        )
+        outer = ("", "2>/dev/null", "2>&1", "2>saved.log")
+        cases = [
+            form % (enclosing, local)
+            for form, enclosing, local in itertools.product(forms, outer, ("", ">&2", ">/dev/null"))
+        ]
+        for i, case in enumerate(cases, 1):
+            cases[i - 1] = case.replace("marker0", f"marker{i}").replace("saved.log", f"file{i}")
+        self.assertEqual(len(cases), 48)
+        kept = self._bash_markers("\n".join(cases) + "\n", len(cases))
+        self.assertGreater(len(cases), len(kept))
+        for i, case in enumerate(cases, 1):
+            found = policy.check_source("words.sh", case + "\n")
+            self.assertEqual(len(found), int(f"marker{i}" not in kept), case)
+
     def test_regression_sed_nested_quotes_in_command_substitution(self) -> None:
         """Report a discarded interpreter call after v=\"$(sed -n 's/x\"\\([^\"]*\\)\".*/\\1/p' \"$f\")\"."""
         suite = "\n".join(
@@ -587,8 +617,8 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
         planted = self.write_script("py_heredoc_quote_trap_test.sh", suite)
         self.assert_single_report(planted, 10)
 
-    def test_heredoc_body_never_reported(self) -> None:
-        """Never report interpreter calls written inside quoted, indented, or unquoted here-documents."""
+    def test_heredoc_text_never_reported(self) -> None:
+        """Never report interpreter calls that a here-document only holds as text."""
         suite = "\n".join(
             [
                 "#!/usr/bin/env bash",
@@ -598,7 +628,7 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
                 "EOF",
                 "cat <<EOF",
                 "python3 check.py >/dev/null",
-                "$(sh check.sh >/dev/null)",
+                "\\$(sh check.sh >/dev/null)",
                 "EOF",
             ]
         )

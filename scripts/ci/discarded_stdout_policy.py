@@ -10,6 +10,8 @@ target. A pipe supplies stdout before redirections and |& copies the resulting s
 to stderr afterwards. Report calls whose stdout ends at /dev/null, explicit stdout
 redirects to /dev/null even if overridden, and unsupported forms including >&- and
 copies from closed stderr. Attribute an unredirected call to its enclosing redirect.
+A substitution in a redirect, such as in an unquoted here-document, sees only the
+redirects before it on that statement.
 
 Allowed forms are <, <<, <<- and <<< on fd 0, >, >> and >| on fd 1 or 2, unnumbered
 &>, &>> and >&word, 2>&1, 2>&-, >&2 and 1>&2. Match bash, sh and python3 by path
@@ -322,7 +324,7 @@ def _push_ast_children(
     """Push child AST dicts with branch-local exemptions and descriptor targets."""
     saved_or = node.get("Op") == "||" and _is_status_assign(node["Y"], budget)
     for key, val in node.items():
-        if key == "Hdoc":
+        if key == "Redirs":
             continue
         child_exempt = exempt or key == "Cond" or saved_or
         child_flow = _child_flow(node, key, flow)
@@ -330,6 +332,22 @@ def _push_ast_children(
             stack.append((val, child_exempt, child_flow))
         elif isinstance(val, list):
             stack.extend((item, child_exempt, child_flow) for item in reversed(val))
+
+
+def _push_redirects(
+    node: dict[str, Any],
+    exempt: bool,
+    flow: _Flow,
+    stack: list[tuple[dict[str, Any], bool, _Flow]],
+    budget: _Budget,
+) -> None:
+    """Push each redirect with the targets left by the redirects before it."""
+    redirs = node.get("Redirs", ())
+    # The implied 2>&1 of |& runs only after every explicit redirect.
+    before = flow._replace(pipe_stderr=False)
+    for idx, redir in enumerate(redirs[: MAX_AST_NODES + 1]):
+        earlier = {**node, "Redirs": redirs[:idx]}
+        stack.append((redir, exempt, _stdout_redirect(earlier, before, budget)))
 
 
 def scan_tree(path: str, tree: dict[str, Any]) -> list[Finding]:
@@ -343,6 +361,7 @@ def scan_tree(path: str, tree: dict[str, Any]) -> list[Finding]:
         budget.step()
         node, exempt, flow = stack.pop()
         exempt = exempt or bool(node.get("Negated"))
+        _push_redirects(node, exempt, flow, stack, budget)
         cmd = node.get("Cmd")
         if cmd and not exempt:
             redirected = _stdout_redirect(node, flow, budget)
