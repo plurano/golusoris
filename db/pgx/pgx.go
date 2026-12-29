@@ -49,6 +49,7 @@ import (
 
 	"github.com/golusoris/golusoris/core/clock"
 	"github.com/golusoris/golusoris/core/config"
+	"github.com/golusoris/golusoris/core/retry"
 	"github.com/golusoris/golusoris/core/validate"
 )
 
@@ -330,35 +331,45 @@ func Retry(ctx context.Context, opts Options, logger *slog.Logger, clk clock.Clo
 	}
 	ctx, cancel := context.WithTimeout(ctx, opts.connectBudget())
 	defer cancel()
-	delay := opts.Retry.Initial
 	var lastErr error
-	for attempt := 1; attempt <= opts.Retry.Attempts; attempt++ {
-		attemptCtx, attemptCancel := context.WithTimeout(ctx, opts.ConnectTimeout)
-		err := connect(attemptCtx)
-		attemptCancel()
-		if err == nil {
-			logger.InfoContext(ctx, "db/pgx: connected", slog.Int("attempt", attempt))
-			return nil
-		}
-		lastErr = err
-		if attempt == opts.Retry.Attempts {
-			break
-		}
-		logger.WarnContext(
-			ctx, "db/pgx: connect failed, will retry",
-			slog.Int("attempt", attempt),
-			slog.Int("max_attempts", opts.Retry.Attempts),
-			slog.Duration("next_delay", delay),
-			slog.String("error", err.Error()),
-		)
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("db/pgx: connect canceled: %w", ctx.Err())
-		case <-clk.After(delay):
-		}
-		delay = nextRetryDelay(delay, opts.Retry.Max)
+	attempts := 0
+	attempt := func(runCtx context.Context) error {
+		attempts++
+		attemptCtx, attemptCancel := context.WithTimeout(runCtx, opts.ConnectTimeout)
+		defer attemptCancel()
+		lastErr = connect(attemptCtx)
+		return lastErr
 	}
-	return fmt.Errorf("db/pgx: connect failed after %d attempts: %w", opts.Retry.Attempts, lastErr)
+	err := retry.Do(ctx, attempt, retryPolicy(ctx, opts.Retry, logger), clk)
+	switch {
+	case err == nil:
+		logger.InfoContext(ctx, "db/pgx: connected", slog.Int("attempt", attempts))
+		return nil
+	case attempts == opts.Retry.Attempts: // connect itself can wrap retry.ErrExhausted.
+		return fmt.Errorf("db/pgx: connect failed after %d attempts: %w", opts.Retry.Attempts, lastErr)
+	case ctx.Err() != nil:
+		return fmt.Errorf("db/pgx: connect canceled: %w", ctx.Err())
+	}
+	return fmt.Errorf("db/pgx: connect retry: %w", err)
+}
+
+// retryPolicy doubles the delay up to Max without jitter and logs each retry.
+func retryPolicy(ctx context.Context, opts RetryOptions, logger *slog.Logger) retry.Policy {
+	return retry.Policy{
+		Initial:     opts.Initial,
+		Max:         opts.Max,
+		Multiplier:  2,
+		MaxAttempts: opts.Attempts,
+		OnRetry: func(attempt int, err error, delay time.Duration) {
+			logger.WarnContext(
+				ctx, "db/pgx: connect failed, will retry",
+				slog.Int("attempt", attempt),
+				slog.Int("max_attempts", opts.Attempts),
+				slog.Duration("next_delay", delay),
+				slog.String("error", err.Error()),
+			)
+		},
+	}
 }
 
 func validateRetryInputs(opts Options, logger *slog.Logger, clk clock.Clock, connect func(context.Context) error) error {
@@ -386,13 +397,6 @@ func (o Options) connectBudget() time.Duration {
 		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(o.Retry.Attempts) * perAttempt
-}
-
-func nextRetryDelay(delay, maximum time.Duration) time.Duration {
-	if delay >= maximum || delay > maximum/2 {
-		return maximum
-	}
-	return delay * 2
 }
 
 // Module provides a [*pgxpool.Pool] built from config.Config["db"], with
