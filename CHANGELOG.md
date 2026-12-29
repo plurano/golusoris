@@ -15,6 +15,15 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.23.2](https://github.com/plurano/golusoris/compare/v0.23.1...v0.23.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **ci:** accept padded Content-Length and link the contributor guides ([#1781](https://github.com/plurano/golusoris/issues/1781)) ([48dd61f](https://github.com/plurano/golusoris/commit/48dd61f989652204e9aeda1c87b7aeda6553b70b))
+* **ci:** scope portability builds to the full merge group ([#1785](https://github.com/plurano/golusoris/issues/1785)) ([fbb5580](https://github.com/plurano/golusoris/commit/fbb5580344e241a3b66c51268e89774b4eebda9c))
+* **deps:** point the old module paths at their new home ([#1787](https://github.com/plurano/golusoris/issues/1787)) ([97964c8](https://github.com/plurano/golusoris/commit/97964c83181c5698f1dc2ad8969f954a96772ddf))
+
 ## [0.23.1](https://github.com/plurano/golusoris/compare/v0.23.0...v0.23.1) (2026-12-27)
 
 
