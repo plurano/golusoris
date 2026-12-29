@@ -285,10 +285,12 @@ check_go_cache_writer_contract() {
 		cat <<'PY'
 
 action = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
-if "        cache-dependency-path: '**/go.sum'" not in action.splitlines():
+keys = [line for line in action.splitlines() if line.startswith("        key: ")]
+if not keys or any("hashFiles('**/go.sum')" not in line for line in keys):
     raise SystemExit("setup-go composite does not use the all-module key")
-if "        cache: ${{ inputs.cache }}" not in action.splitlines():
-    raise SystemExit("setup-go composite does not forward the cache input")
+for ref_test in ("github.ref == 'refs/heads/main'", "github.ref != 'refs/heads/main'"):
+    if f"      if: inputs.cache == 'true' && {ref_test}" not in action.splitlines():
+        raise SystemExit("setup-go composite does not forward the cache input")
 default = re.search(r"(?m)^    default: '(true|false)'$", action)
 if default is None:
     raise SystemExit("setup-go composite lacks a cache default")
@@ -752,12 +754,12 @@ expect_failure_matching 'cache reader lint does not depend on build' \
 
 cache_action="$repo_root/.github/actions/setup-go/action.yml"
 cache_key_negative="$suite_root/setup-go-cache-key-drift.yml"
-sed '/cache-dependency-path:/d' "$cache_action" >"$cache_key_negative"
+sed "s|hashFiles('\*\*/go.sum')|hashFiles('go.sum')|" "$cache_action" >"$cache_key_negative"
 expect_failure_matching 'setup-go composite does not use the all-module key' \
 	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_key_negative"
 
 cache_input_negative="$suite_root/setup-go-cache-input-drift.yml"
-sed 's/cache: ${{ inputs.cache }}/cache: true/' "$cache_action" >"$cache_input_negative"
+sed "s/inputs.cache == 'true'/true/" "$cache_action" >"$cache_input_negative"
 expect_failure_matching 'setup-go composite does not forward the cache input' \
 	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_input_negative"
 
