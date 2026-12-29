@@ -19,8 +19,9 @@ assignment. Outside its reach: shell functions, eval, exec, command, coproc, oth
 programs, command words from a variable or with a $'...' escape (for calls without env), a
 process substitution that drops its input, a target that reaches /dev/null through a
 variable or another spelling such as /dev/stderr, a call behind time inside a redirected
-construct (block, subshell or if), and a block or subshell whose fd 2 alone goes to
-/dev/null around a call that writes to it.
+construct (block, subshell or if), and a call that copies stdout to fd 2 either inside a
+block or subshell whose fd 2 alone goes to /dev/null, or on the left of a pipe inside any
+construct whose fd 2 goes to /dev/null, as in { bash a >&2 | cat; } &>/dev/null.
 """
 
 from __future__ import annotations
