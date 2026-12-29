@@ -169,16 +169,20 @@ def _classify_redir(redir: dict[str, Any], budget: _Budget) -> str:
 
 def _stdout_redirect(redirs: list[dict[str, Any]], budget: _Budget) -> str | bool | None:
     """Return a finding message if refused, False if stdout goes to a file, or None."""
-    tags: set[str] = set()
+    stdout: str | bool | None = None
+    fd2_null = False
     for redir in redirs[: MAX_AST_NODES + 1]:
         budget.step()
         tag = _classify_redir(redir, budget)
         if tag in REFUSED_MESSAGES:
             return tag
-        tags.add(tag)
-    if "copy_fd2" in tags:
-        return FINDING_MESSAGE if "fd2_null" in tags else None  # an outer redirect may own fd 2
-    return False if "elsewhere" in tags else None
+        fd2_null = fd2_null or tag == "fd2_null"
+        # The shell applies redirections left to right: the last one naming stdout wins.
+        if tag == "elsewhere":
+            stdout = False
+        elif tag == "copy_fd2":
+            stdout = FINDING_MESSAGE if fd2_null else None  # an outer redirect may own fd 2
+    return stdout
 
 
 def _command_name(exact: str | None) -> str:
