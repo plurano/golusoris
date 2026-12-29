@@ -22,6 +22,19 @@ expect_failure() {
 	fi
 }
 
+# Captured output stays hidden until non-zero exit so passing checks stay quiet without losing diagnostics.
+expect_success() {
+	local output="" status=0
+	output="$("$@" 2>&1)" || status=$?
+	if (( status != 0 )); then
+		printf 'expected success, got exit %d: %s\n' "$status" "$*" >&2
+		if [[ -n "$output" ]]; then
+			printf '%s\n' "$output" >&2
+		fi
+		return 1
+	fi
+}
+
 # Callers with extra output checks read it without re-running the command.
 policy_failure_output=""
 

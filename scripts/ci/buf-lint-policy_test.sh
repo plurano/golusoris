@@ -7,6 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
+# shellcheck source=scripts/ci/lib/policy-test.sh
+source "$repo_root/scripts/ci/lib/policy-test.sh"
 suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-buf-policy.XXXXXX")"
 readonly suite_root
 trap 'rm -rf "$suite_root"' EXIT
@@ -45,7 +47,7 @@ new_fixture() {
 }
 
 clean="$(new_fixture clean)"
-BUF_SCAN_ROOT="$clean" bash "$gate" >/dev/null
+BUF_SCAN_ROOT="$clean" expect_success bash "$gate"
 
 lint="$(new_fixture lint)"
 printf '%s\n' 'enum Planted {' '  ZERO = 0;' '}' >>"$lint/$module/externalscaler.proto"
