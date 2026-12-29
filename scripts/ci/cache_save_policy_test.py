@@ -17,6 +17,7 @@ import unittest
 from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 import workflow_aliases
 
@@ -79,14 +80,25 @@ ALLOWED = {
 }
 
 
+class Source(NamedTuple):
+    """Keep the action type and steps from the same YAML parse."""
+
+    composite: bool
+    steps: list[dict[str, str]]
+
+
 @cache
-def read_steps(text: str) -> list[dict[str, str]]:
-    """Group decoded scalars by step, with YAML aliases resolved at their use sites."""
+def read_source(text: str) -> Source:
+    """Read the action type and group steps with aliases resolved at their use sites."""
+    composite = False
     steps = {}
     for item in workflow_aliases.scalars(text.removesuffix("\n").split("\n")):
         if item["key"]:
             continue
         match item["path"]:
+            case ["runs", "using"]:
+                composite = item["text"] == "composite"
+                continue
             case ["jobs", job, "steps", index, *fields]:
                 pass
             case ["runs", "steps", index, *fields]:
@@ -96,12 +108,23 @@ def read_steps(text: str) -> list[dict[str, str]]:
         step = steps.setdefault((job, index), {"job": job, "index": index})
         match fields:
             case ["uses"]:
-                step["action"] = item["text"].strip().partition("@")[0].lower()
+                name = item["text"].strip()
+                step["action"] = name if name.startswith(".") else name.partition("@")[0].lower()
             case [field] if field in {"if", "id", "run", "shell"}:
                 step[field] = item["text"]
             case ["with", field]:
                 step[f"with.{field.lower()}"] = item["text"]
-    return list(steps.values())
+    return Source(composite, list(steps.values()))
+
+
+def checked_local_action(action: str, files: dict[str, str]) -> bool:
+    """Require a composite manifest in the inventory using its exact directory spelling."""
+    directory = action.rstrip("/").removeprefix("./.github/")
+    for manifest in ("action.yml", "action.yaml"):
+        file = f"{directory}/{manifest}"
+        if file in files:
+            return read_source(files[file]).composite
+    return False
 
 
 def writer_path(step: dict[str, str]) -> str | None:
@@ -165,15 +188,17 @@ def violations(files: dict[str, str]) -> list[str]:
     unused_no_cache = NO_CACHE.copy()
     pairs = {ACTION: [], CI: []}
     for file, text in files.items():
-        for step in read_steps(text):
-            unused_no_cache.discard(step.get("action", ""))
+        for step in read_source(text).steps:
+            action = step.get("action", "")
+            if action.startswith(".") and not checked_local_action(action, files):
+                found.append(f"{file}: {step['job']}: local action {action} is not checked")
+            unused_no_cache.discard(action)
             if paired_step(file, step):
                 pairs[file].append(step)
                 continue
             path = writer_path(step)
             if path is None:
                 continue
-            action = step["action"]
             row = (file, action, path)
             if row in ALLOWED:
                 unused.discard(row)
@@ -181,7 +206,7 @@ def violations(files: dict[str, str]) -> list[str]:
                 found.append(f"{file}: {step['job']}: unlisted {action} writer")
     found.extend(f"{file}: stale {action} exception for {path}" for file, action, path in sorted(unused))
     found.extend(f"stale NO_CACHE entry for {action}" for action in sorted(unused_no_cache))
-    found.extend(check_go(read_steps(files[ACTION]), pairs[ACTION]))
+    found.extend(check_go(read_source(files[ACTION]).steps, pairs[ACTION]))
     found.extend(check_pair(pairs[CI], "testcontainers", IMAGE_SAVE, IMAGE_RESTORE))
     return found
 
@@ -293,6 +318,34 @@ class CacheSavePolicyTest(unittest.TestCase):
         """A new action may save a cache without any inputs."""
         job = "  extra:\n    steps:\n      - uses: actions/unknown@v1\n"
         self.plant(CI, "\njobs:\n", "\njobs:\n" + job, f"{CI}: extra: unlisted actions/unknown writer")
+
+    def test_unchecked_local_actions(self) -> None:
+        """Report each unchecked local step at its workflow or composite call site."""
+        file = "workflows/labeler.yml"
+        for action in (
+            "./tools/x", "./.github/actions/../../tools/x", "./.github/actions/missing", "./",
+            "./.github/actions/Setup-Go", "./.github/actions/setup-go@other",
+        ):
+            message = f"{file}: label: local action {action} is not checked"
+            self.plant(file, "    steps:\n", f"    steps:\n      - uses: {action}\n", message)
+        self.plant(
+            APT, "  steps:\n", "  steps:\n    - uses: ./tools/x\n",
+            f"{APT}: runs: local action ./tools/x is not checked",
+        )
+
+    def test_local_action_lookup(self) -> None:
+        """Match exact directory names and both manifest extensions, allowing trailing slashes."""
+        file = "workflows/extra.yml"
+        workflow = "jobs:\n  extra:\n    steps:\n      - uses: ./.github/actions/setup-go/\n"
+        workflow += "      - uses: ./.github/actions/MixedCase\n"
+        manifest = "actions/MixedCase/action.yaml"
+        composite = "runs:\n  using: composite\n  steps:\n    - run: echo ok\n      shell: bash\n"
+        files = self.files | {file: workflow, manifest: composite}
+        self.assertEqual(violations(files), [])
+        self.assertEqual(
+            violations(files | {manifest: "runs: {using: node24, main: index.js}\n"}),
+            [f"{file}: extra: local action ./.github/actions/MixedCase is not checked"],
+        )
 
     def test_stale_no_cache(self) -> None:
         """Retire a non-writer exemption when its last use disappears."""
