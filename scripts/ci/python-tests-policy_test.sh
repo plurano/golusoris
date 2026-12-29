@@ -76,6 +76,7 @@ write_suite "$clean_root/scripts/ci/docstring_coverage_policy_test.py" 'self.ass
 write_suite "$clean_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$clean_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
+write_suite "$clean_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 git -C "$clean_root" add .
 expect_success bash "$clean_root/scripts/ci/python-tests.sh" --root "$clean_root"
 
@@ -96,6 +97,7 @@ write_suite "$failure_root/scripts/ci/docstring_coverage_policy_test.py" 'self.a
 write_suite "$failure_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$failure_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
+write_suite "$failure_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 git -C "$failure_root" add .
 expect_failure 'FAILED' bash "$failure_root/scripts/ci/python-tests.sh" --root "$failure_root"
 
@@ -123,6 +125,7 @@ write_suite "$empty_root/scripts/ci/docstring_coverage_policy_test.py" 'self.ass
 write_suite "$empty_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$empty_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
+write_suite "$empty_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 git -C "$empty_root" add .
 expect_failure 'NO TESTS RAN' bash "$empty_root/scripts/ci/python-tests.sh" --root "$empty_root"
 
@@ -144,6 +147,7 @@ write_suite "$symlink_root/scripts/ci/docstring_coverage_policy_test.py" 'self.a
 write_suite "$symlink_root/scripts/ci/discarded_stdout_policy_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/docker_mirror_order_test.py" 'self.assertTrue(True)'
 write_suite "$symlink_root/scripts/ci/bash32_compat_test.py" 'self.assertTrue(True)'
+write_suite "$symlink_root/scripts/ci/download_retry_test.py" 'self.assertTrue(True)'
 git -C "$symlink_root" add .
 expect_failure 'Python tests refuse symlink input' \
 	bash "$symlink_root/scripts/ci/python-tests.sh" --root "$symlink_root"
@@ -164,6 +168,7 @@ required_suites=(
 	'scripts/ci/discarded_stdout_policy_test.py'
 	'scripts/ci/docker_mirror_order_test.py'
 	'scripts/ci/bash32_compat_test.py'
+	'scripts/ci/download_retry_test.py'
 	'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
 )
 

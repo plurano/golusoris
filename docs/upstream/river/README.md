@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# riverqueue/river — v0.49.0 snapshot
+# riverqueue/river — v0.51.3 snapshot
 
-Pinned: **v0.49.0**
-Source: [tagged source](https://github.com/riverqueue/river/tree/v0.49.0)
+Pinned: **v0.51.3**
+Source: [tagged source](https://github.com/riverqueue/river/tree/v0.51.3)
 
 ## Key API surface
 
@@ -139,5 +139,5 @@ driver := riverpgxv5.New(pool)
 
 ## Links
 
-- [Changelog](https://github.com/riverqueue/river/blob/v0.49.0/CHANGELOG.md)
+- [Changelog](https://github.com/riverqueue/river/blob/v0.51.3/CHANGELOG.md)
 - [River documentation](https://riverqueue.com/docs)

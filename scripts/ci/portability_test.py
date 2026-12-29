@@ -28,6 +28,7 @@ from unittest import TestCase, main, mock, skipUnless
 import pact_ffi
 import portability
 import workflow_aliases
+from http_response_fakes import http_response
 
 ROOT = Path(__file__).resolve().parents[2]
 UNSAFE_TMPDIR = "/tmp"  # noqa: S108 - fallback selection input, never written. # nosec B108
@@ -97,7 +98,7 @@ def _transient_retry_responses(compressed: bytes) -> list[object]:
     return [
         TimeoutError("first timeout"),
         TimeoutError("second timeout"),
-        io.BytesIO(compressed),
+        http_response(compressed),
     ]
 
 
@@ -728,6 +729,7 @@ class PortabilityDriverTest(TestCase):
             '"CGO_LDFLAGS=-L$pactDir -lpact_ffi"',
             "python -B scripts/ci/portability_test.py",
             "run: bash scripts/ci/release-depth-evidence_test.sh",
+            "run: bash scripts/ci/publish-core-release_test.sh",
             "uses: ./.github/actions/install-cgo-libs",
             "python -B scripts/ci/portability.py",
             "first hosted green",
@@ -1079,7 +1081,7 @@ class PactFFIInstallerTests(TestCase):
             mock.patch.object(pact_ffi.platform, "system", return_value="Linux"),
             mock.patch.object(pact_ffi, "select_asset", return_value=asset),
             mock.patch.object(
-                pact_ffi.urllib.request, "urlopen", return_value=io.BytesIO(payload)
+                pact_ffi.urllib.request, "urlopen", return_value=http_response(payload)
             ) as urlopen,
         ):
             library = pact_ffi.install(
@@ -1221,7 +1223,7 @@ class PactFFIInstallerTests(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls, sleeps, _stderr, outcome = self._retry_download(
-                [io.BytesIO(b"wrong bytes")], directory=root
+                [http_response(b"wrong bytes")], directory=root
             )
             self.assertIsInstance(outcome, pact_ffi.InstallError)
             self.assertRegex(str(outcome), "digest mismatch")
@@ -1266,7 +1268,7 @@ class PactFFIInstallerTests(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls, sleeps, _stderr, outcome = self._retry_download(
-                [http_error, io.BytesIO(compressed)], directory=root, asset=asset
+                [http_error, http_response(compressed)], directory=root, asset=asset
             )
             self.assertIsInstance(outcome, Path)
             self.assertTrue(outcome.is_file())
@@ -1285,7 +1287,7 @@ class PactFFIInstallerTests(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls, sleeps, _stderr, outcome = self._retry_download(
-                [ConnectionResetError("connection reset"), io.BytesIO(compressed)],
+                [ConnectionResetError("connection reset"), http_response(compressed)],
                 directory=root,
                 asset=asset,
             )
@@ -1552,7 +1554,7 @@ class PactFFIInstallerTests(TestCase):
             root = Path(directory)
             with (
                 mock.patch.object(
-                    pact_ffi.urllib.request, "urlopen", return_value=io.BytesIO(compressed)
+                    pact_ffi.urllib.request, "urlopen", return_value=http_response(compressed)
                 ),
                 mock.patch.object(pact_ffi.os, "replace", side_effect=OSError("replace denied")),
                 mock.patch.object(Path, "unlink", side_effect=OSError("unlink denied")),
@@ -1851,7 +1853,7 @@ class PactFFIInstallerTests(TestCase):
                 mock.patch.object(
                     pact_ffi.urllib.request,
                     "urlopen",
-                    return_value=io.BytesIO(b"payload"),
+                    return_value=http_response(b"payload"),
                 ),
                 self.assertRaisesRegex(pact_ffi.InstallError, "injected close failure"),
             ):
