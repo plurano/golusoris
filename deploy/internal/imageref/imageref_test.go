@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/deploy/internal/imageref"
+	"github.com/plurano/golusoris/deploy/internal/imageref"
 )
 
 func TestValidateImmutableSHA256(t *testing.T) {

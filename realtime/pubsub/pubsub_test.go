@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/golusoris/realtime/pubsub"
+	"github.com/plurano/golusoris/realtime/pubsub"
 )
 
 func TestPublishSubscribe(t *testing.T) {

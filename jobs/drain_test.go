@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/jobs"
+	"github.com/plurano/golusoris/jobs"
 )
 
 // fakeStopper records drain calls; blockSoft/blockHard wait for ctx expiry.

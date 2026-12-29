@@ -14,9 +14,9 @@ import (
 	"github.com/riverqueue/river"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/jobs"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/jobs"
 )
 
 // Options tunes the fleet recipe.

@@ -28,7 +28,7 @@ only non-test package. Reproduce full view with
 
   ```console
   $ go mod graph | grep invopop
-  github.com/golusoris/golusoris github.com/invopop/jsonschema@v0.14.0
+  github.com/plurano/golusoris github.com/invopop/jsonschema@v0.14.0
   github.com/invopop/jsonschema@v0.14.0 github.com/pb33f/ordered-map/v2@v2.3.1
   github.com/invopop/jsonschema@v0.14.0 github.com/stretchr/testify@v1.11.1
   github.com/invopop/jsonschema@v0.14.0 github.com/bahlo/generic-list-go@v0.2.0

@@ -35,7 +35,7 @@ import (
 
 	pionwebrtc "github.com/pion/webrtc/v4"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // DefaultMaxBodyBytes caps incoming SDP offers. Real offers are

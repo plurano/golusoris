@@ -27,8 +27,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/golusoris/golusoris/internal/fileuri"
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/internal/fileuri"
+	"github.com/plurano/golusoris/storage"
 )
 
 const (

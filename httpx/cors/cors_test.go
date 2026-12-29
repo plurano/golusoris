@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/httpx/cors"
+	"github.com/plurano/golusoris/httpx/cors"
 )
 
 func TestPreflightAllowsConfiguredOrigin(t *testing.T) {

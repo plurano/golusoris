@@ -12,8 +12,8 @@ import (
 	"go.uber.org/fx"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/k8s/podinfo"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/k8s/podinfo"
 )
 
 // Source discovers the node's devices; [Module] calls it once on start,

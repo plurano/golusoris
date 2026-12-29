@@ -14,9 +14,9 @@ import (
 	"github.com/redis/rueidis"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // ReadinessCheckName names the check that [ReadinessModule] registers.

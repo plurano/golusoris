@@ -40,8 +40,8 @@ import (
 	"github.com/twmb/franz-go/pkg/sasl/scram"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/tlsx"
 )
 
 // SASL mechanism names accepted by SASLConfig.Mechanism, case-insensitively.

@@ -16,10 +16,10 @@ import (
 	"go.uber.org/fx/fxtest"
 	"google.golang.org/grpc"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/idempotency"
-	"github.com/golusoris/golusoris/idempotency/internal/storetest"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/idempotency"
+	"github.com/plurano/golusoris/idempotency/internal/storetest"
 )
 
 // newConfig loads an idempotency YAML block the way apps configure it.

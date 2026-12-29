@@ -24,8 +24,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jonboulle/clockwork"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Algorithm is a re-export of the signing method type for callers that

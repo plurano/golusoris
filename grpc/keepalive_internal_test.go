@@ -14,7 +14,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestLoadConfig_envReachesKeepaliveGrace(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/golusoris/golusoris/search"
+	"github.com/plurano/golusoris/search"
 )
 
 func TestValidFilterField(t *testing.T) {

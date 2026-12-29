@@ -35,9 +35,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/ai/llm"
-	gerr "github.com/golusoris/golusoris/core/errors"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/ai/llm"
+	gerr "github.com/plurano/golusoris/core/errors"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 // DefaultBaseURL is Ollama's default local endpoint.

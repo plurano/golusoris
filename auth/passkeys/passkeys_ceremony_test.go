@@ -20,7 +20,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/passkeys"
+	"github.com/plurano/golusoris/auth/passkeys"
 )
 
 type ceremonyUser struct {

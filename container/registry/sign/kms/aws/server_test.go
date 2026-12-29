@@ -18,8 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/aws"
-	"github.com/golusoris/golusoris/container/registry/sign/kms/aws/internal/localstackdev"
+	"github.com/plurano/golusoris/container/registry/sign/kms/aws"
+	"github.com/plurano/golusoris/container/registry/sign/kms/aws/internal/localstackdev"
 )
 
 var serverKeySpecs = []types.KeySpec{

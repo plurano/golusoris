@@ -15,11 +15,11 @@ import (
 	"github.com/redis/rueidis"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/singleflight"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/realtime/pubsub"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/singleflight"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/realtime/pubsub"
 )
 
 // L2 backends selectable by cache.twotier.l2.

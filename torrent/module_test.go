@@ -13,9 +13,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/testutil/configfile"
-	"github.com/golusoris/golusoris/torrent"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/torrent"
 )
 
 // bootClient boots the torrent Module against cfg and returns the Client. The

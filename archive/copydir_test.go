@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/archive"
+	"github.com/plurano/golusoris/archive"
 )
 
 // writeFile creates rel under root (creating parent dirs) with the given body

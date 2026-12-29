@@ -25,7 +25,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // Handler returns the standard Prometheus /metrics handler reading from

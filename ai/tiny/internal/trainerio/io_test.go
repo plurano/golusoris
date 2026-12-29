@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/internal/fileuri"
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/internal/fileuri"
+	"github.com/plurano/golusoris/storage"
 )
 
 func TestCappedLogRetainsBoundAndReportsFullWrites(t *testing.T) {

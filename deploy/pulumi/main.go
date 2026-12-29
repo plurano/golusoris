@@ -23,7 +23,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi/config"
 
-	"github.com/golusoris/golusoris/deploy/internal/imageref"
+	"github.com/plurano/golusoris/deploy/internal/imageref"
 )
 
 // stackConfig is the resolved, typed view of the Pulumi stack config.

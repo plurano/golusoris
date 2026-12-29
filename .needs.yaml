@@ -1,12 +1,12 @@
 version: 1
-repository: github.com/golusoris/golusoris
+repository: github.com/plurano/golusoris
 language: go
 languages:
     - go
     - typescript
     - svelte
 go_version: 1.27.5
-framework: github.com/golusoris/golusoris
+framework: github.com/plurano/golusoris
 builder_kits:
     - golusoris/golusoris
     - golusoris/goenvoy
@@ -230,64 +230,64 @@ dependencies:
       ecosystem: go
       capability: clikit.tui
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/clikit/tui
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/clikit/tui for clikit.tui
+      framework_replacement: github.com/plurano/golusoris/clikit/tui
+      notes: capabilities.yaml declares github.com/plurano/golusoris/clikit/tui for clikit.tui
     - package: cloud.google.com/go/pubsub/v2
       version: v2.7.0
       language: go
       ecosystem: go
       capability: pubsub.gcp
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/pubsub/gcp
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/pubsub/gcp for pubsub.gcp
+      framework_replacement: github.com/plurano/golusoris/pubsub/gcp
+      notes: capabilities.yaml declares github.com/plurano/golusoris/pubsub/gcp for pubsub.gcp
     - package: code.dny.dev/ssrf
       version: v0.3.0
       language: go
       ecosystem: go
       capability: storage.safety
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage/safety
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage/safety for storage.safety
+      framework_replacement: github.com/plurano/golusoris/storage/safety
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage/safety for storage.safety
     - package: filippo.io/csrf
       version: v0.2.1
       language: go
       ecosystem: go
       capability: http.csrf
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/csrf
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/csrf for http.csrf
+      framework_replacement: github.com/plurano/golusoris/httpx/csrf
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/csrf for http.csrf
     - package: github.com/99designs/gqlgen
       version: v0.17.95
       language: go
       ecosystem: go
       capability: graphql.server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/graphql
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/graphql for graphql.server
+      framework_replacement: github.com/plurano/golusoris/graphql
+      notes: capabilities.yaml declares github.com/plurano/golusoris/graphql for graphql.server
     - package: github.com/CAFxX/httpcompression
       version: v0.0.9
       language: go
       ecosystem: go
       capability: http.middleware
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/middleware
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/middleware for http.middleware
+      framework_replacement: github.com/plurano/golusoris/httpx/middleware
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/middleware for http.middleware
     - package: github.com/ClickHouse/clickhouse-go/v2
       version: v2.49.0
       language: go
       ecosystem: go
       capability: db.clickhouse
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/clickhouse
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/clickhouse for db.clickhouse
+      framework_replacement: github.com/plurano/golusoris/db/clickhouse
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/clickhouse for db.clickhouse
     - package: github.com/Khan/genqlient
       version: v0.8.1
       language: go
       ecosystem: go
       capability: graphql.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/graphql/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/graphql/client for graphql.client
+      framework_replacement: github.com/plurano/golusoris/graphql/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/graphql/client for graphql.client
     - package: github.com/Masterminds/semver/v3
       version: v3.5.0
       language: go
@@ -301,168 +301,168 @@ dependencies:
       ecosystem: go
       capability: notify.webpush
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/notify/webpush
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/notify/webpush for notify.webpush
+      framework_replacement: github.com/plurano/golusoris/notify/webpush
+      notes: capabilities.yaml declares github.com/plurano/golusoris/notify/webpush for notify.webpush
     - package: github.com/autobrr/go-qbittorrent
       version: v1.19.0
       language: go
       ecosystem: go
       capability: media.torrent
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/torrent
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/torrent for media.torrent
+      framework_replacement: github.com/plurano/golusoris/torrent
+      notes: capabilities.yaml declares github.com/plurano/golusoris/torrent for media.torrent
     - package: github.com/autobrr/go-rtorrent
       version: v1.13.0
       language: go
       ecosystem: go
       capability: media.torrent
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/torrent
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/torrent for media.torrent
+      framework_replacement: github.com/plurano/golusoris/torrent
+      notes: capabilities.yaml declares github.com/plurano/golusoris/torrent for media.torrent
     - package: github.com/aws/aws-sdk-go-v2
       version: v1.47.3
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/aws/aws-sdk-go-v2/config
       version: v1.33.9
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/aws/aws-sdk-go-v2/credentials
       version: v1.20.9
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager
       version: v0.4.16
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/aws/aws-sdk-go-v2/service/s3
       version: v1.114.3
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/aws/aws-sdk-go-v2/service/sts
       version: v1.51.4
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/aws/smithy-go
       version: v1.28.5
       language: go
       ecosystem: go
       capability: storage.bucket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage for storage.bucket
+      framework_replacement: github.com/plurano/golusoris/storage
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage for storage.bucket
     - package: github.com/baruwa-enterprise/clamd
       version: v1.0.1
       language: go
       ecosystem: go
       capability: storage.malware_scan
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage/scan
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage/scan for storage.malware_scan
+      framework_replacement: github.com/plurano/golusoris/storage/scan
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage/scan for storage.malware_scan
     - package: github.com/benbjohnson/hashfs
       version: v0.2.2
       language: go
       ecosystem: go
       capability: http.static_hashed
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/static/hashfs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/static/hashfs for http.static_hashed
+      framework_replacement: github.com/plurano/golusoris/httpx/static/hashfs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/static/hashfs for http.static_hashed
     - package: github.com/bmaupin/go-epub
       version: v1.1.0
       language: go
       ecosystem: go
       capability: docs.epub
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/docs/epub
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/docs/epub for docs.epub
+      framework_replacement: github.com/plurano/golusoris/docs/epub
+      notes: capabilities.yaml declares github.com/plurano/golusoris/docs/epub for docs.epub
     - package: github.com/brianvoe/gofakeit/v7
       version: v7.18.0
       language: go
       ecosystem: go
       capability: test.factory
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/factory
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/factory for test.factory
+      framework_replacement: github.com/plurano/golusoris/testutil/factory
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/factory for test.factory
     - package: github.com/caddyserver/certmagic
       version: v0.25.6
       language: go
       ecosystem: go
       capability: http.autotls_certmagic
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/autotls/certmagic
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/autotls/certmagic for http.autotls_certmagic
+      framework_replacement: github.com/plurano/golusoris/httpx/autotls/certmagic
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/autotls/certmagic for http.autotls_certmagic
     - package: github.com/casbin/casbin/v3
       version: v3.11.0
       language: go
       ecosystem: go
       capability: authz.casbin
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/authz
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/authz for authz.casbin
+      framework_replacement: github.com/plurano/golusoris/authz
+      notes: capabilities.yaml declares github.com/plurano/golusoris/authz for authz.casbin
     - package: github.com/cespare/xxhash/v2
       version: v2.3.0
       language: go
       ecosystem: go
       capability: crypto.hash
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/hash
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/hash for crypto.hash
+      framework_replacement: github.com/plurano/golusoris/hash
+      notes: capabilities.yaml declares github.com/plurano/golusoris/hash for crypto.hash
     - package: github.com/cilium/ebpf
       version: v0.22.0
       language: go
       ecosystem: go
       capability: kernel.ebpf
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/ebpf
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/ebpf for kernel.ebpf
+      framework_replacement: github.com/plurano/golusoris/ebpf
+      notes: capabilities.yaml declares github.com/plurano/golusoris/ebpf for kernel.ebpf
     - package: github.com/coder/websocket
       version: v1.8.15
       language: go
       ecosystem: go
       capability: http.websocket
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/ws
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/ws for http.websocket
+      framework_replacement: github.com/plurano/golusoris/httpx/ws
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/ws for http.websocket
     - package: github.com/coreos/go-oidc/v3
       version: v3.21.0
       language: go
       ecosystem: go
       capability: auth.oidc
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/auth/oidc
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/auth/oidc for auth.oidc
+      framework_replacement: github.com/plurano/golusoris/auth/oidc
+      notes: capabilities.yaml declares github.com/plurano/golusoris/auth/oidc for auth.oidc
     - package: github.com/emersion/go-smtp
       version: v0.25.0
       language: go
       ecosystem: go
       capability: net.smtp_server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/net/smtpserver
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/net/smtpserver for net.smtp_server
+      framework_replacement: github.com/plurano/golusoris/net/smtpserver
+      notes: capabilities.yaml declares github.com/plurano/golusoris/net/smtpserver for net.smtp_server
     - package: github.com/felixge/httpsnoop
       version: v1.1.0
       language: go
@@ -476,8 +476,8 @@ dependencies:
       ecosystem: go
       capability: fs.watch
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/fs/watch
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/fs/watch for fs.watch
+      framework_replacement: github.com/plurano/golusoris/fs/watch
+      notes: capabilities.yaml declares github.com/plurano/golusoris/fs/watch for fs.watch
     - package: github.com/fxamacker/cbor/v2
       version: v2.9.6
       language: go
@@ -491,72 +491,72 @@ dependencies:
       ecosystem: go
       capability: http.openapi
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/apidocs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/apidocs for http.openapi
+      framework_replacement: github.com/plurano/golusoris/apidocs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/apidocs for http.openapi
     - package: github.com/getsentry/sentry-go
       version: v0.50.0
       language: go
       ecosystem: go
       capability: telemetry.sentry
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/observability/sentry
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/observability/sentry for telemetry.sentry
+      framework_replacement: github.com/plurano/golusoris/observability/sentry
+      notes: capabilities.yaml declares github.com/plurano/golusoris/observability/sentry for telemetry.sentry
     - package: github.com/gkampitakis/go-snaps
       version: v0.5.23
       language: go
       ecosystem: go
       capability: test.snapshot
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/snapshot
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/snapshot for test.snapshot
+      framework_replacement: github.com/plurano/golusoris/testutil/snapshot
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/snapshot for test.snapshot
     - package: github.com/go-chi/chi/v5
       version: v5.5.0
       language: go
       ecosystem: go
       capability: http.router
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/router
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/router for http.router
+      framework_replacement: github.com/plurano/golusoris/httpx/router
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/router for http.router
     - package: github.com/go-logr/logr
       version: v1.4.4
       language: go
       ecosystem: go
       capability: k8s.operator
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/operator
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/operator for k8s.operator
+      framework_replacement: github.com/plurano/golusoris/k8s/operator
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/operator for k8s.operator
     - package: github.com/go-playground/form/v4
       version: v4.5.0
       language: go
       ecosystem: go
       capability: http.form
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/form
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/form for http.form
+      framework_replacement: github.com/plurano/golusoris/httpx/form
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/form for http.form
     - package: github.com/go-webauthn/webauthn
       version: v0.18.2
       language: go
       ecosystem: go
       capability: auth.passkeys
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/auth/passkeys
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/auth/passkeys for auth.passkeys
+      framework_replacement: github.com/plurano/golusoris/auth/passkeys
+      notes: capabilities.yaml declares github.com/plurano/golusoris/auth/passkeys for auth.passkeys
     - package: github.com/golang-jwt/jwt/v5
       version: v5.3.1
       language: go
       ecosystem: go
       capability: auth.jwt
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/auth/jwt
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/auth/jwt for auth.jwt
+      framework_replacement: github.com/plurano/golusoris/auth/jwt
+      notes: capabilities.yaml declares github.com/plurano/golusoris/auth/jwt for auth.jwt
     - package: github.com/golang-migrate/migrate/v4
       version: v4.20.1
       language: go
       ecosystem: go
       capability: db.migrate
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/migrate
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/migrate for db.migrate
+      framework_replacement: github.com/plurano/golusoris/db/migrate
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/migrate for db.migrate
     - package: github.com/golusoris/goenvoy/arr/sonarr
       version: v1.3.1
       language: go
@@ -605,32 +605,32 @@ dependencies:
       ecosystem: go
       capability: id.uuid
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/id
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/id for id.uuid
+      framework_replacement: github.com/plurano/golusoris/core/id
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/id for id.uuid
     - package: github.com/grafana/grafana-foundation-sdk/go
       version: v0.0.20
       language: go
       ecosystem: go
       capability: telemetry.dashboards
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/observability/grafana
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/observability/grafana for telemetry.dashboards
+      framework_replacement: github.com/plurano/golusoris/observability/grafana
+      notes: capabilities.yaml declares github.com/plurano/golusoris/observability/grafana for telemetry.dashboards
     - package: github.com/grafana/pyroscope-go
       version: v1.4.3
       language: go
       ecosystem: go
       capability: telemetry.profiling
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/observability/profiling
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/observability/profiling for telemetry.profiling
+      framework_replacement: github.com/plurano/golusoris/observability/profiling
+      notes: capabilities.yaml declares github.com/plurano/golusoris/observability/profiling for telemetry.profiling
     - package: github.com/grpc-ecosystem/go-grpc-middleware/v2
       version: v2.3.4
       language: go
       ecosystem: go
       capability: grpc.server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/grpc
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/grpc for grpc.server
+      framework_replacement: github.com/plurano/golusoris/grpc
+      notes: capabilities.yaml declares github.com/plurano/golusoris/grpc for grpc.server
     - package: github.com/h2non/filetype
       version: v1.1.3
       language: go
@@ -644,16 +644,16 @@ dependencies:
       ecosystem: go
       capability: http.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/client for http.client
+      framework_replacement: github.com/plurano/golusoris/httpx/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/client for http.client
     - package: github.com/hekmon/transmissionrpc/v3
       version: v3.0.0
       language: go
       ecosystem: go
       capability: media.torrent
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/torrent
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/torrent for media.torrent
+      framework_replacement: github.com/plurano/golusoris/torrent
+      notes: capabilities.yaml declares github.com/plurano/golusoris/torrent for media.torrent
     - package: github.com/invopop/jsonschema
       version: v0.14.0
       language: go
@@ -667,88 +667,88 @@ dependencies:
       ecosystem: go
       capability: db.cdc
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/cdc
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/cdc for db.cdc
+      framework_replacement: github.com/plurano/golusoris/db/cdc
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/cdc for db.cdc
     - package: github.com/jackc/pgx/v5
       version: v5.11.0
       language: go
       ecosystem: go
       capability: db.postgres
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/pgx
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/pgx for db.postgres
+      framework_replacement: github.com/plurano/golusoris/db/pgx
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/pgx for db.postgres
     - package: github.com/jonboulle/clockwork
       version: v0.5.0
       language: go
       ecosystem: go
       capability: ai.tiny
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/ai/tiny
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/ai/tiny for ai.tiny
+      framework_replacement: github.com/plurano/golusoris/ai/tiny
+      notes: capabilities.yaml declares github.com/plurano/golusoris/ai/tiny for ai.tiny
     - package: github.com/jszwec/csvutil
       version: v1.10.0
       language: go
       ecosystem: go
       capability: test.fixture
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/fixture
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/fixture for test.fixture
+      framework_replacement: github.com/plurano/golusoris/testutil/fixture
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/fixture for test.fixture
     - package: github.com/leanovate/gopter
       version: v0.2.11
       language: go
       ecosystem: go
       capability: test.prop
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/prop
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/prop for test.prop
+      framework_replacement: github.com/plurano/golusoris/testutil/prop
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/prop for test.prop
     - package: github.com/maypok86/otter/v2
       version: v2.3.0
       language: go
       ecosystem: go
       capability: cache.inmemory
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/cache/memory
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/cache/memory for cache.inmemory
+      framework_replacement: github.com/plurano/golusoris/cache/memory
+      notes: capabilities.yaml declares github.com/plurano/golusoris/cache/memory for cache.inmemory
     - package: github.com/mholt/archives
       version: v0.1.5
       language: go
       ecosystem: go
       capability: files.archive
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/archive
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/archive for files.archive
+      framework_replacement: github.com/plurano/golusoris/archive
+      notes: capabilities.yaml declares github.com/plurano/golusoris/archive for files.archive
     - package: github.com/miekg/dns
       version: v1.1.73
       language: go
       ecosystem: go
       capability: net.dns_server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/net/dnsserver
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/net/dnsserver for net.dns_server
+      framework_replacement: github.com/plurano/golusoris/net/dnsserver
+      notes: capabilities.yaml declares github.com/plurano/golusoris/net/dnsserver for net.dns_server
     - package: github.com/minio/selfupdate
       version: v0.6.0
       language: go
       ecosystem: go
       capability: cli.selfupdate
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/selfupdate
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/selfupdate for cli.selfupdate
+      framework_replacement: github.com/plurano/golusoris/selfupdate
+      notes: capabilities.yaml declares github.com/plurano/golusoris/selfupdate for cli.selfupdate
     - package: github.com/modelcontextprotocol/go-sdk
       version: v1.8.0
       language: go
       ecosystem: go
       capability: mcp.server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/mcp
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/mcp for mcp.server
+      framework_replacement: github.com/plurano/golusoris/core/mcp
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/mcp for mcp.server
     - package: github.com/nats-io/nats.go
       version: v1.54.0
       language: go
       ecosystem: go
       capability: pubsub.nats
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/pubsub/nats
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/pubsub/nats for pubsub.nats
+      framework_replacement: github.com/plurano/golusoris/pubsub/nats
+      notes: capabilities.yaml declares github.com/plurano/golusoris/pubsub/nats for pubsub.nats
     - package: github.com/nats-io/nkeys
       version: v0.4.16
       language: go
@@ -762,32 +762,32 @@ dependencies:
       ecosystem: go
       capability: auth.password_policy
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/auth/policy
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/auth/policy for auth.password_policy
+      framework_replacement: github.com/plurano/golusoris/auth/policy
+      notes: capabilities.yaml declares github.com/plurano/golusoris/auth/policy for auth.password_policy
     - package: github.com/nguyenthenguyen/docx
       version: v0.0.0-20230621112118-9c8e795a11db
       language: go
       ecosystem: go
       capability: docs.docx
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/docs/docx
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/docs/docx for docs.docx
+      framework_replacement: github.com/plurano/golusoris/docs/docx
+      notes: capabilities.yaml declares github.com/plurano/golusoris/docs/docx for docs.docx
     - package: github.com/nicksnyder/go-i18n/v2
       version: v2.6.1
       language: go
       ecosystem: go
       capability: i18n.messages
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/i18n
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/i18n for i18n.messages
+      framework_replacement: github.com/plurano/golusoris/i18n
+      notes: capabilities.yaml declares github.com/plurano/golusoris/i18n for i18n.messages
     - package: github.com/ogen-go/ogen
       version: v1.24.0
       language: go
       ecosystem: go
       capability: http.openapi_server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/ogenkit
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/ogenkit for http.openapi_server
+      framework_replacement: github.com/plurano/golusoris/ogenkit
+      notes: capabilities.yaml declares github.com/plurano/golusoris/ogenkit for http.openapi_server
     - package: github.com/onsi/ginkgo/v2
       version: v2.33.1
       language: go
@@ -808,72 +808,72 @@ dependencies:
       ecosystem: go
       capability: net.geoip
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/geoip
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/geoip for net.geoip
+      framework_replacement: github.com/plurano/golusoris/geoip
+      notes: capabilities.yaml declares github.com/plurano/golusoris/geoip for net.geoip
     - package: github.com/otiai10/copy
       version: v1.14.1
       language: go
       ecosystem: go
       capability: files.archive
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/archive
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/archive for files.archive
+      framework_replacement: github.com/plurano/golusoris/archive
+      notes: capabilities.yaml declares github.com/plurano/golusoris/archive for files.archive
     - package: github.com/pgvector/pgvector-go
       version: v0.4.1
       language: go
       ecosystem: go
       capability: ai.embeddings
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/ai/vector
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/ai/vector for ai.embeddings
+      framework_replacement: github.com/plurano/golusoris/ai/vector
+      notes: capabilities.yaml declares github.com/plurano/golusoris/ai/vector for ai.embeddings
     - package: github.com/pgvector/pgvector-go/pgx
       version: v0.4.1
       language: go
       ecosystem: go
       capability: ai.embeddings
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/ai/vector
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/ai/vector for ai.embeddings
+      framework_replacement: github.com/plurano/golusoris/ai/vector
+      notes: capabilities.yaml declares github.com/plurano/golusoris/ai/vector for ai.embeddings
     - package: github.com/pion/webrtc/v4
       version: v4.2.23
       language: go
       ecosystem: go
       capability: realtime.webrtc
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/realtime/webrtc
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/realtime/webrtc for realtime.webrtc
+      framework_replacement: github.com/plurano/golusoris/realtime/webrtc
+      notes: capabilities.yaml declares github.com/plurano/golusoris/realtime/webrtc for realtime.webrtc
     - package: github.com/pquerna/otp
       version: v1.5.0
       language: go
       ecosystem: go
       capability: auth.passkeys
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/auth/passkeys
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/auth/passkeys for auth.passkeys
+      framework_replacement: github.com/plurano/golusoris/auth/passkeys
+      notes: capabilities.yaml declares github.com/plurano/golusoris/auth/passkeys for auth.passkeys
     - package: github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring
       version: v0.94.1
       language: go
       ecosystem: go
       capability: telemetry.alerting
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/observability/rules
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/observability/rules for telemetry.alerting
+      framework_replacement: github.com/plurano/golusoris/observability/rules
+      notes: capabilities.yaml declares github.com/plurano/golusoris/observability/rules for telemetry.alerting
     - package: github.com/prometheus/client_golang
       version: v1.25.0
       language: go
       ecosystem: go
       capability: telemetry.prometheus
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/metrics/prom
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/metrics/prom for telemetry.prometheus
+      framework_replacement: github.com/plurano/golusoris/k8s/metrics/prom
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/metrics/prom for telemetry.prometheus
     - package: github.com/prometheus/client_model
       version: v0.6.3
       language: go
       ecosystem: go
       capability: telemetry.prometheus
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/metrics/prom
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/metrics/prom for telemetry.prometheus
+      framework_replacement: github.com/plurano/golusoris/k8s/metrics/prom
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/metrics/prom for telemetry.prometheus
     - package: github.com/prometheus/common
       version: v0.72.1
       language: go
@@ -894,104 +894,104 @@ dependencies:
       ecosystem: go
       capability: cache.redis
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/cache/redis
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/cache/redis for cache.redis
+      framework_replacement: github.com/plurano/golusoris/cache/redis
+      notes: capabilities.yaml declares github.com/plurano/golusoris/cache/redis for cache.redis
     - package: github.com/riverqueue/river
       version: v0.49.0
       language: go
       ecosystem: go
       capability: jobs.queue
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs for jobs.queue
+      framework_replacement: github.com/plurano/golusoris/jobs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs for jobs.queue
     - package: github.com/riverqueue/river/riverdriver
       version: v0.49.0
       language: go
       ecosystem: go
       capability: jobs.queue
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs for jobs.queue
+      framework_replacement: github.com/plurano/golusoris/jobs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs for jobs.queue
     - package: github.com/riverqueue/river/riverdriver/riverpgxv5
       version: v0.49.0
       language: go
       ecosystem: go
       capability: jobs.queue
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs for jobs.queue
+      framework_replacement: github.com/plurano/golusoris/jobs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs for jobs.queue
     - package: github.com/riverqueue/river/riverdriver/riversqlite
       version: v0.49.0
       language: go
       ecosystem: go
       capability: jobs.queue_sqlite
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs/sqlite
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs/sqlite for jobs.queue_sqlite
+      framework_replacement: github.com/plurano/golusoris/jobs/sqlite
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs/sqlite for jobs.queue_sqlite
     - package: github.com/riverqueue/river/rivertype
       version: v0.49.0
       language: go
       ecosystem: go
       capability: jobs.queue
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs for jobs.queue
+      framework_replacement: github.com/plurano/golusoris/jobs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs for jobs.queue
     - package: github.com/riverqueue/rivercontrib/otelriver
       version: v0.12.0
       language: go
       ecosystem: go
       capability: jobs.queue
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs for jobs.queue
+      framework_replacement: github.com/plurano/golusoris/jobs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs for jobs.queue
     - package: github.com/robfig/cron/v3
       version: v3.0.1
       language: go
       ecosystem: go
       capability: jobs.cron
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs/cron
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs/cron for jobs.cron
+      framework_replacement: github.com/plurano/golusoris/jobs/cron
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs/cron for jobs.cron
     - package: github.com/romsar/gonertia/v3
       version: v3.0.0
       language: go
       ecosystem: go
       capability: http.inertia
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/inertia
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/inertia for http.inertia
+      framework_replacement: github.com/plurano/golusoris/httpx/inertia
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/inertia for http.inertia
     - package: github.com/rs/cors
       version: v1.11.1
       language: go
       ecosystem: go
       capability: http.cors
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/cors
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/cors for http.cors
+      framework_replacement: github.com/plurano/golusoris/httpx/cors
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/cors for http.cors
     - package: github.com/santhosh-tekuri/jsonschema/v6
       version: v6.0.3
       language: go
       ecosystem: go
       capability: validate.jsonschema
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jsonschema
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jsonschema for validate.jsonschema
+      framework_replacement: github.com/plurano/golusoris/jsonschema
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jsonschema for validate.jsonschema
     - package: github.com/sony/gobreaker/v2
       version: v2.4.0
       language: go
       ecosystem: go
       capability: http.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/client for http.client
+      framework_replacement: github.com/plurano/golusoris/httpx/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/client for http.client
     - package: github.com/spf13/cobra
       version: v1.10.2
       language: go
       ecosystem: go
       capability: clikit.cobra
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/clikit
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/clikit for clikit.cobra
+      framework_replacement: github.com/plurano/golusoris/core/clikit
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/clikit for clikit.cobra
     - package: github.com/stretchr/testify
       version: v1.12.1
       language: go
@@ -1005,248 +1005,248 @@ dependencies:
       ecosystem: go
       capability: payments.stripe
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/payments/stripe
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/payments/stripe for payments.stripe
+      framework_replacement: github.com/plurano/golusoris/payments/stripe
+      notes: capabilities.yaml declares github.com/plurano/golusoris/payments/stripe for payments.stripe
     - package: github.com/testcontainers/testcontainers-go
       version: v0.44.0
       language: go
       ecosystem: go
       capability: test.clickhouse
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/clickhouse
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/clickhouse for test.clickhouse
+      framework_replacement: github.com/plurano/golusoris/testutil/clickhouse
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/clickhouse for test.clickhouse
     - package: github.com/testcontainers/testcontainers-go/modules/postgres
       version: v0.44.0
       language: go
       ecosystem: go
       capability: test.pg
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/pg
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/pg for test.pg
+      framework_replacement: github.com/plurano/golusoris/testutil/pg
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/pg for test.pg
     - package: github.com/testcontainers/testcontainers-go/modules/redis
       version: v0.44.0
       language: go
       ecosystem: go
       capability: test.redis
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/redis
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/redis for test.redis
+      framework_replacement: github.com/plurano/golusoris/testutil/redis
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/redis for test.redis
     - package: github.com/testcontainers/testcontainers-go/modules/redpanda
       version: v0.44.0
       language: go
       ecosystem: go
       capability: test.kafka
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/kafka
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/kafka for test.kafka
+      framework_replacement: github.com/plurano/golusoris/testutil/kafka
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/kafka for test.kafka
     - package: github.com/tsenart/vegeta/v12
       version: v12.13.0
       language: go
       ecosystem: go
       capability: test.load
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/load
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/load for test.load
+      framework_replacement: github.com/plurano/golusoris/testutil/load
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/load for test.load
     - package: github.com/tus/tusd/v2
       version: v2.10.1
       language: go
       ecosystem: go
       capability: storage.tus
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage/tus
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage/tus for storage.tus
+      framework_replacement: github.com/plurano/golusoris/storage/tus
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage/tus for storage.tus
     - package: github.com/twmb/franz-go
       version: v1.22.2
       language: go
       ecosystem: go
       capability: pubsub.kafka
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/pubsub/kafka
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/pubsub/kafka for pubsub.kafka
+      framework_replacement: github.com/plurano/golusoris/pubsub/kafka
+      notes: capabilities.yaml declares github.com/plurano/golusoris/pubsub/kafka for pubsub.kafka
     - package: github.com/ulule/limiter/v3
       version: v3.11.2
       language: go
       ecosystem: go
       capability: http.ratelimit
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/ratelimit
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/ratelimit for http.ratelimit
+      framework_replacement: github.com/plurano/golusoris/httpx/ratelimit
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/ratelimit for http.ratelimit
     - package: github.com/uptrace/bun
       version: v1.3.0
       language: go
       ecosystem: go
       capability: db.orm
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/bun
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/bun for db.orm
+      framework_replacement: github.com/plurano/golusoris/db/bun
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/bun for db.orm
     - package: github.com/uptrace/bun/dialect/pgdialect
       version: v1.3.0
       language: go
       ecosystem: go
       capability: db.orm
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/bun
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/bun for db.orm
+      framework_replacement: github.com/plurano/golusoris/db/bun
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/bun for db.orm
     - package: github.com/uptrace/bun/extra/bundebug
       version: v1.3.0
       language: go
       ecosystem: go
       capability: db.orm
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/bun
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/bun for db.orm
+      framework_replacement: github.com/plurano/golusoris/db/bun
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/bun for db.orm
     - package: github.com/wneessen/go-mail
       version: v0.8.1
       language: go
       ecosystem: go
       capability: notify.core
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/notify
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/notify for notify.core
+      framework_replacement: github.com/plurano/golusoris/notify
+      notes: capabilities.yaml declares github.com/plurano/golusoris/notify for notify.core
     - package: github.com/xuri/excelize/v2
       version: v2.11.1-0.20261011032807-402e3bdd9eae
       language: go
       ecosystem: go
       capability: docs.xlsx
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/docs/xlsx
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/docs/xlsx for docs.xlsx
+      framework_replacement: github.com/plurano/golusoris/docs/xlsx
+      notes: capabilities.yaml declares github.com/plurano/golusoris/docs/xlsx for docs.xlsx
     - package: github.com/yuin/goldmark/v2
       version: v2.1.6
       language: go
       ecosystem: go
       capability: docs.markdown
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/markdown
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/markdown for docs.markdown
+      framework_replacement: github.com/plurano/golusoris/markdown
+      notes: capabilities.yaml declares github.com/plurano/golusoris/markdown for docs.markdown
     - package: github.com/zeebo/blake3
       version: v0.2.4
       language: go
       ecosystem: go
       capability: crypto.hash
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/hash
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/hash for crypto.hash
+      framework_replacement: github.com/plurano/golusoris/hash
+      notes: capabilities.yaml declares github.com/plurano/golusoris/hash for crypto.hash
     - package: go.opentelemetry.io/contrib/bridges/otelslog
       version: v0.21.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc
       version: v0.72.0
       language: go
       ecosystem: go
       capability: grpc.server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/grpc
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/grpc for grpc.server
+      framework_replacement: github.com/plurano/golusoris/grpc
+      notes: capabilities.yaml declares github.com/plurano/golusoris/grpc for grpc.server
     - package: go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
       version: v0.72.0
       language: go
       ecosystem: go
       capability: http.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/client for http.client
+      framework_replacement: github.com/plurano/golusoris/httpx/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/client for http.client
     - package: go.opentelemetry.io/otel
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc
       version: v0.23.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/exporters/prometheus
       version: v0.69.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/log
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/metric
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/sdk
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/sdk/log
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/sdk/metric
       version: v1.47.0
       language: go
       ecosystem: go
       capability: telemetry.otel
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/otel
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/otel for telemetry.otel
+      framework_replacement: github.com/plurano/golusoris/otel
+      notes: capabilities.yaml declares github.com/plurano/golusoris/otel for telemetry.otel
     - package: go.opentelemetry.io/otel/trace
       version: v1.47.0
       language: go
       ecosystem: go
       capability: http.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/httpx/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/httpx/client for http.client
+      framework_replacement: github.com/plurano/golusoris/httpx/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/httpx/client for http.client
     - package: go.temporal.io/sdk
       version: v1.50.0
       language: go
       ecosystem: go
       capability: jobs.workflow
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs/workflow
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs/workflow for jobs.workflow
+      framework_replacement: github.com/plurano/golusoris/jobs/workflow
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs/workflow for jobs.workflow
     - package: go.uber.org/fx
       version: v1.24.0
       language: go
@@ -1323,8 +1323,8 @@ dependencies:
       ecosystem: go
       capability: grpc.server
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/grpc
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/grpc for grpc.server
+      framework_replacement: github.com/plurano/golusoris/grpc
+      notes: capabilities.yaml declares github.com/plurano/golusoris/grpc for grpc.server
     - package: google.golang.org/protobuf
       version: v1.36.12
       language: go
@@ -1338,64 +1338,64 @@ dependencies:
       ecosystem: go
       capability: k8s.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/client for k8s.client
+      framework_replacement: github.com/plurano/golusoris/k8s/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/client for k8s.client
     - package: k8s.io/apimachinery
       version: v0.37.1
       language: go
       ecosystem: go
       capability: k8s.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/client for k8s.client
+      framework_replacement: github.com/plurano/golusoris/k8s/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/client for k8s.client
     - package: k8s.io/client-go
       version: v0.37.1
       language: go
       ecosystem: go
       capability: k8s.client
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/client
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/client for k8s.client
+      framework_replacement: github.com/plurano/golusoris/k8s/client
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/client for k8s.client
     - package: k8s.io/dynamic-resource-allocation
       version: v0.37.1
       language: go
       ecosystem: go
       capability: k8s.dra
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/dra
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/dra for k8s.dra
+      framework_replacement: github.com/plurano/golusoris/k8s/dra
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/dra for k8s.dra
     - package: modernc.org/sqlite
       version: v1.60.1
       language: go
       ecosystem: go
       capability: db.sqlite
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/db/sqlite
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/db/sqlite for db.sqlite
+      framework_replacement: github.com/plurano/golusoris/db/sqlite
+      notes: capabilities.yaml declares github.com/plurano/golusoris/db/sqlite for db.sqlite
     - package: riverqueue.com/riverui
       version: v0.21.0
       language: go
       ecosystem: go
       capability: jobs.ui
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/jobs/ui
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/jobs/ui for jobs.ui
+      framework_replacement: github.com/plurano/golusoris/jobs/ui
+      notes: capabilities.yaml declares github.com/plurano/golusoris/jobs/ui for jobs.ui
     - package: sigs.k8s.io/controller-runtime
       version: v0.25.2
       language: go
       ecosystem: go
       capability: k8s.operator
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/operator
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/operator for k8s.operator
+      framework_replacement: github.com/plurano/golusoris/k8s/operator
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/operator for k8s.operator
     - package: sigs.k8s.io/yaml
       version: v1.6.0
       language: go
       ecosystem: go
       capability: config.yaml
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/codec/yaml
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/codec/yaml for config.yaml
+      framework_replacement: github.com/plurano/golusoris/core/codec/yaml
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/codec/yaml for config.yaml
     - package: github.com/Azure/azure-sdk-for-go/sdk/azcore
       version: v1.23.3
       language: go
@@ -1409,8 +1409,8 @@ dependencies:
       ecosystem: go
       capability: storage.azblob
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage/azblob
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage/azblob for storage.azblob
+      framework_replacement: github.com/plurano/golusoris/storage/azblob
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage/azblob for storage.azblob
     - package: github.com/aws/aws-sdk-go-v2/service/ecr
       version: v1.66.4
       language: go
@@ -1424,8 +1424,8 @@ dependencies:
       ecosystem: go
       capability: registry.image
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/container/registry
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/container/registry for registry.image
+      framework_replacement: github.com/plurano/golusoris/container/registry
+      notes: capabilities.yaml declares github.com/plurano/golusoris/container/registry for registry.image
     - package: github.com/cyberphone/json-canonicalization
       version: v0.0.0-20261011152517-32a48195b9b2
       language: go
@@ -1481,8 +1481,8 @@ dependencies:
       ecosystem: go
       capability: registry.sign
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/container/registry/sign
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/container/registry/sign for registry.sign
+      framework_replacement: github.com/plurano/golusoris/container/registry/sign
+      notes: capabilities.yaml declares github.com/plurano/golusoris/container/registry/sign for registry.sign
     - package: github.com/aws/aws-sdk-go-v2/service/kms
       version: v1.61.4
       language: go
@@ -1510,112 +1510,112 @@ dependencies:
       ecosystem: go
       capability: crypto.password
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/crypto
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/crypto for crypto.password
+      framework_replacement: github.com/plurano/golusoris/core/crypto
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/crypto for crypto.password
     - package: github.com/go-faster/errors
       version: v0.8.0
       language: go
       ecosystem: go
       capability: errors.typed
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/errors
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/errors for errors.typed
+      framework_replacement: github.com/plurano/golusoris/core/errors
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/errors for errors.typed
     - package: github.com/go-playground/validator/v10
       version: v10.30.5
       language: go
       ecosystem: go
       capability: validate.struct
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/validate
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/validate for validate.struct
+      framework_replacement: github.com/plurano/golusoris/core/validate
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/validate for validate.struct
     - package: github.com/go-viper/mapstructure/v2
       version: v2.5.0
       language: go
       ecosystem: go
       capability: config.loader
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/config
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/config for config.loader
+      framework_replacement: github.com/plurano/golusoris/core/config
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/config for config.loader
     - package: github.com/knadh/koanf/parsers/json
       version: v1.0.1
       language: go
       ecosystem: go
       capability: config.loader
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/config
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/config for config.loader
+      framework_replacement: github.com/plurano/golusoris/core/config
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/config for config.loader
     - package: github.com/knadh/koanf/parsers/yaml
       version: v1.1.1
       language: go
       ecosystem: go
       capability: config.loader
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/config
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/config for config.loader
+      framework_replacement: github.com/plurano/golusoris/core/config
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/config for config.loader
     - package: github.com/knadh/koanf/providers/env/v2
       version: v2.0.2
       language: go
       ecosystem: go
       capability: config.loader
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/config
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/config for config.loader
+      framework_replacement: github.com/plurano/golusoris/core/config
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/config for config.loader
     - package: github.com/knadh/koanf/providers/file
       version: v1.2.1
       language: go
       ecosystem: go
       capability: config.loader
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/config
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/config for config.loader
+      framework_replacement: github.com/plurano/golusoris/core/config
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/config for config.loader
     - package: github.com/knadh/koanf/v2
       version: v2.3.8
       language: go
       ecosystem: go
       capability: config.loader
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/config
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/config for config.loader
+      framework_replacement: github.com/plurano/golusoris/core/config
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/config for config.loader
     - package: github.com/lmittmann/tint
       version: v1.2.1
       language: go
       ecosystem: go
       capability: telemetry.logging
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/log
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/log for telemetry.logging
+      framework_replacement: github.com/plurano/golusoris/core/log
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/log for telemetry.logging
     - package: github.com/mattn/go-isatty
       version: v0.0.24
       language: go
       ecosystem: go
       capability: telemetry.logging
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/log
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/log for telemetry.logging
+      framework_replacement: github.com/plurano/golusoris/core/log
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/log for telemetry.logging
     - package: github.com/segmentio/ksuid
       version: v1.0.4
       language: go
       ecosystem: go
       capability: id.uuid
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/id
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/id for id.uuid
+      framework_replacement: github.com/plurano/golusoris/core/id
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/id for id.uuid
     - package: github.com/spf13/pflag
       version: v1.0.10
       language: go
       ecosystem: go
       capability: clikit.cli
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/clikit
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/clikit for clikit.cli
+      framework_replacement: github.com/plurano/golusoris/core/clikit
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/clikit for clikit.cli
     - package: go.yaml.in/yaml/v3
       version: v3.0.5
       language: go
       ecosystem: go
       capability: config.yaml
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/core/codec/yaml
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/core/codec/yaml for config.yaml
+      framework_replacement: github.com/plurano/golusoris/core/codec/yaml
+      notes: capabilities.yaml declares github.com/plurano/golusoris/core/codec/yaml for config.yaml
     - package: golang.org/x/mod
       version: v0.42.0
       language: go
@@ -1629,120 +1629,120 @@ dependencies:
       ecosystem: go
       capability: deploy.multiregion
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/deploy/multiregion
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/deploy/multiregion for deploy.multiregion
+      framework_replacement: github.com/plurano/golusoris/deploy/multiregion
+      notes: capabilities.yaml declares github.com/plurano/golusoris/deploy/multiregion for deploy.multiregion
     - package: github.com/pulumi/pulumi/sdk/v3
       version: v3.268.0
       language: go
       ecosystem: go
       capability: deploy.multiregion
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/deploy/multiregion
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/deploy/multiregion for deploy.multiregion
+      framework_replacement: github.com/plurano/golusoris/deploy/multiregion
+      notes: capabilities.yaml declares github.com/plurano/golusoris/deploy/multiregion for deploy.multiregion
     - package: periph.io/x/conn/v3
       version: v3.7.3
       language: go
       ecosystem: go
       capability: hw.gpio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/hw/gpio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/hw/gpio for hw.gpio
+      framework_replacement: github.com/plurano/golusoris/hw/gpio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/hw/gpio for hw.gpio
     - package: gobot.io/x/gobot/v2
       version: v2.6.0
       language: go
       ecosystem: go
       capability: hw.robotics
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/hw/robotics
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/hw/robotics for hw.robotics
+      framework_replacement: github.com/plurano/golusoris/hw/robotics
+      notes: capabilities.yaml declares github.com/plurano/golusoris/hw/robotics for hw.robotics
     - package: github.com/jochenvg/go-udev
       version: v0.0.0-20240801134859-b65ed646224b
       language: go
       ecosystem: go
       capability: hw.udev
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/hw/udev
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/hw/udev for hw.udev
+      framework_replacement: github.com/plurano/golusoris/hw/udev
+      notes: capabilities.yaml declares github.com/plurano/golusoris/hw/udev for hw.udev
     - package: github.com/containerd/nri
       version: v0.12.3
       language: go
       ecosystem: go
       capability: k8s.nri
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/k8s/nri
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/k8s/nri for k8s.nri
+      framework_replacement: github.com/plurano/golusoris/k8s/nri
+      notes: capabilities.yaml declares github.com/plurano/golusoris/k8s/nri for k8s.nri
     - package: github.com/g3n/engine
       version: v0.2.0
       language: go
       ecosystem: go
       capability: media.3d
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/3d
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/3d for media.3d
+      framework_replacement: github.com/plurano/golusoris/media/3d
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/3d for media.3d
     - package: github.com/exaring/ebur128
       version: v0.0.0-20260217210235-a476130e2d41
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/go-audio/aiff
       version: v1.1.0
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/go-audio/audio
       version: v1.0.0
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/go-audio/wav
       version: v1.1.0
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/hajimehoshi/go-mp3
       version: v0.3.4
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/jfreymuth/oggvorbis
       version: v1.0.5
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/mewkiz/flac
       version: v1.0.14
       language: go
       ecosystem: go
       capability: media.audio
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/audio
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/audio for media.audio
+      framework_replacement: github.com/plurano/golusoris/media/audio
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/audio for media.audio
     - package: github.com/hajimehoshi/ebiten/v2
       version: v2.10.5
       language: go
       ecosystem: go
       capability: media.game
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/media/game
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/media/game for media.game
+      framework_replacement: github.com/plurano/golusoris/media/game
+      notes: capabilities.yaml declares github.com/plurano/golusoris/media/game for media.game
     - package: github.com/davidbyttow/govips/v2
       version: v2.19.0
       language: go
@@ -1755,56 +1755,56 @@ dependencies:
       ecosystem: go
       capability: media.ocr
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/ocr
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/ocr for media.ocr
+      framework_replacement: github.com/plurano/golusoris/ocr
+      notes: capabilities.yaml declares github.com/plurano/golusoris/ocr for media.ocr
     - package: github.com/chromedp/cdproto
       version: v0.158.0
       language: go
       ecosystem: go
       capability: docs.pdf
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/pdf
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/pdf for docs.pdf
+      framework_replacement: github.com/plurano/golusoris/pdf
+      notes: capabilities.yaml declares github.com/plurano/golusoris/pdf for docs.pdf
     - package: github.com/chromedp/chromedp
       version: v0.21.0
       language: go
       ecosystem: go
       capability: docs.pdf
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/pdf
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/pdf for docs.pdf
+      framework_replacement: github.com/plurano/golusoris/pdf
+      notes: capabilities.yaml declares github.com/plurano/golusoris/pdf for docs.pdf
     - package: github.com/pdfcpu/pdfcpu
       version: v0.16.2
       language: go
       ecosystem: go
       capability: docs.pdf_parse
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/pdf/parse
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/pdf/parse for docs.pdf_parse
+      framework_replacement: github.com/plurano/golusoris/pdf/parse
+      notes: capabilities.yaml declares github.com/plurano/golusoris/pdf/parse for docs.pdf_parse
     - package: gonum.org/v1/gonum
       version: v0.17.0
       language: go
       ecosystem: go
       capability: science.numerical
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/science/numerical
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/science/numerical for science.numerical
+      framework_replacement: github.com/plurano/golusoris/science/numerical
+      notes: capabilities.yaml declares github.com/plurano/golusoris/science/numerical for science.numerical
     - package: gonum.org/v1/plot
       version: v0.17.0
       language: go
       ecosystem: go
       capability: science.plot
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/science/plot
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/science/plot for science.plot
+      framework_replacement: github.com/plurano/golusoris/science/plot
+      notes: capabilities.yaml declares github.com/plurano/golusoris/science/plot for science.plot
     - package: github.com/Azure/azure-sdk-for-go/sdk/storage/azblob
       version: v1.8.2
       language: go
       ecosystem: go
       capability: storage.azblob
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage/azblob
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage/azblob for storage.azblob
+      framework_replacement: github.com/plurano/golusoris/storage/azblob
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage/azblob for storage.azblob
     - package: cloud.google.com/go/auth
       version: v0.24.1
       language: go
@@ -1825,24 +1825,24 @@ dependencies:
       ecosystem: go
       capability: storage.gcs
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/storage/gcs
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/storage/gcs for storage.gcs
+      framework_replacement: github.com/plurano/golusoris/storage/gcs
+      notes: capabilities.yaml declares github.com/plurano/golusoris/storage/gcs for storage.gcs
     - package: github.com/pact-foundation/pact-go/v2
       version: v2.8.0
       language: go
       ecosystem: go
       capability: test.pact
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/pact
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/pact for test.pact
+      framework_replacement: github.com/plurano/golusoris/testutil/pact
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/pact for test.pact
     - package: github.com/prometheus/prometheus
       version: v0.315.0
       language: go
       ecosystem: go
       capability: test.promql
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/testutil/promcheck
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/testutil/promcheck for test.promql
+      framework_replacement: github.com/plurano/golusoris/testutil/promcheck
+      notes: capabilities.yaml declares github.com/plurano/golusoris/testutil/promcheck for test.promql
     - package: js-yaml
       version: 5.4.3
       language: typescript
@@ -1905,16 +1905,16 @@ dependencies:
       ecosystem: go
       capability: web3.evm
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/web3/evm
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/web3/evm for web3.evm
+      framework_replacement: github.com/plurano/golusoris/web3/evm
+      notes: capabilities.yaml declares github.com/plurano/golusoris/web3/evm for web3.evm
     - package: github.com/gagliardetto/binary
       version: v0.8.0
       language: go
       ecosystem: go
       capability: web3.solana
       status: covered
-      framework_replacement: github.com/golusoris/golusoris/web3/solana
-      notes: capabilities.yaml declares github.com/golusoris/golusoris/web3/solana for web3.solana
+      framework_replacement: github.com/plurano/golusoris/web3/solana
+      notes: capabilities.yaml declares github.com/plurano/golusoris/web3/solana for web3.solana
     - package: github.com/solana-foundation/solana-go/v2
       version: v2.1.0
       language: go

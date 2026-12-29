@@ -21,8 +21,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/k8s/cnpg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/k8s/cnpg"
 )
 
 const (

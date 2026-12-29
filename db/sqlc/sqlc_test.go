@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	dbsqlc "github.com/golusoris/golusoris/db/sqlc"
+	gerr "github.com/plurano/golusoris/core/errors"
+	dbsqlc "github.com/plurano/golusoris/db/sqlc"
 )
 
 var mapErrorCases = []struct {

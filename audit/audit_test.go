@@ -11,7 +11,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/audit"
+	"github.com/plurano/golusoris/audit"
 )
 
 func TestLog_basic(t *testing.T) {

@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/selfupdate"
+	"github.com/plurano/golusoris/selfupdate"
 )
 
 func TestOptionsRemainComparable(t *testing.T) {

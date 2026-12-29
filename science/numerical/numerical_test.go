@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/golusoris/golusoris/science/numerical"
+	"github.com/plurano/golusoris/science/numerical"
 )
 
 const floatTol = 1e-9

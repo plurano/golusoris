@@ -13,7 +13,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options configures [Module] under the "db.timescale" config key.

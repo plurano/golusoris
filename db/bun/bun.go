@@ -32,8 +32,8 @@ import (
 	"github.com/uptrace/bun/extra/bundebug"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/internal/pgxpoolstate"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/internal/pgxpoolstate"
 )
 
 // Options tunes the bun ORM. Config keys live under the "db.bun" prefix.

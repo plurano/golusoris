@@ -17,9 +17,9 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/storage"
-	"github.com/golusoris/golusoris/media/img"
-	"github.com/golusoris/golusoris/media/img/pipeline"
+	"github.com/plurano/golusoris/core/storage"
+	"github.com/plurano/golusoris/media/img"
+	"github.com/plurano/golusoris/media/img/pipeline"
 )
 
 // stubProcessor returns img.ErrCGORequired for every op (mirrors the no-libvips

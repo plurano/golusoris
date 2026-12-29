@@ -20,7 +20,7 @@ import (
 	gpform "github.com/go-playground/form/v4"
 	"go.uber.org/fx"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // Decoder wraps *gpform.Decoder.

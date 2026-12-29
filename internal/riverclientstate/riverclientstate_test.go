@@ -13,7 +13,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"github.com/golusoris/golusoris/internal/riverclientstate"
+	"github.com/plurano/golusoris/internal/riverclientstate"
 )
 
 func newClient(t *testing.T, queues bool, leaderElectionDisabled bool) *river.Client[pgx.Tx] {

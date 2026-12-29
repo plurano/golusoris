@@ -15,8 +15,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/notify"
 )
 
 // TestLoadOptionsDefaults verifies an empty config yields the smtp default.

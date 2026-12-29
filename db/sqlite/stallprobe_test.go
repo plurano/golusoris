@@ -22,7 +22,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/db/sqlite"
+	"github.com/plurano/golusoris/db/sqlite"
 )
 
 const (

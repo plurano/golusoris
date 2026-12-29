@@ -18,8 +18,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/k8s/cnpg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/k8s/cnpg"
 )
 
 const (

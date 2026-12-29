@@ -16,9 +16,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/ai/tiny/serve/ollama"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny/serve/ollama"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 // newServer builds an ollama mock. show returns 200 for `knownTag`, 404

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/testutil/httpclient"
+	"github.com/plurano/golusoris/testutil/httpclient"
 )
 
 func TestNewSenderBoundsInjectedHTTPClient(t *testing.T) {

@@ -25,8 +25,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Scope is the Entra scope for registry data-plane tokens.

@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module because go-ethereum's dependency graph
 // is ~500 MB (C crypto, libsecp256k1 headers, etc.) and most apps don't need it.
-// Import directly: github.com/golusoris/golusoris/web3/evm
+// Import directly: github.com/plurano/golusoris/web3/evm
 //
 // # Connection
 //

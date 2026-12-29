@@ -12,10 +12,10 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/storage/scan"
-	"github.com/golusoris/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/storage/scan"
+	"github.com/plurano/golusoris/testutil/configfile"
 )
 
 func newConfig(t *testing.T, body string) *config.Config {

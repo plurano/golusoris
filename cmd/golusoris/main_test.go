@@ -9,10 +9,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/internal/testbin"
+	"github.com/plurano/golusoris/internal/testbin"
 )
 
-const pkg = "github.com/golusoris/golusoris/cmd/golusoris"
+const pkg = "github.com/plurano/golusoris/cmd/golusoris"
 
 // releaseFlags mirrors the ldflags tools/.goreleaser.yml passes.
 const releaseFlags = "-X main.version=v9.9.9 -X main.commit=abc1234 -X main.date=2026-10-13T00:00:00Z"

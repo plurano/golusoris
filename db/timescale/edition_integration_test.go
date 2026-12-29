@@ -16,10 +16,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/db/timescale"
-	"github.com/golusoris/golusoris/internal/testimages"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/db/timescale"
+	"github.com/plurano/golusoris/internal/testimages"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 // TestCommunityEdition covers the TSL features end to end: chunk interval,

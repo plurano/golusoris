@@ -15,8 +15,8 @@ trap 'rm -rf -- "$work"' EXIT
 git -C "$work" init -q
 cp "$repo_root/.golangci.yml" "$work/.golangci.yml"
 mkdir -p "$work/core" "$work/testdata"
-printf 'module github.com/golusoris/golusoris\n' >"$work/go.mod"
-printf 'module github.com/golusoris/golusoris/core\n' >"$work/core/go.mod"
+printf 'module github.com/plurano/golusoris\n' >"$work/go.mod"
+printf 'module github.com/plurano/golusoris/core\n' >"$work/core/go.mod"
 
 # Unused imports distinguish gci from goimports, which the config also enables.
 cat >"$work/good.go" <<'EOF'
@@ -27,14 +27,14 @@ import (
 
 	"example.net/other"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 EOF
 cat >"$work/bad.go" <<'EOF'
 package fixture
 
 import (
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 
 	"example.net/other"
 
@@ -71,7 +71,7 @@ expect_hook 0 'testdata skipped' "$work" testdata/bad.go
 
 # A changed prefix must take effect without editing the hook.
 for path in .golangci.yml go.mod core/go.mod good.go core/good.go bad.go core/bad.go; do
-	sed 's|github.com/golusoris/golusoris|example.test/fixture|g' "$work/$path" >"$work/replaced"
+	sed 's|github.com/plurano/golusoris|example.test/fixture|g' "$work/$path" >"$work/replaced"
 	mv "$work/replaced" "$work/$path"
 done
 expect_hook 0 'configured prefix in both modules' "$work" good.go core/good.go

@@ -10,7 +10,7 @@ import (
 
 	"github.com/alexedwards/argon2id"
 
-	"github.com/golusoris/golusoris/core/crypto"
+	"github.com/plurano/golusoris/core/crypto"
 )
 
 func TestPasswordRoundtrip(t *testing.T) {

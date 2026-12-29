@@ -9,10 +9,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/idempotency/postgres"
-	"github.com/golusoris/golusoris/idempotency/redis"
-	"github.com/golusoris/golusoris/idempotency/sqlite"
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/postgres"
+	"github.com/plurano/golusoris/idempotency/redis"
+	"github.com/plurano/golusoris/idempotency/sqlite"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 // Function parameters require identical types, including named interfaces.

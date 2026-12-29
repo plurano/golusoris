@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Linear-algebra and statistics helpers over gonum. Stateless utility — **no fx
 wiring**. Own go.mod sub-module; import directly:
-`github.com/golusoris/golusoris/science/numerical`.
+`github.com/plurano/golusoris/science/numerical`.
 
 ## API
 

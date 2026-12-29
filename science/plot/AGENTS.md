@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Thin chart helpers over gonum/plot (line/scatter → PNG). Stateless utility —
 **no fx wiring**. Own go.mod sub-module; import directly:
-`github.com/golusoris/golusoris/science/plot`.
+`github.com/plurano/golusoris/science/plot`.
 
 ## API
 

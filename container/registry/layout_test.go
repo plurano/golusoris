@@ -26,7 +26,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/google/go-containerregistry/pkg/v1/validate"
 
-	"github.com/golusoris/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry"
 )
 
 const sigType = "application/vnd.dev.sigstore.bundle.v0.3+json"

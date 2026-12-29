@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Standard schema URIs (RFC 7643 §8).

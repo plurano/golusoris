@@ -16,9 +16,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/twotier"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func moduleOptions(t *testing.T, body string) []fx.Option {

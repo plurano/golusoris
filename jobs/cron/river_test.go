@@ -12,9 +12,9 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/golusoris/golusoris/jobs"
-	"github.com/golusoris/golusoris/jobs/cron"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	"github.com/plurano/golusoris/jobs"
+	"github.com/plurano/golusoris/jobs/cron"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 type tickArgs struct{}

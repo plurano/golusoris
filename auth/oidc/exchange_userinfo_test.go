@@ -26,8 +26,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/oidc"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/auth/oidc"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 type mockOIDCServer struct {

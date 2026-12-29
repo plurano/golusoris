@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/internal/ptr"
+	"github.com/plurano/golusoris/internal/ptr"
 )
 
 func TestClone_copiesValue(t *testing.T) {

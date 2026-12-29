@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/storage"
-	"github.com/golusoris/golusoris/testutil/testctx"
+	"github.com/plurano/golusoris/storage"
+	"github.com/plurano/golusoris/testutil/testctx"
 )
 
 const (

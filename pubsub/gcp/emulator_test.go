@@ -19,9 +19,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/internal/testimages"
-	"github.com/golusoris/golusoris/pubsub/gcp"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/pubsub/gcp"
 )
 
 func startEmulator(t *testing.T) string {

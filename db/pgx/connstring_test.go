@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 func writeSecret(t *testing.T, dir, name, content string) string {

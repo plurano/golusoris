@@ -15,8 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/webpush"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/webpush"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

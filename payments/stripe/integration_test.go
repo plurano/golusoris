@@ -20,7 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/golusoris/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/internal/testimages"
 )
 
 // startStripeMock boots a real stripe-mock container and returns its host:port address.

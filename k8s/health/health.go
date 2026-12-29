@@ -41,7 +41,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // Tag constants used by the probe handlers.

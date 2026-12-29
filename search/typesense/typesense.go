@@ -33,9 +33,9 @@ import (
 	"strings"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/search"
+	gerr "github.com/plurano/golusoris/core/errors"
+	httpclient "github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/search"
 )
 
 const (

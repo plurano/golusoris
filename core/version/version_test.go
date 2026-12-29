@@ -7,7 +7,7 @@ package version_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/core/version"
+	"github.com/plurano/golusoris/core/version"
 )
 
 func TestReadPopulatesGo(t *testing.T) {

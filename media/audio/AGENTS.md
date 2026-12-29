@@ -11,7 +11,7 @@ rate), decoded-PCM streaming, waveform peak buckets, and EBU R128 / BS.1770
 loudness (LUFS + true-peak). lightweight headless sibling to `media/av`
 (FFmpeg/CGO) — pull it in without installing FFmpeg shared libs.
 
-**Own `go.mod` sub-module** (`github.com/golusoris/golusoris/media/audio`) so its
+**Own `go.mod` sub-module** (`github.com/plurano/golusoris/media/audio`) so its
 decoder deps never enter framework root graph.
 
 ## API

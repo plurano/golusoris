@@ -7,7 +7,7 @@ package storage
 import (
 	"time"
 
-	corestorage "github.com/golusoris/golusoris/core/storage"
+	corestorage "github.com/plurano/golusoris/core/storage"
 )
 
 const (

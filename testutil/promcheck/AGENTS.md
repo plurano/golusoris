@@ -37,7 +37,7 @@ Test gate: fail when dashboard panel, template variable, annotation or Prometheu
 
 ## Notes
 
-- **Own go.mod sub-module** (`github.com/golusoris/golusoris/testutil/promcheck`): prometheus/prometheus pulls ~250 modules; kept out of root. Local `replace` to `../..` + `../../core`.
+- **Own go.mod sub-module** (`github.com/plurano/golusoris/testutil/promcheck`): prometheus/prometheus pulls ~250 modules; kept out of root. Local `replace` to `../..` + `../../core`.
 - dashboard-linter (grafana/dashboard-linter v0.3.0) not embedded — pulls Loki + Grafana apps. Run as CLI in consumer CI.
 
 ## Don't

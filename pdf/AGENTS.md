@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # Agent guide — pdf/
 
 Two concerns, both in separate Go module
-(`github.com/golusoris/golusoris/pdf`) to keep heavyweight deps out of core
+(`github.com/plurano/golusoris/pdf`) to keep heavyweight deps out of core
 build:
 
 - **`pdf`** — *generates* PDFs from URL or raw HTML using headless Chrome via

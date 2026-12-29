@@ -35,8 +35,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 const (

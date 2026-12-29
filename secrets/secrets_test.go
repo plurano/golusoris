@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/golusoris/golusoris/secrets"
+	"github.com/plurano/golusoris/secrets"
 )
 
 func TestEnv_found(t *testing.T) {

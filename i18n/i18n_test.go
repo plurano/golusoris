@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/text/language"
 
-	"github.com/golusoris/golusoris/i18n"
+	"github.com/plurano/golusoris/i18n"
 )
 
 func TestNewBundle(t *testing.T) {

@@ -14,9 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 func runCheck(t *testing.T, check statuspage.Check) statuspage.Result {

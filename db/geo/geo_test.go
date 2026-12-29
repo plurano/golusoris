@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/db/geo"
+	"github.com/plurano/golusoris/db/geo"
 )
 
 func TestDistance(t *testing.T) {

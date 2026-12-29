@@ -7,7 +7,7 @@ package safety
 import (
 	"fmt"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 // ErrUnsafeKey is returned when an object key fails validation.

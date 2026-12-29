@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 // Package credentials resolves registry credentials for
-// [github.com/golusoris/golusoris/container/registry] behind its injectable
+// [github.com/plurano/golusoris/container/registry] behind its injectable
 // [authn.Keychain] seam: an ordered provider chain of secret files, then
 // cloud workload-identity providers (sub-packages ecr, gar, acr), then the
 // docker config.json keychain ([authn.DefaultKeychain]).
@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // ErrNoCredential reports that a provider holds no credential for a host.

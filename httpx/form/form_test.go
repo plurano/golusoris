@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"testing"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/httpx/form"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/httpx/form"
 )
 
 type signup struct {

@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/crypto"
+	"github.com/plurano/golusoris/core/crypto"
 )
 
 func TestEncryptorRoundTrip(t *testing.T) {

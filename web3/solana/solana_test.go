@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/web3/solana"
+	"github.com/plurano/golusoris/web3/solana"
 )
 
 func TestNewClient(t *testing.T) {

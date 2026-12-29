@@ -15,7 +15,7 @@ import (
 
 	"github.com/baruwa-enterprise/clamd"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // clamdStatusOK is the clamd status token for a clean scan; clamdStatusFound is

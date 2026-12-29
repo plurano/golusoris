@@ -14,7 +14,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny"
 )
 
 func TestMemoryRegistry_saveJob_assignsIDAndCreatedAt(t *testing.T) {

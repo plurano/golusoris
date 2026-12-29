@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/ocr"
+	"github.com/plurano/golusoris/ocr"
 )
 
 func TestNewReader_stubReturnsError(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/golusoris/golusoris/httpx/vite"
+	"github.com/plurano/golusoris/httpx/vite"
 )
 
 type typedNilFS struct{}

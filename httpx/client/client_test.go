@@ -19,7 +19,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/httpx/client"
 )
 
 type typedNilTracerProvider struct{ trace.TracerProvider }

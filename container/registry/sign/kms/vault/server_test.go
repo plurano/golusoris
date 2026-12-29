@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/vault"
-	"github.com/golusoris/golusoris/container/registry/sign/kms/vault/internal/vaultdev"
+	"github.com/plurano/golusoris/container/registry/sign/kms/vault"
+	"github.com/plurano/golusoris/container/registry/sign/kms/vault/internal/vaultdev"
 )
 
 const (

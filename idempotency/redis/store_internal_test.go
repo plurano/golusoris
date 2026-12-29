@@ -11,7 +11,7 @@ import (
 
 	"github.com/redis/rueidis"
 
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 func TestRedisMillis_RoundsUp(t *testing.T) {

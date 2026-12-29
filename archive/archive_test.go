@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/golusoris/golusoris/archive"
+	"github.com/plurano/golusoris/archive"
 )
 
 func TestCreateAndExtract_zip(t *testing.T) {

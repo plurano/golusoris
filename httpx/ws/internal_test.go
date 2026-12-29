@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 func TestOriginAllowedUsesCanonicalSchemeHostAndPort(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	stderrors "errors"
 	"fmt"
 
-	"github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/errors"
 )
 
 // ExampleNew shows the basic constructor flow.

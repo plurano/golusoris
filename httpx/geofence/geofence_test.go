@@ -11,7 +11,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/golusoris/httpx/geofence"
+	"github.com/plurano/golusoris/httpx/geofence"
 )
 
 // fakeReader fakes a maxminddb lookup by IP → country code.

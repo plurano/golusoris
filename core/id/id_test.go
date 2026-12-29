@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/golusoris/golusoris/core/id"
+	"github.com/plurano/golusoris/core/id"
 )
 
 func TestNewUUIDIsV7(t *testing.T) {

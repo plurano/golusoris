@@ -19,7 +19,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/httpx/rangeserve"
+	"github.com/plurano/golusoris/httpx/rangeserve"
 )
 
 type memOpener struct {

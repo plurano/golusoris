@@ -14,7 +14,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/webhooks/out"
+	"github.com/plurano/golusoris/webhooks/out"
 )
 
 const fakeToken = "fake-token-value"

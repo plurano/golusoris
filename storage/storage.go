@@ -29,10 +29,10 @@ import (
 	"slices"
 	"strings"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	corestorage "github.com/golusoris/golusoris/core/storage"
-	"github.com/golusoris/golusoris/internal/dirsync"
-	"github.com/golusoris/golusoris/internal/fileuri"
+	gerr "github.com/plurano/golusoris/core/errors"
+	corestorage "github.com/plurano/golusoris/core/storage"
+	"github.com/plurano/golusoris/internal/dirsync"
+	"github.com/plurano/golusoris/internal/fileuri"
 )
 
 var (

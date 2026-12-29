@@ -18,9 +18,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/llm"
-	"github.com/golusoris/golusoris/ai/llm/ollama"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/ai/llm"
+	"github.com/plurano/golusoris/ai/llm/ollama"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 func TestNewRejectsNegativeTimeout(t *testing.T) {

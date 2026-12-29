@@ -36,7 +36,7 @@ import (
 	fileadapter "github.com/casbin/casbin/v3/persist/file-adapter"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // ModelRBAC is a standard RBAC model DSL.

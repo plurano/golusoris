@@ -7,7 +7,7 @@ package clickhouse_test
 import (
 	"fmt"
 
-	"github.com/golusoris/golusoris/db/clickhouse"
+	"github.com/plurano/golusoris/db/clickhouse"
 )
 
 // ExampleConfig shows the config fields and their expected types.

@@ -14,8 +14,8 @@ import (
 	gomigrate "github.com/golang-migrate/migrate/v4"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 // driverConfig parses migratorURL's result the way golang-migrate's pgx/v5

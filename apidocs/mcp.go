@@ -18,7 +18,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 // MCP server built on the official Go SDK

@@ -12,7 +12,7 @@ import (
 
 	"github.com/riverqueue/river/rivertype"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 func TestRetryPolicy_DelayDoublesUntilMax(t *testing.T) {

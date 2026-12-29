@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/golusoris/golusoris/core/log"
+	"github.com/plurano/golusoris/core/log"
 )
 
 // ExampleNew shows building a JSON logger and emitting a structured record.

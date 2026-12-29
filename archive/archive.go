@@ -30,7 +30,7 @@ import (
 
 	"github.com/mholt/archives"
 
-	"github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/errors"
 )
 
 // Extract decompresses src archive into destDir, creating it if needed.

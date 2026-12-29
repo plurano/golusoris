@@ -107,7 +107,7 @@ praetorctl audit
 
 | Topic | Contract |
 | :--- | :--- |
-| Module | `github.com/golusoris/golusoris` plus lean `github.com/golusoris/golusoris/core` submodule; ADR-0017 |
+| Module | `github.com/plurano/golusoris` plus lean `github.com/plurano/golusoris/core` submodule; ADR-0017 |
 | Composition | Opt-in `go.uber.org/fx` modules wrapping pinned libraries; applications import capabilities only |
 | Catalogue | `README.md` |
 | Coding contract | `docs/principles.md` |

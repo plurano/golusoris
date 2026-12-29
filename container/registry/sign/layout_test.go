@@ -27,8 +27,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/container/registry"
-	"github.com/golusoris/golusoris/container/registry/sign"
+	"github.com/plurano/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry/sign"
 )
 
 // layoutImage writes a random image (or index) into a new layout with

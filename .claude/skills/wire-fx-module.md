@@ -15,7 +15,7 @@ Follow these rules exactly:
 1. **Package doc comment** — one paragraph: what it does, no new dep if possible.
 2. **Config struct** — koanf-tagged, koanf prefix matches package path with dots.
 3. **fx.Module var** — named `Module`, registered as `"golusoris.<pkg>"`.
-4. **params struct** — `fx.In` embedding. Use `*config.Config` (pointer, from `github.com/golusoris/golusoris/core/config`) to avoid mutex-copy govet error.
+4. **params struct** — `fx.In` embedding. Use `*config.Config` (pointer, from `github.com/plurano/golusoris/core/config`) to avoid mutex-copy govet error.
 5. **fx lifecycle** — OnStart for health check / connection ping, OnStop for cleanup.
 6. **No `time.Now()`** — inject `clock.Clock` if time is needed.
 7. **Logging** — accept `*slog.Logger` via fx.In; never `fmt.Println`.

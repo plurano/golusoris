@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/memory"
 )
 
 // BenchmarkTypedSetGet measures a Set+Get round trip on the otter-backed L1

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/ai/vector"
-	"github.com/golusoris/golusoris/internal/testimages"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/ai/vector"
+	"github.com/plurano/golusoris/internal/testimages"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 func TestFrom(t *testing.T) {

@@ -29,7 +29,7 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 type putCountingBucket struct {

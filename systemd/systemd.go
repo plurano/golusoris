@@ -36,8 +36,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/clock"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // notifyTimeout bounds one sd_notify dial plus write; a full receive queue

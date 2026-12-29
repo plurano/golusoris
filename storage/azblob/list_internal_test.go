@@ -18,7 +18,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/storage"
+	"github.com/plurano/golusoris/core/storage"
 )
 
 // listBlobsXML renders a List Blobs response holding names and, when set,

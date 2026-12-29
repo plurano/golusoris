@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/container/registry. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/container/registry
+module github.com/plurano/golusoris/container/registry
 
 go 1.27.5
 
@@ -9,8 +8,8 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.3
-	github.com/golusoris/golusoris/core v0.12.1
 	github.com/google/go-containerregistry v0.22.1
+	github.com/plurano/golusoris/core v0.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/oauth2 v0.38.0
@@ -111,4 +110,4 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-replace github.com/golusoris/golusoris/core => ../../core
+replace github.com/plurano/golusoris/core => ../../core

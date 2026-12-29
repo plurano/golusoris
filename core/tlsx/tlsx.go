@@ -34,7 +34,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // DefaultMinInterval is the least time between two reads of the files.

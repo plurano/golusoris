@@ -17,14 +17,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/httpx/middleware"
-	"github.com/golusoris/golusoris/httpx/router"
-	"github.com/golusoris/golusoris/k8s/metrics/prom"
-	"github.com/golusoris/golusoris/observability/metricdef"
-	"github.com/golusoris/golusoris/observability/statuspage"
-	"github.com/golusoris/golusoris/otel"
-	"github.com/golusoris/golusoris/testutil/promcheck"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/httpx/router"
+	"github.com/plurano/golusoris/k8s/metrics/prom"
+	"github.com/plurano/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/otel"
+	"github.com/plurano/golusoris/testutil/promcheck"
 )
 
 // deployDir holds the shipped dashboard and rules.

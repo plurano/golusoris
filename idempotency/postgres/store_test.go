@@ -13,12 +13,12 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	"github.com/golusoris/golusoris/idempotency/internal/storetest"
-	"github.com/golusoris/golusoris/idempotency/postgres"
-	"github.com/golusoris/golusoris/idempotency/store"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	"github.com/plurano/golusoris/idempotency/internal/storetest"
+	"github.com/plurano/golusoris/idempotency/postgres"
+	"github.com/plurano/golusoris/idempotency/store"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 // startIdempotencyPG boots Postgres and applies postgres.MigrationsFS.

@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/testutil/httpclient"
+	"github.com/plurano/golusoris/testutil/httpclient"
 )
 
 func TestOptionsValidation(t *testing.T) {

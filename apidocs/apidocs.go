@@ -41,7 +41,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/fx"
 
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 const defaultMCPRequestTimeout = 30 * time.Second

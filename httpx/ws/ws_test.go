@@ -14,7 +14,7 @@ import (
 
 	cws "github.com/coder/websocket"
 
-	"github.com/golusoris/golusoris/httpx/ws"
+	"github.com/plurano/golusoris/httpx/ws"
 )
 
 func TestAcceptSameOrigin(t *testing.T) {

@@ -15,10 +15,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/twotier"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/realtime/pubsub"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/realtime/pubsub"
 )
 
 // twotierOptions boots twotier.Module over an in-memory L1 and the given

@@ -21,8 +21,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
-	"github.com/golusoris/golusoris/container/registry"
-	"github.com/golusoris/golusoris/container/registry/sign"
+	"github.com/plurano/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry/sign"
 )
 
 // NewRegistryImage creates a bounded in-process registry with a seeded image.

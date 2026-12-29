@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // ExampleNew demonstrates loading config from environment variables. APP_DB_HOST

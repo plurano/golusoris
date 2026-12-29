@@ -11,7 +11,7 @@ import (
 
 	go_uber_org_fx_fxtest "go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/testutil/fxtest"
+	"github.com/plurano/golusoris/testutil/fxtest"
 )
 
 // TestOIDCModuleIntegration tests that the OIDC module can be properly wired with fxtest.

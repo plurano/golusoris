@@ -14,7 +14,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/idempotency/postgres"
+	"github.com/plurano/golusoris/idempotency/postgres"
 )
 
 func TestStore_ValidatesBeforeIO(t *testing.T) {

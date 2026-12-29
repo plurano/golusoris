@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/internal/snapshot"
+	"github.com/plurano/golusoris/internal/snapshot"
 )
 
 func TestClonePreservesTypesAndSeparatesMutableValues(t *testing.T) {

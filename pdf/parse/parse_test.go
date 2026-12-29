@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/golusoris/golusoris/pdf/parse"
+	"github.com/plurano/golusoris/pdf/parse"
 )
 
 func TestParseTime_valid(t *testing.T) {

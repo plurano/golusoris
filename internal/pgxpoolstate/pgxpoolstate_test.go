@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/internal/pgxpoolstate"
+	"github.com/plurano/golusoris/internal/pgxpoolstate"
 )
 
 func TestInitializedRejectsNilPool(t *testing.T) {

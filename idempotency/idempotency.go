@@ -32,8 +32,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/tenancy"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/tenancy"
 )
 
 const (

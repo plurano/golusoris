@@ -8,7 +8,7 @@
 //
 // A slog-bridge is registered via [otelslog.NewHandler] so every slog call
 // is also emitted as an OTel log record. Apps that wire both
-// [github.com/golusoris/golusoris/core/log] and [otel.Module] get HTTP access logs, app logs, spans,
+// [github.com/plurano/golusoris/core/log] and [otel.Module] get HTTP access logs, app logs, spans,
 // and metrics on the same export pipeline.
 //
 // Config keys (env: APP_OTEL_*):
@@ -65,8 +65,8 @@ import (
 	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	corelog "github.com/golusoris/golusoris/core/log"
+	"github.com/plurano/golusoris/core/config"
+	corelog "github.com/plurano/golusoris/core/log"
 )
 
 // providerBuildTimeout bounds resource detection and exporter construction.

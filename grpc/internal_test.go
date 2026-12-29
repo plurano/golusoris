@@ -7,7 +7,7 @@ package grpc
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestWithDefaults_zeroFillsListen(t *testing.T) {

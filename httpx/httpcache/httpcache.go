@@ -45,10 +45,10 @@ import (
 	"github.com/bartventer/httpcache"
 	"github.com/bartventer/httpcache/pkg/urlkey"
 
-	"github.com/golusoris/golusoris/cache/singleflight"
-	"github.com/golusoris/golusoris/cache/twotier"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/httpx/internal/secretparam"
+	"github.com/plurano/golusoris/cache/singleflight"
+	"github.com/plurano/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/httpx/internal/secretparam"
 )
 
 // Options configures http.outbound.cache; use DefaultOptions as a starting point.

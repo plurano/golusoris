@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Thin wrapper over gobot for orchestrating robotic platforms (Arduino, Raspberry
 Pi, drones). Stateless utility — **no fx wiring**. Own go.mod sub-module; import
-directly: `github.com/golusoris/golusoris/hw/robotics`.
+directly: `github.com/plurano/golusoris/hw/robotics`.
 
 ## API
 

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 // shellTimeout bounds one shell run (HISS-02).

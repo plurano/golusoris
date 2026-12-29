@@ -11,8 +11,8 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/storage/scan"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/storage/scan"
 )
 
 // TestNewClamdScanner_Unsupported confirms the non-unix stub refuses to build a

@@ -20,7 +20,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/golusoris/golusoris/apidocs"
+	"github.com/plurano/golusoris/apidocs"
 )
 
 const (

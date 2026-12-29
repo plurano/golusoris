@@ -13,8 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/slack"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/slack"
 )
 
 const fakeToken = "fake-token-value"

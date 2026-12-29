@@ -35,7 +35,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/search"
+	"github.com/plurano/golusoris/search"
 )
 
 // Options configures the pgfts Searcher.

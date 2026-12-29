@@ -18,11 +18,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/ai/tiny/internal/trainerio"
-	"github.com/golusoris/golusoris/ai/tiny/litert"
-	"github.com/golusoris/golusoris/internal/fileuri"
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny/internal/trainerio"
+	"github.com/plurano/golusoris/ai/tiny/litert"
+	"github.com/plurano/golusoris/internal/fileuri"
+	"github.com/plurano/golusoris/storage"
 )
 
 const testPinnedImage = "example.invalid/tiny-litert:v1@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

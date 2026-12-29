@@ -18,8 +18,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/jobs"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	"github.com/plurano/golusoris/jobs"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 type depthArgs struct{}

@@ -7,7 +7,7 @@
 //
 // This is a separate go.mod sub-module because gonum pulls large test-data
 // assets that would bloat the main framework's vendor tree.
-// Import directly: github.com/golusoris/golusoris/science/numerical
+// Import directly: github.com/plurano/golusoris/science/numerical
 //
 // Activate by including this sub-module in your app's go.work or go.mod.
 package numerical

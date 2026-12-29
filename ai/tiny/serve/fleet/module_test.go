@@ -14,9 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/jobs"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/jobs"
 )
 
 func TestDefaultOptions(t *testing.T) {

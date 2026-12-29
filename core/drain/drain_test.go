@@ -11,7 +11,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/drain"
+	"github.com/plurano/golusoris/core/drain"
 )
 
 var errInner = errors.New("inner stop")

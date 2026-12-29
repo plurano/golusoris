@@ -71,10 +71,10 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	grpchealth "google.golang.org/grpc/health"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/drain"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/drain"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 const (

@@ -13,11 +13,11 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/outbox"
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	"github.com/golusoris/golusoris/pubsub/kafka"
-	"github.com/golusoris/golusoris/pubsub/nats"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/outbox"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/kafka"
+	"github.com/plurano/golusoris/pubsub/nats"
 )
 
 // DefaultCloudEventSinkTimeout bounds one CloudEvents sink Send when

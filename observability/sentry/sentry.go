@@ -29,7 +29,7 @@ import (
 	sentrygo "github.com/getsentry/sentry-go"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options tunes the Sentry client.

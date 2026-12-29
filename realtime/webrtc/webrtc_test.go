@@ -18,7 +18,7 @@ import (
 	pionwebrtc "github.com/pion/webrtc/v4"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/realtime/webrtc"
+	"github.com/plurano/golusoris/realtime/webrtc"
 )
 
 func TestSignaler_Answer_dataChannelRoundtrip(t *testing.T) {

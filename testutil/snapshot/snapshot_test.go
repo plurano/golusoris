@@ -7,7 +7,7 @@ package snapshot_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/snapshot"
+	"github.com/plurano/golusoris/testutil/snapshot"
 )
 
 func TestMatch_string(t *testing.T) {

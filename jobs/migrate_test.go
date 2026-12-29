@@ -13,8 +13,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/jobs"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/jobs"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 type typedNilContext struct{ context.Context }

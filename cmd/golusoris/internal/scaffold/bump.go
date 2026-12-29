@@ -14,7 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 const (
@@ -47,7 +47,7 @@ func BumpCmd() *cobra.Command {
 
 func bumpGolusoris(cmd *cobra.Command, version string) error {
 	ctx := cmd.Context()
-	pkg := "github.com/golusoris/golusoris"
+	pkg := "github.com/plurano/golusoris"
 	if version != "latest" && !strings.HasPrefix(version, "v") {
 		version = "v" + version
 	}

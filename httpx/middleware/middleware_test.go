@@ -18,8 +18,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 type typedNilTracerProvider struct{ trace.TracerProvider }

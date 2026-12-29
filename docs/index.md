@@ -37,7 +37,7 @@ go run ./examples/hello
 
 [`examples/minimal`](https://github.com/plurano/golusoris/blob/main/examples/minimal/main.go) adds a database, telemetry and Kubernetes, and needs Postgres and a kubeconfig (the file with the address and login of a Kubernetes cluster).
 
-Before version 1.0, a minor release can change an API; the [migration guides](migrations/v0.23.0.md) say what to change.
+Before version 1.0, a minor release can change an API; the [migration guides](migrations/v0.24.0.md) say what to change.
 
 ## Quick start
 
@@ -45,8 +45,8 @@ When your service outgrows `examples/hello`, add more modules to `fx.New` for th
 
 ```go
 import (
-    "github.com/golusoris/golusoris"
-    "github.com/golusoris/golusoris/otel"
+    "github.com/plurano/golusoris"
+    "github.com/plurano/golusoris/otel"
 )
 
 fx.New(
@@ -69,7 +69,7 @@ By default, `core/config.Module` reads `APP_` environment variables, and you can
 - **[Principles](principles.md)**: defines the coding, security, testing and release standards that every package follows.
 - **[Architecture Decisions](adr/README.md)**: records why major design and dependency choices were made.
 - **[Architecture](architecture/README.md)**: shows how applications and framework modules fit together.
-- **[Migration Guides](migrations/v0.23.0.md)**: explains what to change when upgrading across minor versions, with older guides in the navigation menu.
+- **[Migration Guides](migrations/v0.24.0.md)**: explains what to change when upgrading across minor versions, with older guides in the navigation menu.
 - **[Capability contract](https://github.com/plurano/golusoris/blob/main/capabilities.yaml)**: maps each package to the capabilities it provides and the external libraries it replaces.
 - **[Licensing](https://github.com/plurano/golusoris/blob/main/LICENSING.md)**: covers the licences for code and documentation along with contributor sign-off terms.
 - **[Governance](https://github.com/plurano/golusoris/blob/main/GOVERNANCE.md)**: describes project scope and how maintainer decisions are made.

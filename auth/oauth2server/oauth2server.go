@@ -38,8 +38,8 @@ import (
 	gojwt "github.com/golang-jwt/jwt/v5"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/auth/jwt"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/auth/jwt"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // maxFormBytes caps the size of x-www-form-urlencoded bodies on the

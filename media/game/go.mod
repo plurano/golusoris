@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/media/game. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/media/game
+module github.com/plurano/golusoris/media/game
 
 go 1.27.5
 

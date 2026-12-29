@@ -11,7 +11,7 @@ import (
 	"github.com/onsi/gomega"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/testutil/ginkgofx"
+	"github.com/plurano/golusoris/testutil/ginkgofx"
 )
 
 // greeter is the trivial fx-provided value the suite resolves inside its

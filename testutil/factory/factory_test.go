@@ -7,7 +7,7 @@ package factory_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/factory"
+	"github.com/plurano/golusoris/testutil/factory"
 )
 
 func TestNew_deterministic(t *testing.T) {

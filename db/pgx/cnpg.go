@@ -19,8 +19,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/secrets"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/secrets"
 )
 
 // SSLOptions points at TLS material mounted from secrets (CloudNativePG

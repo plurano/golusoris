@@ -16,7 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/policy"
+	"github.com/plurano/golusoris/auth/policy"
 )
 
 func TestPolicy_RejectsShort(t *testing.T) {

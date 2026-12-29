@@ -13,8 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/outbox"
-	outboxcdc "github.com/golusoris/golusoris/outbox/cdc"
+	"github.com/plurano/golusoris/outbox"
+	outboxcdc "github.com/plurano/golusoris/outbox/cdc"
 )
 
 const fakeToken = "fake-token-value"

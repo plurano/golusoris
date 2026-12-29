@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/hash"
+	"github.com/plurano/golusoris/hash"
 )
 
 func TestSHA256(t *testing.T) {

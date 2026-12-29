@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
 )
 
 type safeBuffer struct {

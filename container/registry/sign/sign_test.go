@@ -37,8 +37,8 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/verify"
 	"github.com/sigstore/sigstore/pkg/signature"
 
-	"github.com/golusoris/golusoris/container/registry"
-	"github.com/golusoris/golusoris/container/registry/sign"
+	"github.com/plurano/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry/sign"
 )
 
 var errBoom = errors.New("boom")

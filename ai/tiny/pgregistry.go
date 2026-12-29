@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/id"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/id"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // maxVersionRetries bounds the optimistic-version retry loop. A unique

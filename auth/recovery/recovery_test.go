@@ -15,8 +15,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/recovery"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/auth/recovery"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 var testHMACSecret = strings.Repeat("x", 32)

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/storage/gcs"
-	"github.com/golusoris/golusoris/storage/storagetest"
+	"github.com/plurano/golusoris/storage/gcs"
+	"github.com/plurano/golusoris/storage/storagetest"
 )
 
 // TestBucket_PagedListing seeds MaxListLimit+1 keys under walk/ plus

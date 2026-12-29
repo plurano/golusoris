@@ -12,9 +12,9 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/flags"
-	"github.com/golusoris/golusoris/testutil/fxtest"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/flags"
+	"github.com/plurano/golusoris/testutil/fxtest"
 )
 
 func newTestConfig(t *testing.T) *config.Config {

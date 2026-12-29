@@ -7,9 +7,9 @@ package migrate_test
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris"
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 // Example wires migrate alongside pgx. By default migrations are not

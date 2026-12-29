@@ -10,7 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/golusoris/httpx/csrf"
+	"github.com/plurano/golusoris/httpx/csrf"
 )
 
 func hexKey(t *testing.T) string {

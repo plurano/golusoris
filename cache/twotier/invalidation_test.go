@@ -18,8 +18,8 @@ import (
 	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/realtime/pubsub"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/realtime/pubsub"
 )
 
 // newPeer builds one replica: its own L1, the shared l2, and broadcaster b

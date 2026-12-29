@@ -26,8 +26,8 @@ import (
 	rscors "github.com/rs/cors"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 // Options tunes the CORS middleware.

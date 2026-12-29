@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // maxCacheBytes caps how much of a response body the cacheTransport buffers,

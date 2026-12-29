@@ -12,7 +12,7 @@ import (
 	"image/color"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage/safety/internal/exif"
+	"github.com/plurano/golusoris/storage/safety/internal/exif"
 )
 
 func exifJPEG(orientation int) []byte {

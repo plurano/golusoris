@@ -22,8 +22,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
-	"github.com/golusoris/golusoris/idempotency"
-	"github.com/golusoris/golusoris/tenancy"
+	"github.com/plurano/golusoris/idempotency"
+	"github.com/plurano/golusoris/tenancy"
 )
 
 const testMethod = "/payments.v1.Payments/Charge"

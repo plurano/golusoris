@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/astx"
-	"github.com/golusoris/golusoris/core/capabilities"
+	"github.com/plurano/golusoris/core/astx"
+	"github.com/plurano/golusoris/core/capabilities"
 )
 
 // verifyPackagesInTree checks that listed packages exist and belong to the claimed module.
@@ -65,7 +65,7 @@ func TestCapabilitiesContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load %s: %v", capabilities.FileName, err)
 	}
-	if idx.Framework != "github.com/golusoris/golusoris" {
+	if idx.Framework != "github.com/plurano/golusoris" {
 		t.Fatalf("framework = %q", idx.Framework)
 	}
 

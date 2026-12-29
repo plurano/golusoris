@@ -19,8 +19,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/golusoris/golusoris/internal/testimages"
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/notify"
 )
 
 //nolint:tagliatelle // Mailpit API wire format uses PascalCase.

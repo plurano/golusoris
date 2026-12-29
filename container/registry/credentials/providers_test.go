@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 func secretFile(t *testing.T, dir, name, body string) string {

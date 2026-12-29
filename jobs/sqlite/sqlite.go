@@ -26,9 +26,9 @@ import (
 	"github.com/riverqueue/river/rivermigrate"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/jobs"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/jobs"
 )
 
 // Start ctx deadline caps this (App.Run/fxtest: fx.StartTimeout, default 15s; direct App.Start: caller ctx).

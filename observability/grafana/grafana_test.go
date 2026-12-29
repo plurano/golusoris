@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/observability/grafana"
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/grafana"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 var (

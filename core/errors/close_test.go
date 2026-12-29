@@ -8,7 +8,7 @@ import (
 	stderrors "errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/errors"
 )
 
 type closer struct{ err error }

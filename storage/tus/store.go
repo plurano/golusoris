@@ -20,7 +20,7 @@ import (
 
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 // KeyFunc maps a finished tus FileInfo to the final storage.Bucket key. The

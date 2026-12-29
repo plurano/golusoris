@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 func TestMemoryStoreRejectsInvalidReservationArguments(t *testing.T) {

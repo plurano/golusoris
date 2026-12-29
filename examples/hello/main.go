@@ -11,7 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/bootstrap"
+	"github.com/plurano/golusoris/bootstrap"
 )
 
 // main starts the HTTP service and blocks until an interrupt signal arrives.

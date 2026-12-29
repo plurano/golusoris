@@ -7,7 +7,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # science/bio
 
 Bounded FASTA parsing. DNA/RNA string helpers. Stdlib only. Stateless. No fx.
-Own module: `github.com/golusoris/golusoris/science/bio`.
+Own module: `github.com/plurano/golusoris/science/bio`.
 
 ## API
 

@@ -11,7 +11,7 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 
-	"github.com/golusoris/golusoris/testutil/ginkgofx"
+	"github.com/plurano/golusoris/testutil/ginkgofx"
 )
 
 // wrongPatternEnv gates TestWrongSetupPattern_child: set only in the

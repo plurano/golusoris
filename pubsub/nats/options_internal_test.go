@@ -17,9 +17,9 @@ import (
 	"github.com/nats-io/nkeys"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
 )
 
 // applied runs opts against fresh nats.Options so tests can inspect the result.

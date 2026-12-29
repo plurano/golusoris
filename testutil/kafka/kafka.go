@@ -26,8 +26,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	redpandacontainer "github.com/testcontainers/testcontainers-go/modules/redpanda"
 
-	"github.com/golusoris/golusoris/internal/testimages"
-	"github.com/golusoris/golusoris/testutil/internal/startgate"
+	"github.com/plurano/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/testutil/internal/startgate"
 )
 
 const (

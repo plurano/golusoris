@@ -18,8 +18,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/mcp"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/mcp"
 )
 
 // discardLogger returns a stderr-safe no-op logger for tests.

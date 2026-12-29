@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/impersonate"
+	"github.com/plurano/golusoris/auth/impersonate"
 )
 
 type fakeSession struct {

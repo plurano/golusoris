@@ -17,8 +17,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/validate/nilcheck"
-	"github.com/golusoris/golusoris/idempotency/internal/storeutil"
+	"github.com/plurano/golusoris/core/validate/nilcheck"
+	"github.com/plurano/golusoris/idempotency/internal/storeutil"
 )
 
 // CachedResponse is the stored representation of a completed response.

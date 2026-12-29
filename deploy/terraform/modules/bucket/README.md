@@ -12,7 +12,7 @@ Object-store bucket with customer-managed KMS encryption, public access blocked,
 
 ```hcl
 module "storage" {
-  source = "github.com/golusoris/golusoris//deploy/terraform/modules/bucket?ref=v0.12.0"
+  source = "github.com/plurano/golusoris//deploy/terraform/modules/bucket?ref=v0.12.0"
 
   name        = "myapp-prod-storage"
   versioning  = true

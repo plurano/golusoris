@@ -14,7 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/k8s/metrics/prom"
+	"github.com/plurano/golusoris/k8s/metrics/prom"
 )
 
 const openMetricsAccept = "application/openmetrics-text;version=1.0.0"

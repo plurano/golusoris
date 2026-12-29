@@ -28,9 +28,9 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/internal/snapshot"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/internal/snapshot"
 )
 
 // Status is a single check's current state.

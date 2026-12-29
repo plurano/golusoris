@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/web3/evm"
+	"github.com/plurano/golusoris/web3/evm"
 )
 
 const balanceAddr = "0x360A54983438826b16C921Eabd3f5517AD874F9F"

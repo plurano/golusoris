@@ -23,9 +23,9 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/golusoris/golusoris/outbox"
-	outboxcdc "github.com/golusoris/golusoris/outbox/cdc"
-	"github.com/golusoris/golusoris/pubsub/gcp"
+	"github.com/plurano/golusoris/outbox"
+	outboxcdc "github.com/plurano/golusoris/outbox/cdc"
+	"github.com/plurano/golusoris/pubsub/gcp"
 )
 
 func TestDefaultConfig(t *testing.T) {

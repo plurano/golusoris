@@ -34,6 +34,6 @@ img := game.NewImage(64, 64) // off-screen *ebiten.Image
 
 - **CGO-gated, own go.mod sub-module.** Pulls audio/video drivers and platform
  windowing libs; needs display. Import directly:
- `github.com/golusoris/golusoris/media/game`.
+ `github.com/plurano/golusoris/media/game`.
 - `game.Run` blocks until window closes — own main goroutine; do not call
  it from fx lifecycle hook.

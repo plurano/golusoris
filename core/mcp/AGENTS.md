@@ -70,7 +70,7 @@ fx.New(
 stdio transport owns **stdout** for JSON-RPC framing — single stray
 stdout write corrupts protocol. module pins real stdout to transport and redirects process-global `os.Stdout` to **stderr** for transport's lifetime, so stray `fmt.Println` in app/library code lands on
 stderr instead of breaking stream. Logs/otel/fx events already go to stderr
-via `github.com/golusoris/golusoris/core/log`.
+via `github.com/plurano/golusoris/core/log`.
 
 ## Don't
 

@@ -25,8 +25,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/secrets"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/secrets"
 )
 
 func TestWithConnParamsOverridesDSN(t *testing.T) {

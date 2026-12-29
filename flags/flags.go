@@ -26,7 +26,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // EvalContext carries arbitrary attributes used by providers to target

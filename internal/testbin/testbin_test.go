@@ -12,10 +12,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/internal/testbin"
+	"github.com/plurano/golusoris/internal/testbin"
 )
 
-const fixture = "github.com/golusoris/golusoris/internal/testbin/testdata/exit"
+const fixture = "github.com/plurano/golusoris/internal/testbin/testdata/exit"
 
 // fatalRecorder captures the first Fatalf and stops the calling goroutine.
 type fatalRecorder struct {
@@ -68,7 +68,7 @@ func TestBuildFailsOnMissingPackage(t *testing.T) {
 	t.Parallel()
 	msg := fatalOf(t, func(tb testing.TB) {
 		tb.Helper()
-		testbin.Build(tb, "github.com/golusoris/golusoris/internal/testbin/testdata/absent", "")
+		testbin.Build(tb, "github.com/plurano/golusoris/internal/testbin/testdata/absent", "")
 	})
 
 	require.Contains(t, msg, "testbin: go build")

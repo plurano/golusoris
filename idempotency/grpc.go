@@ -20,8 +20,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/tenancy"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/tenancy"
 )
 
 // DefaultGRPCMetadata is the incoming metadata key carrying the idempotency key.

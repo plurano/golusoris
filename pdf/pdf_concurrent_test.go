@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/pdf"
-	"github.com/golusoris/golusoris/pdf/parse"
+	"github.com/plurano/golusoris/pdf"
+	"github.com/plurano/golusoris/pdf/parse"
 )
 
 const concurrentRenderTimeout = 20 * time.Second

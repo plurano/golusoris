@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/testutil/httpclient"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/testutil/httpclient"
 )
 
 func TestNewSenderBoundsInjectedHTTPClient(t *testing.T) {

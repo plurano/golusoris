@@ -10,7 +10,7 @@ import (
 	"io"
 	"log/slog"
 
-	corelog "github.com/golusoris/golusoris/core/log"
+	corelog "github.com/plurano/golusoris/core/log"
 )
 
 // noopScanner always reports Clean. It exists for local dev / tests where no

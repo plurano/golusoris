@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/httpx/client"
 )
 
 // retryablehttp skips retries only when the transport error is a bare *tls.CertificateVerificationError.

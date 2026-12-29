@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/idempotency"
+	"github.com/plurano/golusoris/idempotency"
 )
 
 type typedNilStore struct{}

@@ -16,7 +16,7 @@ import (
 	"github.com/miekg/dns"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 type lifecycleRecorder struct{ hook fx.Hook }

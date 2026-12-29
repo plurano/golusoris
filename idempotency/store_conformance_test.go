@@ -12,8 +12,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/idempotency"
-	"github.com/golusoris/golusoris/idempotency/internal/storetest"
+	"github.com/plurano/golusoris/idempotency"
+	"github.com/plurano/golusoris/idempotency/internal/storetest"
 )
 
 func acquire(t *testing.T, value idempotency.Store, key string) string {

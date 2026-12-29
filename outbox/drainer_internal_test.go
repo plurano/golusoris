@@ -14,10 +14,10 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/riverqueue/river"
 
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	"github.com/golusoris/golusoris/jobs"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	"github.com/plurano/golusoris/jobs"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 type atomicOrderArgs struct {

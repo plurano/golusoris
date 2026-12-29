@@ -18,7 +18,7 @@ import (
 
 	yamlv4 "go.yaml.in/yaml/v4"
 
-	"github.com/golusoris/golusoris/core/codec/yaml"
+	"github.com/plurano/golusoris/core/codec/yaml"
 )
 
 type manifest struct {

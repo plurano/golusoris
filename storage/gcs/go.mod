@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/storage/gcs. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/storage/gcs
+module github.com/plurano/golusoris/storage/gcs
 
 go 1.27.5
 
@@ -7,9 +6,9 @@ require (
 	cloud.google.com/go/auth v0.24.8
 	cloud.google.com/go/compute/metadata v0.10.0
 	cloud.google.com/go/storage v1.72.0
-	github.com/golusoris/golusoris v0.18.0
-	github.com/golusoris/golusoris/core v0.12.1
 	github.com/jonboulle/clockwork v0.5.0
+	github.com/plurano/golusoris v0.18.0
+	github.com/plurano/golusoris/core v0.12.1
 	go.uber.org/fx v1.24.0
 	google.golang.org/api v0.319.0
 )
@@ -130,6 +129,6 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/golusoris/golusoris => ../..
+replace github.com/plurano/golusoris => ../..
 
-replace github.com/golusoris/golusoris/core => ../../core
+replace github.com/plurano/golusoris/core => ../../core

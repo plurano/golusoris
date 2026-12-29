@@ -16,7 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/captcha"
+	"github.com/plurano/golusoris/auth/captcha"
 )
 
 func TestVerifier_Success(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/ai/llm"
+	"github.com/plurano/golusoris/ai/llm"
 )
 
 func TestResolveIgnoresNilOption(t *testing.T) {

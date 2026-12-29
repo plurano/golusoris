@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny"
 )
 
 func TestStubRunner_invokesFn(t *testing.T) {

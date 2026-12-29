@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/media/av"
+	"github.com/plurano/golusoris/media/av"
 )
 
 func TestNewProber_stubReturnsError(t *testing.T) {

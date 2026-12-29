@@ -13,8 +13,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/bootstrap"
-	"github.com/golusoris/golusoris/leader/gate"
+	"github.com/plurano/golusoris/bootstrap"
+	"github.com/plurano/golusoris/leader/gate"
 )
 
 // Positive: Module wires gate and starts loops when leader election is disabled.

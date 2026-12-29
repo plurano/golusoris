@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/promcheck"
+	"github.com/plurano/golusoris/testutil/promcheck"
 )
 
 const dashboard = `{

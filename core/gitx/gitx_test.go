@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/gitx"
+	"github.com/plurano/golusoris/core/gitx"
 )
 
 func TestNewIgnoresNilOption(t *testing.T) {

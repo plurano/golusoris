@@ -21,8 +21,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/storage"
-	"github.com/golusoris/golusoris/testutil/objstore"
+	"github.com/plurano/golusoris/storage"
+	"github.com/plurano/golusoris/testutil/objstore"
 )
 
 func startS3Bucket(t *testing.T, opts storage.S3Options) *storage.S3Bucket {

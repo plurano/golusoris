@@ -7,7 +7,7 @@ package pipeline
 import (
 	"crypto/hmac"
 
-	"github.com/golusoris/golusoris/media/img"
+	"github.com/plurano/golusoris/media/img"
 )
 
 // hmacEqual is a constant-time MAC comparison (wraps crypto/hmac.Equal). Kept as

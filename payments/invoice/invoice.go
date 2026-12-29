@@ -38,7 +38,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/golusoris/golusoris/money"
+	"github.com/plurano/golusoris/money"
 )
 
 // Status is the invoice lifecycle state.

@@ -18,8 +18,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/leader/internal/hook"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/leader/internal/hook"
 )
 
 func TestRunUntilStop_cancelEndsRun(t *testing.T) {

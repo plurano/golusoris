@@ -17,9 +17,9 @@ import (
 	"go.uber.org/fx"
 	"k8s.io/client-go/kubernetes"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/k8s/dra"
-	"github.com/golusoris/golusoris/k8s/podinfo"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/k8s/dra"
+	"github.com/plurano/golusoris/k8s/podinfo"
 )
 
 func newConfig(t *testing.T, yaml string) *config.Config {

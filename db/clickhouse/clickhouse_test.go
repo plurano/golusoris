@@ -11,9 +11,9 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/db/clickhouse"
-	chtestutil "github.com/golusoris/golusoris/testutil/clickhouse"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/db/clickhouse"
+	chtestutil "github.com/plurano/golusoris/testutil/clickhouse"
 )
 
 func TestDB_ExecAndQuery(t *testing.T) {

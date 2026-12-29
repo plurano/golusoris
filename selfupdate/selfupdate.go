@@ -45,8 +45,8 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/minio/selfupdate"
 
-	"github.com/golusoris/golusoris/core/errors"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/core/errors"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 const (

@@ -57,8 +57,8 @@ When your service outgrows `examples/hello`, add more modules to `fx.New` for th
 
 ```go
 import (
-    "github.com/golusoris/golusoris"
-    "github.com/golusoris/golusoris/otel"
+    "github.com/plurano/golusoris"
+    "github.com/plurano/golusoris/otel"
 )
 
 fx.New(
@@ -124,7 +124,7 @@ An application's main calls fx.New with only the modules it opts into; these exa
 %%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'ui-sans-serif, Segoe UI, Helvetica, Arial, sans-serif', 'fontSize': '15px', 'primaryColor': '#111a35', 'primaryTextColor': '#e2e8f0', 'primaryBorderColor': '#3b82f6', 'lineColor': '#3b82f6', 'edgeLabelBackground': '#111a35', 'tertiaryColor': '#0b1020'}}}%%
 flowchart TD
 main["main"]:::input --> compose["fx.New"]:::decide
-subgraph root["github.com/golusoris/golusoris"]
+subgraph root["github.com/plurano/golusoris"]
 db["Database & data<br/>db/pgx/<br/>db/migrate/"]:::step
 http["HTTP / API<br/>httpx/router/<br/>httpx/server/"]:::step
 jobs["Background work<br/>jobs/<br/>jobs/cron/"]:::step
@@ -143,7 +143,7 @@ classDef decide fill:#111a35,stroke:#8b5cf6,stroke-width:2px,color:#e2e8f0
 
 ### Core
 
-`core/` is its own Go module (`github.com/golusoris/golusoris/core`, ADR-0017): ~20 direct dependencies, importable by governance tools and small CLIs without the root module's graph. The capability contract every package participates in lives in [`capabilities.yaml`](capabilities.yaml).
+`core/` is its own Go module (`github.com/plurano/golusoris/core`, ADR-0017): ~20 direct dependencies, importable by governance tools and small CLIs without the root module's graph. The capability contract every package participates in lives in [`capabilities.yaml`](capabilities.yaml).
 
 | Module | Purpose | Key dep |
 | --- | --- | --- |
@@ -506,11 +506,11 @@ Heavy / CGO / native-dep packages each live in their own `go.mod` so the main fr
 
 | Topic | Documentation |
 | --- | --- |
-| Go package reference | [pkg.go.dev](https://pkg.go.dev/github.com/golusoris/golusoris) |
+| Go package reference | [pkg.go.dev](https://pkg.go.dev/github.com/plurano/golusoris) |
 | Coding principles & assurance contract | [Principles](docs/principles.md) |
 | Architecture Decisions (ADRs) | [Architecture Decisions](docs/adr/README.md) |
 | C4 Architecture models | [Architecture](docs/architecture/README.md) |
-| Minor-version migration guides | [Migration Guides](docs/migrations/v0.23.0.md) |
+| Minor-version migration guides | [Migration Guides](docs/migrations/v0.24.0.md) |
 | Root capability contract | [Capability contract](capabilities.yaml) |
 | Licensing split & DCO | [Licensing](LICENSING.md) |
 | Project governance & scope | [Governance](GOVERNANCE.md) |

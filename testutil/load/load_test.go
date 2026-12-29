@@ -12,7 +12,7 @@ import (
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 
-	"github.com/golusoris/golusoris/testutil/load"
+	"github.com/plurano/golusoris/testutil/load"
 )
 
 func TestAttack_happyPath(t *testing.T) {

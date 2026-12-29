@@ -7,7 +7,7 @@ package notify_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/notify"
 )
 
 func TestNewSMTPSender_Name(t *testing.T) {

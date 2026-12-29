@@ -37,8 +37,8 @@ import (
 	"go.uber.org/fx"
 	"golang.org/x/oauth2"
 
-	"github.com/golusoris/golusoris/core/config"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/config"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 const defaultDiscoveryTimeout = 10 * time.Second

@@ -13,8 +13,8 @@ import (
 
 	"google.golang.org/grpc/credentials"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/tlsx"
 )
 
 var errTLSPair = errors.New("grpc: tls requires cert_file and key_file")

@@ -7,7 +7,7 @@ package kafka_test
 import (
 	"fmt"
 
-	"github.com/golusoris/golusoris/pubsub/kafka"
+	"github.com/plurano/golusoris/pubsub/kafka"
 )
 
 func ExampleNewRecord() {

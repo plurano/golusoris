@@ -11,11 +11,11 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/httpx/middleware"
-	"github.com/golusoris/golusoris/idempotency"
-	"github.com/golusoris/golusoris/testutil/fxtest"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/idempotency"
+	"github.com/plurano/golusoris/testutil/fxtest"
 )
 
 // TestModule_DefaultsOnEmptyConfig asserts loadOptions returns the documented

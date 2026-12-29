@@ -5,7 +5,7 @@
 // Package bio provides bounded FASTA parsing and basic DNA/RNA sequence
 // helpers.
 //
-// Import directly: github.com/golusoris/golusoris/science/bio
+// Import directly: github.com/plurano/golusoris/science/bio
 package bio
 
 import (

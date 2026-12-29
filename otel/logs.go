@@ -13,7 +13,7 @@ import (
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel/trace"
 
-	corelog "github.com/golusoris/golusoris/core/log"
+	corelog "github.com/plurano/golusoris/core/log"
 )
 
 // Record attribute keys [TraceHandler] writes. Loki derived fields and

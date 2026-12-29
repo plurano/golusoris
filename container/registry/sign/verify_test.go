@@ -30,8 +30,8 @@ import (
 	"github.com/sigstore/sigstore/pkg/signature"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	"github.com/golusoris/golusoris/container/registry"
-	"github.com/golusoris/golusoris/container/registry/sign"
+	"github.com/plurano/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry/sign"
 )
 
 func keyPolicy(pub crypto.PublicKey) sign.Policy {

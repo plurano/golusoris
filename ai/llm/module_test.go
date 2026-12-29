@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestNewClientReturnsOpenAIClient(t *testing.T) {

@@ -27,10 +27,10 @@ import (
 	"github.com/redis/rueidis"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/retry"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/realtime/pubsub"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/retry"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/realtime/pubsub"
 )
 
 const (

@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module because gonum/plot pulls font and image
 // rendering libraries that add ~20 MB to the dep graph.
-// Import directly: github.com/golusoris/golusoris/science/plot
+// Import directly: github.com/plurano/golusoris/science/plot
 package plot
 
 import (

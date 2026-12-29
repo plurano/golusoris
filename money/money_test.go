@@ -9,7 +9,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/golusoris/golusoris/money"
+	"github.com/plurano/golusoris/money"
 )
 
 func TestNew_string(t *testing.T) {

@@ -9,8 +9,8 @@ import (
 	"crypto/ecdsa"
 	"testing"
 
-	"github.com/golusoris/golusoris/container/registry/sign"
-	"github.com/golusoris/golusoris/container/registry/sign/signtest"
+	"github.com/plurano/golusoris/container/registry/sign"
+	"github.com/plurano/golusoris/container/registry/sign/signtest"
 )
 
 func imageRoundTrip(t *testing.T, signer crypto.Signer) {

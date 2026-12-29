@@ -11,7 +11,7 @@ import (
 
 	sentrygo "github.com/getsentry/sentry-go"
 
-	corelog "github.com/golusoris/golusoris/core/log"
+	corelog "github.com/plurano/golusoris/core/log"
 )
 
 // sentryHandler is a slog.Handler that forwards Error-level records to

@@ -13,7 +13,7 @@ import (
 
 	cm "github.com/caddyserver/certmagic"
 
-	"github.com/golusoris/golusoris/httpx/autotls/certmagic"
+	"github.com/plurano/golusoris/httpx/autotls/certmagic"
 )
 
 func TestNewRequiresDomains(t *testing.T) {

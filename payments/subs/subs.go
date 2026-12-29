@@ -31,9 +31,9 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/id"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/id"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Status is the subscription lifecycle state.

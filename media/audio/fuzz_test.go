@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/golusoris/golusoris/media/audio"
+	"github.com/plurano/golusoris/media/audio"
 )
 
 // FuzzProbe drives the untrusted-bytes header path: it must never panic and

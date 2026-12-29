@@ -15,9 +15,9 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/validate/nilcheck"
-	"github.com/golusoris/golusoris/idempotency/internal/storeutil"
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/core/validate/nilcheck"
+	"github.com/plurano/golusoris/idempotency/internal/storeutil"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 const (

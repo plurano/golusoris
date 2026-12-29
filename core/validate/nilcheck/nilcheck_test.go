@@ -7,7 +7,7 @@ package nilcheck_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/core/validate/nilcheck"
+	"github.com/plurano/golusoris/core/validate/nilcheck"
 )
 
 func TestIsNilPositive(t *testing.T) {

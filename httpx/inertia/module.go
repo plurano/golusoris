@@ -13,9 +13,9 @@ import (
 	gonertia "github.com/romsar/gonertia/v3"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 const defaultSSRTimeout = 30 * time.Second

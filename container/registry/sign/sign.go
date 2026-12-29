@@ -48,8 +48,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/golusoris/golusoris/container/registry"
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/container/registry"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 const (

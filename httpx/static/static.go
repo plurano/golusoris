@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Options tunes the handler. Zero value uses sensible defaults.

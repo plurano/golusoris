@@ -35,7 +35,7 @@ import (
 	"go.uber.org/fx"
 	"google.golang.org/api/iterator"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // ErrClosed is returned by [Client] methods called after [Client.Close].

@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // maxTicks bounds a periodic loop (HISS-02): 2^30 ticks at one a second is about 34 years.

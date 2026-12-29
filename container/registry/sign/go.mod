@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/container/registry/sign. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/container/registry/sign
+module github.com/plurano/golusoris/container/registry/sign
 
 go 1.27.5
 
@@ -7,11 +6,11 @@ require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
 	github.com/digitorus/timestamp v0.0.0-20260914073129-b4b58b92aa51
 	github.com/go-openapi/runtime v0.36.0
-	github.com/golusoris/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c
-	github.com/golusoris/golusoris/core v0.12.1
 	github.com/google/go-containerregistry v0.22.1
 	github.com/in-toto/attestation v1.2.0
 	github.com/jonboulle/clockwork v0.5.0
+	github.com/plurano/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c
+	github.com/plurano/golusoris/core v0.12.1
 	github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a
 	github.com/sigstore/rekor v1.6.6
 	github.com/sigstore/sigstore v1.11.4
@@ -117,6 +116,6 @@ require (
 	gotest.tools/v3 v3.5.2 // indirect
 )
 
-replace github.com/golusoris/golusoris/container/registry => ../
+replace github.com/plurano/golusoris/container/registry => ../
 
-replace github.com/golusoris/golusoris/core => ../../../core
+replace github.com/plurano/golusoris/core => ../../../core

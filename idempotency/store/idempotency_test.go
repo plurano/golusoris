@@ -12,7 +12,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 func TestNewMemoryStoreWithClock_TypedNilFallsBack(t *testing.T) {

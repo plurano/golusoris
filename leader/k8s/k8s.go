@@ -31,9 +31,9 @@ import (
 	"k8s.io/client-go/tools/leaderelection"
 	"k8s.io/client-go/tools/leaderelection/resourcelock"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/leader/internal/hook"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/leader/internal/hook"
 )
 
 // Options tunes the elector. See package doc for config keys.

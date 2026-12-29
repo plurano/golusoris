@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/container/registry/sign/kms/aws. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/container/registry/sign/kms/aws
+module github.com/plurano/golusoris/container/registry/sign/kms/aws
 
 go 1.27.5
 
@@ -7,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/kms v1.66.0
-	github.com/golusoris/golusoris/container/registry/sign v0.0.0-20261030052321-26a731438cab
+	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261030052321-26a731438cab
 	github.com/testcontainers/testcontainers-go v0.45.0
 )
 
@@ -82,8 +81,6 @@ require (
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.6 // indirect
 	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
-	github.com/golusoris/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c // indirect
-	github.com/golusoris/golusoris/core v0.12.1 // indirect
 	github.com/google/go-containerregistry v0.22.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
@@ -118,6 +115,8 @@ require (
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/pkg/errors v0.9.1 // indirect
+	github.com/plurano/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c // indirect
+	github.com/plurano/golusoris/core v0.12.1 // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/sassoftware/relic/v8 v8.2.0 // indirect
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1 // indirect
@@ -166,8 +165,8 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/golusoris/golusoris/container/registry => ../../..
+replace github.com/plurano/golusoris/container/registry => ../../..
 
-replace github.com/golusoris/golusoris/container/registry/sign => ../..
+replace github.com/plurano/golusoris/container/registry/sign => ../..
 
-replace github.com/golusoris/golusoris/core => ../../../../../core
+replace github.com/plurano/golusoris/core => ../../../../../core

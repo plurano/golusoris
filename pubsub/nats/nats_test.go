@@ -18,10 +18,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	"github.com/golusoris/golusoris/pubsub/nats"
-	natstestutil "github.com/golusoris/golusoris/testutil/nats"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/nats"
+	natstestutil "github.com/plurano/golusoris/testutil/nats"
 )
 
 // TestModule_providesClient checks the module's graph without a server: ValidateApp

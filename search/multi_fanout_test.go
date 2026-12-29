@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/search"
+	"github.com/plurano/golusoris/search"
 )
 
 // hold is how long a probe backend stays inside Search. Long enough that

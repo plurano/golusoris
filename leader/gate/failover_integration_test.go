@@ -19,11 +19,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/leader/gate"
-	leaderpg "github.com/golusoris/golusoris/leader/pg"
-	"github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/leader/gate"
+	leaderpg "github.com/plurano/golusoris/leader/pg"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 const defaultTestRetry = 200 * time.Millisecond

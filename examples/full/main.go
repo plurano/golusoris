@@ -15,10 +15,10 @@ package main
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris"
-	"github.com/golusoris/golusoris/authz"
-	"github.com/golusoris/golusoris/otel"
-	"github.com/golusoris/golusoris/payments/stripe"
+	"github.com/plurano/golusoris"
+	"github.com/plurano/golusoris/authz"
+	"github.com/plurano/golusoris/otel"
+	"github.com/plurano/golusoris/payments/stripe"
 )
 
 func main() {

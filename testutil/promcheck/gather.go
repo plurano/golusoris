@@ -12,7 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 // kinds maps exposition types to catalog kinds; untyped series read as gauges.

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/errors"
 )
 
 func TestCodeStatus(t *testing.T) {

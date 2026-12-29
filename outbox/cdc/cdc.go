@@ -50,15 +50,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
-	dbcdc "github.com/golusoris/golusoris/db/cdc"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/internal/requesterr"
-	"github.com/golusoris/golusoris/outbox"
-	"github.com/golusoris/golusoris/pubsub/gcp"
-	"github.com/golusoris/golusoris/pubsub/kafka"
-	"github.com/golusoris/golusoris/pubsub/nats"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
+	dbcdc "github.com/plurano/golusoris/db/cdc"
+	httpclient "github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/internal/requesterr"
+	"github.com/plurano/golusoris/outbox"
+	"github.com/plurano/golusoris/pubsub/gcp"
+	"github.com/plurano/golusoris/pubsub/kafka"
+	"github.com/plurano/golusoris/pubsub/nats"
 )
 
 const (

@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/channel"
-	"github.com/golusoris/golusoris/webhooks/out"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/channel"
+	"github.com/plurano/golusoris/webhooks/out"
 )
 
 func sampleConfig() channel.Config {

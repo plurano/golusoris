@@ -14,7 +14,7 @@ Source: [tagged source](https://github.com/open-telemetry/opentelemetry-go/tree/
 ```go
 import "go.opentelemetry.io/otel"
 
-tracer := otel.Tracer("github.com/golusoris/golusoris/mypackage")
+tracer := otel.Tracer("github.com/plurano/golusoris/mypackage")
 
 ctx, span := tracer.Start(ctx, "operation-name")
 defer span.End()
@@ -29,7 +29,7 @@ span.SetStatus(codes.Error, "something went wrong")
 ```go
 import "go.opentelemetry.io/otel/metric"
 
-meter := otel.Meter("github.com/golusoris/golusoris/mypackage")
+meter := otel.Meter("github.com/plurano/golusoris/mypackage")
 
 counter, err := meter.Int64Counter("requests_total",
     metric.WithDescription("Total requests"),

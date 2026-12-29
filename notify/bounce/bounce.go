@@ -28,8 +28,8 @@ import (
 	"net/http"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	postmarkauth "github.com/golusoris/golusoris/notify/postmark"
+	gerr "github.com/plurano/golusoris/core/errors"
+	postmarkauth "github.com/plurano/golusoris/notify/postmark"
 )
 
 // Kind describes the event type.

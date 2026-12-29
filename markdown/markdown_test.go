@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/markdown"
+	"github.com/plurano/golusoris/markdown"
 )
 
 func TestRender_heading(t *testing.T) {

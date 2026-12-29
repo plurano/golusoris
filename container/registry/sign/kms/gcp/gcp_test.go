@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/gcp"
+	"github.com/plurano/golusoris/container/registry/sign/kms/gcp"
 )
 
 func digestOf(h crypto.Hash, msg string) []byte {

@@ -19,7 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/gcp"
+	"github.com/plurano/golusoris/container/registry/sign/kms/gcp"
 )
 
 const (

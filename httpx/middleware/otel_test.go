@@ -25,7 +25,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 // recordingStartObserver snapshots span attributes at both Sampler.ShouldSample and SpanProcessor.OnStart.

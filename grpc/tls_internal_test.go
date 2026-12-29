@@ -12,8 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/credentials"
 
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
 )
 
 func loopbackConnPair(t *testing.T) (net.Conn, net.Conn) {

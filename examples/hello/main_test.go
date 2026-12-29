@@ -17,9 +17,9 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/log"
-	"github.com/golusoris/golusoris/testutil/fxtest"
-	"github.com/golusoris/golusoris/testutil/testctx"
+	"github.com/plurano/golusoris/core/log"
+	"github.com/plurano/golusoris/testutil/fxtest"
+	"github.com/plurano/golusoris/testutil/testctx"
 )
 
 const testTimeout = 5 * time.Second

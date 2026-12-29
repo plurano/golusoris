@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EUPL-1.2
 
 // Package grafana builds Grafana dashboards in Go from
-// [github.com/golusoris/golusoris/observability/metricdef] definitions, on
+// [github.com/plurano/golusoris/observability/metricdef] definitions, on
 // the Grafana Foundation SDK. Panels derive their PromQL, units and
 // variables from the same Def the service registers, so a dashboard cannot
 // drift from what is emitted; testutil/promcheck verifies the rendered JSON.

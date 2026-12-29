@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/realtime/pubsub"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/realtime/pubsub"
 )
 
 // DefaultInvalidationTopic is the pub/sub topic invalidations travel on.

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/htmltmpl"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/htmltmpl"
 )
 
 // renderTmpl is a small helper exercising the default funcs through real

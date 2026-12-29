@@ -14,8 +14,8 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options configures the renderer; koanf-bound under the "htmltmpl" prefix.

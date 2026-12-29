@@ -16,7 +16,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/httpx/client"
 )
 
 var _ = client.Options{} == client.Options{} //nolint:gocritic // WHY: public option structs stay comparable, HISS-14.

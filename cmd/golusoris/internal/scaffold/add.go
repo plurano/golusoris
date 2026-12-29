@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 type moduleEntry struct {
@@ -22,14 +22,14 @@ type moduleEntry struct {
 
 // knownModules maps short names to their golusoris import paths and fx vars.
 var knownModules = map[string]moduleEntry{
-	"db":        {"github.com/golusoris/golusoris", "golusoris.DB"},
-	"http":      {"github.com/golusoris/golusoris", "golusoris.HTTP"},
-	"otel":      {"github.com/golusoris/golusoris", "golusoris.OTel"},
-	"cache":     {"github.com/golusoris/golusoris", "golusoris.CacheMemory"},
-	"jobs":      {"github.com/golusoris/golusoris", "golusoris.Jobs"},
-	"auth-oidc": {"github.com/golusoris/golusoris", "golusoris.AuthOIDC"},
-	"authz":     {"github.com/golusoris/golusoris", "golusoris.Authz"},
-	"k8s":       {"github.com/golusoris/golusoris", "golusoris.K8s"},
+	"db":        {"github.com/plurano/golusoris", "golusoris.DB"},
+	"http":      {"github.com/plurano/golusoris", "golusoris.HTTP"},
+	"otel":      {"github.com/plurano/golusoris", "golusoris.OTel"},
+	"cache":     {"github.com/plurano/golusoris", "golusoris.CacheMemory"},
+	"jobs":      {"github.com/plurano/golusoris", "golusoris.Jobs"},
+	"auth-oidc": {"github.com/plurano/golusoris", "golusoris.AuthOIDC"},
+	"authz":     {"github.com/plurano/golusoris", "golusoris.Authz"},
+	"k8s":       {"github.com/plurano/golusoris", "golusoris.K8s"},
 }
 
 // AddCmd returns the `golusoris add <module>` command.

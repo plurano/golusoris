@@ -13,8 +13,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/lockout"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/auth/lockout"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 func TestService_LocksAfterMaxFails(t *testing.T) {

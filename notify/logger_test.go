@@ -7,7 +7,7 @@ package notify_test
 import (
 	"log/slog"
 
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/notify"
 )
 
 func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }

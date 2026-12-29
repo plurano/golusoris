@@ -13,10 +13,10 @@ import (
 	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/idempotency/internal/storetest"
-	"github.com/golusoris/golusoris/idempotency/redis"
-	"github.com/golusoris/golusoris/idempotency/store"
-	redistest "github.com/golusoris/golusoris/testutil/redis"
+	"github.com/plurano/golusoris/idempotency/internal/storetest"
+	"github.com/plurano/golusoris/idempotency/redis"
+	"github.com/plurano/golusoris/idempotency/store"
+	redistest "github.com/plurano/golusoris/testutil/redis"
 )
 
 // maxAdvanceScans bounds the SCAN pages one simulated clock advance walks.

@@ -13,7 +13,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/jonboulle/clockwork"
 
-	jwtpkg "github.com/golusoris/golusoris/auth/jwt"
+	jwtpkg "github.com/plurano/golusoris/auth/jwt"
 )
 
 type testClaims struct {

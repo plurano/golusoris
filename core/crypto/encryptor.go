@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Encryptor seals/opens with a fixed key, so callers don't thread a raw key

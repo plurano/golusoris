@@ -14,8 +14,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/payments/subs"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/payments/subs"
 )
 
 var errUpsertBoom = errors.New("boom")

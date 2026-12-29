@@ -13,8 +13,8 @@ import (
 	"github.com/bartventer/httpcache"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/twotier"
 )
 
 func BenchmarkCacheHit(b *testing.B) { benchmarkHit(b, false) }

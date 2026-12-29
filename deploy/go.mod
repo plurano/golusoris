@@ -1,8 +1,7 @@
 // Isolated module: the heavy pulumi-aws dep tree never reaches the framework
 // root go.mod. Both reference programs share this dependency authority.
 //
-// Deprecated: this module moves to github.com/plurano/golusoris/deploy. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/deploy
+module github.com/plurano/golusoris/deploy
 
 go 1.27.5
 

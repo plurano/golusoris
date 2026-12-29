@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/httpx/autotls/autocert"
+	"github.com/plurano/golusoris/httpx/autotls/autocert"
 )
 
 func TestNewRequiresDomains(t *testing.T) {

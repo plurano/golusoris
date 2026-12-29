@@ -17,9 +17,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/core/clock"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/clock"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 const testTimeout = 30 * time.Second

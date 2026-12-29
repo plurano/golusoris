@@ -13,8 +13,8 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/golusoris/golusoris/pubsub/kafka"
-	kafkatest "github.com/golusoris/golusoris/testutil/kafka"
+	"github.com/plurano/golusoris/pubsub/kafka"
+	kafkatest "github.com/plurano/golusoris/testutil/kafka"
 )
 
 // newTestClient creates a kafka.Client connected to the given broker address.

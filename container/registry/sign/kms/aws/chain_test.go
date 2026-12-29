@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/aws"
+	"github.com/plurano/golusoris/container/registry/sign/kms/aws"
 )
 
 const (

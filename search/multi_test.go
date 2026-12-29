@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/search"
+	"github.com/plurano/golusoris/search"
 )
 
 // errSearcher always fails, to exercise the error-tolerant policy.

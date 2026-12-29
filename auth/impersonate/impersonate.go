@@ -29,8 +29,8 @@ import (
 	"net/http"
 	"strings"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // HeaderImpersonating is set by the middleware on every response so

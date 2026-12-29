@@ -34,7 +34,7 @@ import (
 	"github.com/maypok86/otter/v2"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Cache is the concrete otter cache type used by this module.

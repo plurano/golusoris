@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/golusoris/golusoris/idempotency"
+	"github.com/plurano/golusoris/idempotency"
 )
 
 // countingHealth answers Check with a fresh status per execution.

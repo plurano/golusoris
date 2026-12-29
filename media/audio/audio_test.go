@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/media/audio"
+	"github.com/plurano/golusoris/media/audio"
 )
 
 // fixtures live in testdata/, generated from a 1 kHz tone (see AGENTS.md).

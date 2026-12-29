@@ -20,12 +20,12 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	"github.com/golusoris/golusoris/db/migrate/internal/upcount"
-	migratesqlite "github.com/golusoris/golusoris/db/migrate/sqlite"
-	dbsqlite "github.com/golusoris/golusoris/db/sqlite"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	"github.com/plurano/golusoris/db/migrate/internal/upcount"
+	migratesqlite "github.com/plurano/golusoris/db/migrate/sqlite"
+	dbsqlite "github.com/plurano/golusoris/db/sqlite"
 )
 
 // twoMigrations is an embedded migration set: two tables, each with a down step.

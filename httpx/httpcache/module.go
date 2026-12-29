@@ -12,9 +12,9 @@ import (
 	"github.com/redis/rueidis"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/twotier"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func loadOptions(cfg *config.Config) (Options, error) {

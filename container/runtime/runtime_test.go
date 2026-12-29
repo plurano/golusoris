@@ -7,7 +7,7 @@ package runtime_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/container/runtime"
+	"github.com/plurano/golusoris/container/runtime"
 )
 
 func TestDetectPopulatesHostname(t *testing.T) {

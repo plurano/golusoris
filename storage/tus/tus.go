@@ -52,9 +52,9 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/storage"
 )
 
 // CompletedUpload is emitted once an upload finishes and its bytes are in the

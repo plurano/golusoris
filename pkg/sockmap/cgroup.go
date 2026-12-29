@@ -13,7 +13,7 @@ import (
 	"os"
 	"strings"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // cgroupV2Mount is the unified-hierarchy mount point. The SOCK_OPS attach

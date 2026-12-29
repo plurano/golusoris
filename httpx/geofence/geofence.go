@@ -31,9 +31,9 @@ import (
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 // Options configures the geofence middleware.

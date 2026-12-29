@@ -14,9 +14,9 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/media/img"
-	"github.com/golusoris/golusoris/media/img/pipeline"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/media/img"
+	"github.com/plurano/golusoris/media/img/pipeline"
 )
 
 const testSecret = "test-secret-0123456789abcdef" // >=16 bytes

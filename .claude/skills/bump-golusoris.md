@@ -17,12 +17,12 @@ Bump golusoris to version: `$ARGUMENTS` (e.g. `v0.5.0` or `latest`)
 ```sh
 golusoris bump $ARGUMENTS
 # or manually:
-go get github.com/golusoris/golusoris/core@$ARGUMENTS github.com/golusoris/golusoris@$ARGUMENTS
+go get github.com/plurano/golusoris/core@$ARGUMENTS github.com/plurano/golusoris@$ARGUMENTS
 go mod tidy
 ```
 
 2. **Read migration guide** for target version:
- Check `docs/migrations/` in `github.com/golusoris/golusoris` at target tag.
+ Check `docs/migrations/` in `github.com/plurano/golusoris` at target tag.
  Each file is named `v<major>.<minor>.x.md` and contains:
  - Breaking API changes with before/after snippets.
  - New required config keys.

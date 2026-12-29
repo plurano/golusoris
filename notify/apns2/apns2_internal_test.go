@@ -22,7 +22,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/notify"
 )
 
 func testP8Key(t *testing.T) []byte {

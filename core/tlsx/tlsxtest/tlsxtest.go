@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx"
 )
 
 // Fixed validity window: certificates stay valid for any test run date

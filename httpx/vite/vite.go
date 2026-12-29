@@ -19,7 +19,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Entry is a single manifest entry. Not all fields are always populated;

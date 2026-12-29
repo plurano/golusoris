@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/db/timescale"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/db/timescale"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 // TestDB_Lifecycle exercises the full hypertable lifecycle against a real

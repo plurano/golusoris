@@ -15,8 +15,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
 )
 
 // tagHandler appends its tag to the "chain" attribute so tests can read the

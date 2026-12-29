@@ -17,7 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/k8s/nfd"
+	"github.com/plurano/golusoris/k8s/nfd"
 )
 
 func TestWriteFeatureFile_writesSortedLines(t *testing.T) {

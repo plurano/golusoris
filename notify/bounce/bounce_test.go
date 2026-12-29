@@ -18,8 +18,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify/bounce"
-	postmarkauth "github.com/golusoris/golusoris/notify/postmark"
+	"github.com/plurano/golusoris/notify/bounce"
+	postmarkauth "github.com/plurano/golusoris/notify/postmark"
 )
 
 type recorder struct {

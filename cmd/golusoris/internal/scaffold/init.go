@@ -16,8 +16,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/clikit"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // InitCmd returns the `golusoris init <name>` command.
@@ -73,7 +73,7 @@ func initApp(name, module string) error {
 	}
 
 	fmt.Printf("\nApp scaffolded in ./%s (EUPL-1.2, REUSE-ready)\n", dir)
-	fmt.Printf("Next steps:\n  cd %s\n  go get github.com/golusoris/golusoris/core@latest\n  go mod tidy\n  go run ./cmd/app\n", dir)
+	fmt.Printf("Next steps:\n  cd %s\n  go get github.com/plurano/golusoris/core@latest\n  go mod tidy\n  go run ./cmd/app\n", dir)
 	return nil
 }
 
@@ -149,8 +149,8 @@ package main
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
 )
 
 func main() {

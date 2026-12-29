@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/fuzz"
+	"github.com/plurano/golusoris/testutil/fuzz"
 )
 
 func TestRoundTrip_string(t *testing.T) {

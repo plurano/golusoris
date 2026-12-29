@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/codec/jcs"
+	"github.com/plurano/golusoris/core/codec/jcs"
 )
 
 // vectors holds cyberphone/json-canonicalization testdata @ 19d51d7

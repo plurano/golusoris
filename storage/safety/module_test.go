@@ -13,9 +13,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/storage/safety"
-	"github.com/golusoris/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/storage/safety"
+	"github.com/plurano/golusoris/testutil/configfile"
 )
 
 // bootSafety boots the safety Module against cfg and populates the provided

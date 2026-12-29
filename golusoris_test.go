@@ -13,8 +13,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris"
-	"github.com/golusoris/golusoris/otel"
+	"github.com/plurano/golusoris"
+	"github.com/plurano/golusoris/otel"
 )
 
 // TestCoreStartsAndStops asserts that golusoris.Core can be wired into an fx

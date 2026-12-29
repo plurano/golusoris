@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/web3/evm"
+	"github.com/plurano/golusoris/web3/evm"
 )
 
 func TestDial_Negative(t *testing.T) {

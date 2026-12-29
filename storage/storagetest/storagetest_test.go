@@ -13,8 +13,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage"
-	"github.com/golusoris/golusoris/storage/storagetest"
+	"github.com/plurano/golusoris/storage"
+	"github.com/plurano/golusoris/storage/storagetest"
 )
 
 type recordingTB struct {

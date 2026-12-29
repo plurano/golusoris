@@ -10,7 +10,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/golusoris/golusoris/k8s/metrics/prom"
+	"github.com/plurano/golusoris/k8s/metrics/prom"
 )
 
 type counterSink interface {

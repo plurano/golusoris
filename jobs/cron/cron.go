@@ -27,8 +27,8 @@ import (
 	"github.com/riverqueue/river"
 	rcron "github.com/robfig/cron/v3"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/internal/riverclientstate"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/internal/riverclientstate"
 )
 
 // parser matches robfig v3's default (5-field + descriptors).

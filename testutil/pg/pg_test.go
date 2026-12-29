@@ -8,7 +8,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 // TestStart proves end-to-end that a real Postgres container boots, accepts a

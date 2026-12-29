@@ -16,8 +16,8 @@ import (
 	"go.uber.org/fx/fxtest"
 	"google.golang.org/grpc"
 
-	"github.com/golusoris/golusoris/core/config"
-	ourgrpc "github.com/golusoris/golusoris/grpc"
+	"github.com/plurano/golusoris/core/config"
+	ourgrpc "github.com/plurano/golusoris/grpc"
 )
 
 // authMW stands in for a graph-constructed singleton an interceptor depends on.

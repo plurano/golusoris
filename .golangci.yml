@@ -142,7 +142,7 @@ linters:
         - errors.WithMessage(
         - errors.WithMessagef(
         # golusoris/core/errors constructors create typed domain errors; wrapping adds noise.
-        - github.com/golusoris/golusoris/core/errors.
+        - github.com/plurano/golusoris/core/errors.
         # tusd error constructors create protocol errors for HTTP tus handler.
         - github.com/tus/tusd/v2/pkg/handler.NewError(
         # stdlib leaf-error returns we forward verbatim — wrapping adds noise.
@@ -224,7 +224,7 @@ linters:
         - module: github.com/pkg/errors
           recommendations:
             - github.com/go-faster/errors
-            - github.com/golusoris/golusoris/core/errors
+            - github.com/plurano/golusoris/core/errors
           reason: "use go-faster/errors or golusoris/core/errors"
 
   exclusions:
@@ -335,7 +335,7 @@ formatters:
       sections:
         - standard
         - default
-        - prefix(github.com/golusoris/golusoris)
+        - prefix(github.com/plurano/golusoris)
       custom-order: true
 
 issues:

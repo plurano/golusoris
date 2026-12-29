@@ -17,9 +17,9 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/oidc"
-	"github.com/golusoris/golusoris/auth/session"
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/auth/oidc"
+	"github.com/plurano/golusoris/auth/session"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 const flowCookie = "sid"

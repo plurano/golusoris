@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/httpx/internal/secretparam"
+	"github.com/plurano/golusoris/httpx/internal/secretparam"
 )
 
 var (

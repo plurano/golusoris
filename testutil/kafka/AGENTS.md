@@ -12,7 +12,7 @@ integration tests. Follows same contract as `testutil/pg` and `testutil/redis`.
 ## API
 
 ```go
-import kafkatest "github.com/golusoris/golusoris/testutil/kafka"
+import kafkatest "github.com/plurano/golusoris/testutil/kafka"
 
 func TestMyHandler(t *testing.T) {
     addr := kafkatest.Addr(t)

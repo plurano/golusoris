@@ -18,9 +18,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/httpx/middleware"
-	"github.com/golusoris/golusoris/tenancy"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/tenancy"
 )
 
 func newConfig(t *testing.T) *config.Config {

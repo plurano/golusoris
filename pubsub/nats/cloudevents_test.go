@@ -11,8 +11,8 @@ import (
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	"github.com/golusoris/golusoris/pubsub/nats"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/nats"
 )
 
 func sampleEvent(id string) cloudevents.Event {

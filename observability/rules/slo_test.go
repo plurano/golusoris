@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/observability/rules"
+	"github.com/plurano/golusoris/observability/rules"
 )
 
 var availability = rules.EventsSLI{

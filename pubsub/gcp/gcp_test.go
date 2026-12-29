@@ -21,8 +21,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/pubsub/gcp"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/pubsub/gcp"
 )
 
 // maxPollIterations bounds every polling loop below (HISS-02: scalar upper

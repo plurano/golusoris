@@ -14,8 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
-	"github.com/golusoris/golusoris/testutil/promcheck"
+	"github.com/plurano/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/testutil/promcheck"
 )
 
 func testCatalog(t *testing.T) *metricdef.Catalog {

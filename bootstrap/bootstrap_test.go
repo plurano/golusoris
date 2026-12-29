@@ -15,10 +15,10 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/bootstrap"
+	"github.com/plurano/golusoris/bootstrap"
 )
 
-const framework = "github.com/golusoris/golusoris"
+const framework = "github.com/plurano/golusoris"
 
 // allowedPackage reports whether the lean entry point may link a framework package.
 func allowedPackage(importPath string) bool {

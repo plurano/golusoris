@@ -15,8 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/ai/tiny/serve/tflite"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny/serve/tflite"
 )
 
 // maxIntegrationLabels bounds the env-supplied label list so the loops below have a scalar upper bound (HISS-02).

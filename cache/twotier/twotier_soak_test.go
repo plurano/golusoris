@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/twotier"
-	"github.com/golusoris/golusoris/testutil/load"
-	redistest "github.com/golusoris/golusoris/testutil/redis"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/testutil/load"
+	redistest "github.com/plurano/golusoris/testutil/redis"
 )
 
 //nolint:paralleltest // WHY: soak tests sample process-wide metrics; parallel tests skew goroutines and heap.

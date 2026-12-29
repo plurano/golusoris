@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/jobs/workflow"
+	"github.com/plurano/golusoris/jobs/workflow"
 )
 
 func TestDefaultConfig(t *testing.T) {

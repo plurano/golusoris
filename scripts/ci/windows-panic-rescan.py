@@ -22,7 +22,7 @@ import time
 REPO = os.environ.get("GITHUB_REPOSITORY", "plurano/golusoris")
 ISSUE = "800"
 NIL = "invalid memory address or nil pointer dereference"
-FAIL_BUN = re.compile(r"FAIL\s+github\.com/golusoris/golusoris/db/bun\s")
+FAIL_BUN = re.compile(r"FAIL\s+github\.com/plurano/golusoris/db/bun\s")
 # #870 (cd0d780) merged here; earlier crashes are the known pre-fix cause.
 FIX_FLOOR = "2026-10-15T15:20:00Z"
 GH_TIMEOUT_SECONDS = 300

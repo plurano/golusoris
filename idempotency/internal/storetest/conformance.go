@@ -19,9 +19,9 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
-	"github.com/golusoris/golusoris/idempotency"
-	"github.com/golusoris/golusoris/idempotency/store"
-	"github.com/golusoris/golusoris/testutil/testctx"
+	"github.com/plurano/golusoris/idempotency"
+	"github.com/plurano/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/testutil/testctx"
 )
 
 const (

@@ -57,8 +57,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/singleflight"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/singleflight"
 )
 
 // l2 is the minimal distributed-tier contract twotier needs. The rueidis

@@ -12,7 +12,7 @@ import (
 	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/internal/testimages"
 )
 
 func TestOptionsImage(t *testing.T) {

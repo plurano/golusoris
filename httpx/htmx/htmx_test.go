@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/golusoris/httpx/htmx"
+	"github.com/plurano/golusoris/httpx/htmx"
 )
 
 func TestIsRequest(t *testing.T) {

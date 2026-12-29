@@ -14,7 +14,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/retry"
+	"github.com/plurano/golusoris/core/retry"
 )
 
 const (

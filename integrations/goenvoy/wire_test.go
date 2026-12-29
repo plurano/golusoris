@@ -14,10 +14,10 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/integrations/goenvoy"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/integrations/goenvoy"
 )
 
 // newCache builds an in-process cache for the transport tests (no otter TTL —

@@ -21,9 +21,9 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/storage/azblob/container"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/storage"
-	"github.com/golusoris/golusoris/storage/azblob"
-	"github.com/golusoris/golusoris/testutil/objstore"
+	"github.com/plurano/golusoris/core/storage"
+	"github.com/plurano/golusoris/storage/azblob"
+	"github.com/plurano/golusoris/testutil/objstore"
 )
 
 const testContainer = "conformance"

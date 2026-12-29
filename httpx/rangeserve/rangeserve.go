@@ -26,8 +26,8 @@ import (
 	"path/filepath"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Opener is implemented by storage backends that can open objects for

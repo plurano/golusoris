@@ -12,8 +12,8 @@ import (
 
 	"github.com/riverqueue/river"
 
-	"github.com/golusoris/golusoris/jobs"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	"github.com/plurano/golusoris/jobs"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 // greetArgs + greetWorker exercise the full round trip: register,

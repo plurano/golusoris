@@ -8,7 +8,7 @@
 //
 // This is a separate go.mod sub-module because it is Linux-specific and has no
 // meaning on other platforms.  It has no external Go dependencies (pure stdlib).
-// Import directly: github.com/golusoris/golusoris/hw/fssnap
+// Import directly: github.com/plurano/golusoris/hw/fssnap
 //
 // # ZFS
 //

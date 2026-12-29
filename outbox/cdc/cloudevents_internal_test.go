@@ -14,10 +14,10 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/require"
 
-	dbcdc "github.com/golusoris/golusoris/db/cdc"
-	"github.com/golusoris/golusoris/outbox"
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	"github.com/golusoris/golusoris/pubsub/kafka"
+	dbcdc "github.com/plurano/golusoris/db/cdc"
+	"github.com/plurano/golusoris/outbox"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/kafka"
 )
 
 const testEventID = "6e8bc430-9c3a-11d9-9669-0800200c9a66"

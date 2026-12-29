@@ -23,7 +23,7 @@ import (
 
 	bjh "github.com/benbjohnson/hashfs"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // FS mirrors the bjh.FS API so callers don't need to import both packages.

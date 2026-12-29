@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/golusoris/golusoris/cmd/golusoris/internal/scaffold"
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/cmd/golusoris/internal/scaffold"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 // Release builds set these through -ldflags -X (tools/.goreleaser.yml).

@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // List implements [Bucket]. Keys come back in ascending byte-wise order, so

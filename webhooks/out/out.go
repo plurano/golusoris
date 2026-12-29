@@ -37,9 +37,9 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/internal/requesterr"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/internal/requesterr"
 )
 
 // Status is the delivery outcome.

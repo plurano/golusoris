@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/core/config"
-	dbbun "github.com/golusoris/golusoris/db/bun"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/config"
+	dbbun "github.com/plurano/golusoris/db/bun"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 func TestOptionsFromConfig(t *testing.T) {

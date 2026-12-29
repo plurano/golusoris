@@ -21,8 +21,8 @@ import (
 	"github.com/sigstore/sigstore/pkg/signature"
 	"google.golang.org/protobuf/types/known/structpb"
 
-	"github.com/golusoris/golusoris/container/registry"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/container/registry"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 const (

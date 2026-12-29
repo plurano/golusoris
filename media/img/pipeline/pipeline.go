@@ -13,10 +13,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/media/img"
+	"github.com/plurano/golusoris/core/clock"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/media/img"
 )
 
 // minSecretLen is the smallest accepted HMAC key. 16 bytes (128 bits) is the

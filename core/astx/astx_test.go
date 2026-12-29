@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/astx"
+	"github.com/plurano/golusoris/core/astx"
 )
 
 func write(t *testing.T, root, rel, body string) string {
@@ -106,9 +106,9 @@ func testResolveMapping(t *testing.T, mapping map[string]string) {
 		in, want string
 		ok       bool
 	}{
-		{"github.com/golusoris/golusoris/config", "github.com/golusoris/golusoris/core/config", true},
-		{"github.com/golusoris/golusoris/clikit/tui", "github.com/golusoris/golusoris/core/clikit/tui", true},
-		{"github.com/golusoris/golusoris/configx", "github.com/golusoris/golusoris/configx", false},
+		{"github.com/plurano/golusoris/config", "github.com/plurano/golusoris/core/config", true},
+		{"github.com/plurano/golusoris/clikit/tui", "github.com/plurano/golusoris/core/clikit/tui", true},
+		{"github.com/plurano/golusoris/configx", "github.com/plurano/golusoris/configx", false},
 		{"fmt", "fmt", false},
 	}
 	for _, tc := range tests {
@@ -131,13 +131,13 @@ func testRewriteImportsEdgeCases(t *testing.T, mapping map[string]string) {
 
 func testRewriteImportsContent(t *testing.T, mapping map[string]string) {
 	t.Helper()
-	src := []byte("// Package main does things.\npackage main\n\nimport (\n\t\"fmt\"\n\n\tcfg \"github.com/golusoris/golusoris/config\" // keep alias\n\t\"gopkg.in/yaml.v3\"\n)\n\nfunc main() { fmt.Println(cfg.Module, yaml.Marshal) }\n")
+	src := []byte("// Package main does things.\npackage main\n\nimport (\n\t\"fmt\"\n\n\tcfg \"github.com/plurano/golusoris/config\" // keep alias\n\t\"gopkg.in/yaml.v3\"\n)\n\nfunc main() { fmt.Println(cfg.Module, yaml.Marshal) }\n")
 	out, changed, err := astx.RewriteImports(src, mapping)
 	if err != nil || !changed {
 		t.Fatalf("rewrite: changed=%v err=%v", changed, err)
 	}
 	s := string(out)
-	for _, want := range []string{`cfg "github.com/golusoris/golusoris/core/config" // keep alias`, `"github.com/golusoris/golusoris/core/codec/yaml"`, "// Package main does things."} {
+	for _, want := range []string{`cfg "github.com/plurano/golusoris/core/config" // keep alias`, `"github.com/plurano/golusoris/core/codec/yaml"`, "// Package main does things."} {
 		if !strings.Contains(s, want) {
 			t.Errorf("output missing %q:\n%s", want, s)
 		}
@@ -150,9 +150,9 @@ func testRewriteImportsContent(t *testing.T, mapping map[string]string) {
 func TestResolveAndRewriteImports(t *testing.T) {
 	t.Parallel()
 	mapping := map[string]string{
-		"github.com/golusoris/golusoris/config": "github.com/golusoris/golusoris/core/config",
-		"github.com/golusoris/golusoris/clikit": "github.com/golusoris/golusoris/core/clikit",
-		"gopkg.in/yaml.v3":                      "github.com/golusoris/golusoris/core/codec/yaml",
+		"github.com/plurano/golusoris/config": "github.com/plurano/golusoris/core/config",
+		"github.com/plurano/golusoris/clikit": "github.com/plurano/golusoris/core/clikit",
+		"gopkg.in/yaml.v3":                    "github.com/plurano/golusoris/core/codec/yaml",
 	}
 	testResolveMapping(t, mapping)
 	testRewriteImportsContent(t, mapping)
@@ -162,8 +162,8 @@ func TestResolveAndRewriteImports(t *testing.T) {
 func TestRewriteImportsFile(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	p := write(t, root, "f.go", "package f\n\nimport \"github.com/golusoris/golusoris/log\"\n\nvar _ = log.New\n")
-	mapping := map[string]string{"github.com/golusoris/golusoris/log": "github.com/golusoris/golusoris/core/log"}
+	p := write(t, root, "f.go", "package f\n\nimport \"github.com/plurano/golusoris/log\"\n\nvar _ = log.New\n")
+	mapping := map[string]string{"github.com/plurano/golusoris/log": "github.com/plurano/golusoris/core/log"}
 	changed, err := astx.RewriteImportsFile(p, mapping)
 	if err != nil || !changed {
 		t.Fatalf("changed=%v err=%v", changed, err)

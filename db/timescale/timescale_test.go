@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/db/timescale"
+	"github.com/plurano/golusoris/db/timescale"
 )
 
 func TestNew_notNil(t *testing.T) {

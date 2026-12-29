@@ -4,7 +4,7 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# Agent guide — core/ (module `github.com/golusoris/golusoris/core`)
+# Agent guide — core/ (module `github.com/plurano/golusoris/core`)
 
 **lean sub-module** every consumer can afford (ADR-0017): configuration,
 logging, clock, errors, crypto, ids, validation, build info, CLI kit, MCP
@@ -18,10 +18,10 @@ stay in root module and import core.
 - **Dependency budget.** Adding third-party module to `core/go.mod` is  reviewed decision; point of module is small trust surface. Heavy
  or CGO code belongs in root module or its own sub-module.
 - **No imports from root module.** Core must never import
- `github.com/golusoris/golusoris/<root-pkg>` — that is cycle. Tests use
+ `github.com/plurano/golusoris/<root-pkg>` — that is cycle. Tests use
  `go.uber.org/fx/fxtest` directly, not `testutil/`.
 - **Every package is listed in `capabilities.yaml`** with
- `module: github.com/golusoris/golusoris/core`; root drift test enforces it.
+ `module: github.com/plurano/golusoris/core`; root drift test enforces it.
 - **Own release line.** `core/vX.Y.Z` and `vX.Y.Z` version apart; core-only commit never bumps root (`exclude-paths` in `release-please-config.json`). Root `go.mod` requires released `core` version (in-repo `replace` for dev).
 
 ## Rules behind the reference

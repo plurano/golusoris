@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/db/sqlite"
+	"github.com/plurano/golusoris/db/sqlite"
 )
 
 type phase struct {

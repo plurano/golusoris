@@ -10,7 +10,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/golusoris/golusoris/observability/pprof"
+	"github.com/plurano/golusoris/observability/pprof"
 )
 
 func TestNoAuthAllowsIndex(t *testing.T) {

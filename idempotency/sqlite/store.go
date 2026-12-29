@@ -14,8 +14,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/idempotency/internal/sqlstore"
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/internal/sqlstore"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 const (
