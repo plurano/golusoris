@@ -106,9 +106,11 @@ The backend comes first because the front end waits for a template in another re
 
 The caller names a target directory. The server writes only below it and refuses `..`, symlinks that lead outside, and any `init` target below the root of an existing Git repository or not empty apart from `.git` at a repository root. Standard output stays reserved for the protocol.
 
-Before any Git command that writes, the server asks Git where it would work. It runs `git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel` in the target, without any `GIT_*` variable from its own environment. It continues only if the first two answers are `.git` directly below the real path of the target, the third is that path itself, and `.git` is not a symlink. Any other answer or an error is a refusal. An update always needs this check to pass. `init` skips it only for a target without `.git` that lies outside any repository.
+Some variables make Git work in another repository, whatever directory it runs in, `GIT_DIR` for example. The shared package therefore removes every variable that `git rev-parse --local-env-vars` lists from the environment of each program it starts: Git, Copier, `praetorctl` and the build tools. This holds for the command line and the server. The user's identity and SSH settings are not on that list and stay.
 
-One rule covers the known redirects: a `.git` file in a linked worktree or a submodule, an empty `.git` directory below another repository, a `commondir` file, and a `core.worktree` setting. In each case, adding `origin` or updating would write outside the named directory. Users of such a layout, or of an application below a repository root, run the command line instead. The check does not look at single files inside `.git`: Git follows a `config` file that is itself a symlink. The next paragraph covers why that is accepted.
+Before any command that writes, the server also asks Git where it would work. It runs `git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel` in the target. It continues only if the first two answers are `.git` directly below the real path of the target, the third is that path itself, and `.git` is not a symlink. Any other answer or an error is a refusal. An update always needs this check to pass. `init` skips it only for a target without `.git` when neither the target nor a directory above it has a `.git` entry. An error from Git never counts as "outside a repository".
+
+One rule covers the known redirects: a `.git` file in a linked worktree or a submodule, an empty `.git` directory below another repository, a `commondir` file, and a `core.worktree` setting. In these cases Git keeps its data or its files somewhere other than the named directory, so a write could land outside it. Users of such a layout, or of an application below a repository root, run the command line instead. The check does not look at single files or directories inside `.git`: Git follows a `config` file or an `objects` directory that is itself a symlink. The next paragraph covers why that is accepted.
 
 The caller also controls the answers file and the Git configuration of the directory it names. Every update checks `_src_path` and `_commit` against the fixed list before Copier starts. The server never runs install, generate, build or test steps for an update. The content of the named directory's `.git` counts as trusted because Git reads its configuration and hooks.
 
@@ -135,8 +137,8 @@ One application is one repository. Copier updates only clean Git repositories th
 | `origin` exists, but its address names no owner and repository | Stops before rendering |
 | Target below the root of an existing Git repository | Stops before rendering |
 | Target not empty, apart from `.git` at a repository root | Stops before rendering |
-| `.git` exists, but Git would work outside the target or reports an error (MCP server only) | Stops before any Git command that writes |
-| Update target without its own `.git` directory (MCP server only) | Stops before any Git command that writes |
+| `.git` exists, but Git would work outside the target or reports an error (MCP server only) | Stops before any command that writes |
+| Update target without its own `.git` directory (MCP server only) | Stops before any command that writes |
 | Answers file names another address or no release tag | Stops before Copier starts |
 | No Git repository, no commit or uncommitted files at an update | Stops before Copier starts and names what to do |
 | No network | Stops at the deadline and removes its temporary directory |
@@ -164,7 +166,7 @@ When a step after rendering fails, a second `init` refuses the target directory 
 
 ## Consequences
 
-- `golusoris init` needs Python 3.11 or newer, Git 2.27 or newer, Copier `9.19.2`, Go, Node tooling and `praetorctl` on the machine.
+- `golusoris init` needs Python 3.11 or newer, Git 2.31 or newer (the first with `rev-parse --path-format`), Copier `9.19.2`, Go, Node tooling and `praetorctl` on the machine.
 - The command line and the MCP server share one tested implementation, and `capabilities.yaml` is the only module list.
 - Applications commit their `.copier-answers.*.yml` files, so later template fixes can be replayed.
 - The user commits between two template updates, because Copier updates only a clean Git repository.
