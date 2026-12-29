@@ -106,9 +106,11 @@ The backend comes first because the front end waits for a template in another re
 
 The caller names a target directory. The server writes only below it and refuses `..`, symlinks that lead outside, and any `init` target below the root of an existing Git repository or not empty apart from `.git` at a repository root. Standard output stays reserved for the protocol.
 
-Before any Git command, the server also refuses a target whose `.git` exists but is not a directory. `init` may target a directory without `.git`; an update needs a target that holds its own `.git` directory, because Git would otherwise write to a repository above the named directory. A `.git` file, as in a linked worktree or a submodule, points to a Git directory elsewhere, and adding `origin` would write there. Users of a linked worktree, a submodule or an application below a repository root run the command line instead.
+Before any Git command that writes, the server asks Git where it would work. It runs `git rev-parse --path-format=absolute --git-dir --git-common-dir --show-toplevel` in the target, without any `GIT_*` variable from its own environment. It continues only if the first two answers are `.git` directly below the real path of the target, the third is that path itself, and `.git` is not a symlink. Any other answer or an error is a refusal. An update always needs this check to pass. `init` skips it only for a target without `.git` that lies outside any repository.
 
-The caller also controls the answers file and the Git configuration of the directory it names. Every update checks `_src_path` and `_commit` against the fixed list before Copier starts. The server never runs install, generate, build or test steps for an update. The named directory counts as trusted because Git reads its configuration and hooks.
+One rule covers the known redirects: a `.git` file in a linked worktree or a submodule, an empty `.git` directory below another repository, a `commondir` file, and a `core.worktree` setting. In each case, adding `origin` or updating would write outside the named directory. Users of such a layout, or of an application below a repository root, run the command line instead. The check does not look at single files inside `.git`: Git follows a `config` file that is itself a symlink. The next paragraph covers why that is accepted.
+
+The caller also controls the answers file and the Git configuration of the directory it names. Every update checks `_src_path` and `_commit` against the fixed list before Copier starts. The server never runs install, generate, build or test steps for an update. The content of the named directory's `.git` counts as trusted because Git reads its configuration and hooks.
 
 The writing tools exist only over stdio, where the client that starts the server already runs as the user. Over HTTP (`--transport http`) they are not registered. The `/mcp` route has no client authentication today, and Git can run a program that the configuration of a named directory sets, for example through `core.fsmonitor`. Offering them over HTTP needs its own decision record that covers client authentication, authorization and who vets the repositories.
 
@@ -133,8 +135,8 @@ One application is one repository. Copier updates only clean Git repositories th
 | `origin` exists, but its address names no owner and repository | Stops before rendering |
 | Target below the root of an existing Git repository | Stops before rendering |
 | Target not empty, apart from `.git` at a repository root | Stops before rendering |
-| `.git` exists but is not a directory (MCP server only) | Stops before any Git command |
-| Update target without its own `.git` directory (MCP server only) | Stops before any Git command |
+| `.git` exists, but Git would work outside the target or reports an error (MCP server only) | Stops before any Git command that writes |
+| Update target without its own `.git` directory (MCP server only) | Stops before any Git command that writes |
 | Answers file names another address or no release tag | Stops before Copier starts |
 | No Git repository, no commit or uncommitted files at an update | Stops before Copier starts and names what to do |
 | No network | Stops at the deadline and removes its temporary directory |
