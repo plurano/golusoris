@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/media/img. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/media/img
 
 go 1.27.5

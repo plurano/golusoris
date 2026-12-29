@@ -1,3 +1,4 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/hw/gpio. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/hw/gpio
 
 go 1.27.5
