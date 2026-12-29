@@ -40,19 +40,21 @@ Copier renders the templates and later replays template changes on the applicati
 - Template addresses come from a fixed list in the Go code, at exact release tags.
 - Before each update, the Go code reads `_src_path` and `_commit` from the answers file. It refuses duplicate keys, so that it and Copier cannot read different values from one file. The address must equal the entry in the fixed list, and the version must be a release tag; anything else stops before Copier starts.
 - Copier runs without `--trust` and with its own settings file, which holds only `{}`. The builder writes that file and names it in `COPIER_SETTINGS_PATH`. It replaces the settings of the user, so Copier runs no template task. A file without content does not work, because Copier refuses it.
-- Installing packages, generating clients, building and testing do run content of the rendered project. `init` runs these steps only with templates from the fixed list. Front-end packages are installed with `--ignore-scripts`, and a package that needs its script is allowed by name. `--ignore-scripts` does not stop everything: `pnpm` still runs the project's `.pnpmfile.cjs`. That is one more reason why `init` runs these steps only with templates from the fixed list.
+- Installing packages, generating clients, building and testing do run content of the rendered project. `init` runs these steps only with templates from the fixed list. Front-end packages are installed with `--ignore-scripts`, and a package that needs its script is allowed by name. `--ignore-scripts` does not stop everything: `pnpm` still runs the project's `.pnpmfile.cjs`.
 - An update runs none of these steps. It prints the commands for the user.
 
-Go code does everything around Copier:
+Go code does everything around Copier. During `init`, the steps run in this order:
 
-- refuse a target below the root of an existing Git repository, or a target that is not empty apart from `.git` at a repository root
-- read the module choice from `capabilities.yaml`
-- run `git init` after rendering when `.git` is absent
-- run `go mod tidy`, install the front-end packages and generate the clients
-- run `praetorctl adopt`
-- add the `origin` remote when it is absent
-- make one commit as the last step of `init` when it ran `git init`
-- look for conflicts after an update
+1. refuse a target below the root of an existing Git repository, or a target that is not empty apart from `.git` at a repository root
+2. read the module choice from `capabilities.yaml`
+3. render the templates with Copier
+4. run `git init` when `.git` is absent
+5. add the `origin` remote when it is absent
+6. run `go mod tidy`, install the front-end packages and generate the clients
+7. run `praetorctl adopt`
+8. make one commit as the last step of `init` when it ran `git init`
+
+After an update, Go code looks for conflicts.
 
 The proof is a CI job that generates an application, builds it, runs its tests, starts it, and gets an answer from the backend and from the page. Later one existing repository is rebuilt with the builder.
 
@@ -96,7 +98,7 @@ Each slice lands by itself and is proven in CI.
 2. **Front end.** `sveltesentio` first gets an application template. The builder adds it through `httpx/inertia` ([ADR-0009](0009-gonertia-for-inertia-adapter.md)) and `httpx/vite`. Backend and page both answer.
 3. **Clients and project files.** `goenvoy` clients, release files, documentation files, `praetorctl adopt`, and updates with a conflict check.
 4. **MCP.** `cmd/golusoris-mcp` calls the shared package.
-5. **Proof.** One existing repository is rebuilt.
+5. **Proof.** One existing repository is rebuilt. `init` builds into a new directory, and the application's own code is then moved over by hand. The existing repository is changed only through a normal pull request.
 
 The backend comes first because the front end waits for a template in another repository.
 
@@ -114,9 +116,9 @@ The `## Never` section of `cmd/golusoris-mcp/AGENTS.md` forbids side effects tod
 
 One application is one repository. Copier updates only clean Git repositories that already have a commit. `init` accepts a missing or empty directory outside any Git repository, or the root of a Git repository that holds only `.git`, such as a fresh clone of an empty repository. It refuses a directory below the root of an existing Git repository before rendering, because `praetorctl adopt` needs `.git` in the target directory itself.
 
-- Outside a Git repository, `init` renders the templates, runs `git init`, runs the other steps with `praetorctl adopt` after `git init`, and makes one commit as its last step, with the user's Git identity and hooks. If that commit fails, the files stay, and the command names the failed step and exits with an error.
+- Outside a Git repository, `init` renders the templates, runs `git init`, adds `origin`, runs `go mod tidy`, package install, client generation and `praetorctl adopt`, and makes one commit as its last step, with the user's Git identity and hooks. If that commit fails, the files stay, and the command names the failed step and exits with an error.
 - In a repository root that holds only `.git`, `init` does not run `git init` and makes no commit. It tells the user to commit before the first update.
-- `praetorctl adopt` takes the owner and the name of the repository from the `origin` remote, and its audit fails without them. When there is no `origin`, `init` adds one from the module path, such as `github.com/owner/app`. A module path that names no repository needs an option with the remote address; `init` never contacts the remote.
+- `praetorctl adopt` takes the owner and the name of the repository from the `origin` remote, and its audit fails without them. When `origin` is absent, `init` adds it before `praetorctl adopt` runs, because a later `praetorctl adopt` run does not fill in the missing owner and name. `init` takes the remote address from the module path when that path names a repository, and never contacts the remote. A module path names a repository only when the host is `github.com`, `gitlab.com` or `codeberg.org` and exactly an owner and a name follow; a `/vN` suffix is ignored. The default path `github.com/example/<name>` counts as naming no repository, so the builder never adds a remote for a repository the user does not own. Every other path needs an option with the remote address.
 - One update run updates one template. The Go code first checks that the target is in a Git repository with at least one commit and no uncommitted files. The Go check covers the whole repository, while Copier looks only at the project's own directory. An update never commits. The user reviews and commits, then updates the next template. The command names the templates still to update.
 
 ### 7. When something fails
@@ -132,10 +134,13 @@ One application is one repository. Copier updates only clean Git repositories th
 | No Git repository, no commit or uncommitted files at an update | Stops before Copier starts and names what to do |
 | No network | Stops at the deadline and removes its temporary directory |
 | Template tag gone | Stops and does not fall back to a branch |
+| `go mod tidy`, package install, client generation or `praetorctl adopt` fails | Keeps the files, makes no commit, names the failed step, prints the commands that are left and exits with an error |
 | First commit of `init` fails | Keeps the files, names the step and exits with an error |
 | Conflict during an update | Lists the files and exits with an error |
 
 The last case needs its own check, because Copier exits 0 after a conflict. The Go code reads the Git status for unmerged files and searches for conflict markers.
+
+When `go mod tidy`, package install, client generation or `praetorctl adopt` fails, a second `init` refuses the target directory because it is not empty, so the user runs the printed commands or deletes the directory.
 
 ## Alternatives considered
 
