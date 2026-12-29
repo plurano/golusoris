@@ -5,7 +5,9 @@
 
 """Keep large CI caches saved by main only, with planted cases for every rule.
 
-Covers the cache and setup actions of the actions organisation. Caches that other actions keep by themselves
+Every actions/* action outside NO_CACHE counts as a writer unless its setup inputs exempt it.
+Automatic setup-node caching from a root package.json is not checked.
+Caches that other actions keep by themselves
 (setup-uv, setup-qemu, setup-buildx, golangci-lint) are not checked here.
 """
 
@@ -14,6 +16,7 @@ from __future__ import annotations
 import unittest
 from functools import cache
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import workflow_aliases
 
@@ -46,6 +49,20 @@ LOCKFILE = "tools/markdownlint/package-lock.json"
 CACHE = "actions/cache"
 RESTORE = "actions/cache/restore"
 SETUP_GO = "actions/setup-go"
+NO_CACHE = {
+    "actions/attest",
+    "actions/attest-build-provenance",
+    RESTORE,
+    "actions/checkout",
+    "actions/configure-pages",
+    "actions/dependency-review-action",
+    "actions/deploy-pages",
+    "actions/download-artifact",
+    "actions/labeler",
+    "actions/stale",
+    "actions/upload-artifact",
+    "actions/upload-pages-artifact",
+}
 ALLOWED = {
     (CI, CACHE, PACT): "Only the pinned Pact FFI asset.",
     ("workflows/portability.yml", CACHE, PACT): "Only the pinned Pact FFI asset.",
@@ -87,17 +104,19 @@ def read_steps(text: str) -> list[dict[str, str]]:
 
 
 def writer_path(step: dict[str, str]) -> str | None:
-    """Identify explicit saves and setup actions that save by default or by input."""
-    action = step.get("action")
-    if action in {CACHE, "actions/cache/save"}:
-        return step.get("with.path", "")
-    if action == SETUP_GO and step.get("with.cache") != "false":
-        return step.get("with.go-version-file", "")
-    if action in {"actions/setup-node", "actions/setup-python"} and "with.cache" in step:
+    """Return the exception path for a potential writer, reserving None for non-writers."""
+    action = step.get("action", "")
+    if not action.startswith("actions/") or action in NO_CACHE:
+        return None
+    if action == SETUP_GO:
+        return None if step.get("with.cache") == "false" else step.get("with.go-version-file", "")
+    if action in {"actions/setup-node", "actions/setup-python"}:
+        if "with.cache" not in step:
+            return None
         if step["with.cache"] == "npm":
             return step.get("with.cache-dependency-path", "")
         return ""
-    return None
+    return step.get("with.path", "")
 
 
 def check_pair(steps: list[dict[str, str]], label: str, save_if: str, restore_if: str) -> list[str]:
@@ -142,9 +161,11 @@ def violations(files: dict[str, str]) -> list[str]:
     """Account for every covered writer and reject obsolete file, action and path exceptions."""
     found = []
     unused = set(ALLOWED)
+    unused_no_cache = NO_CACHE.copy()
     pairs = {ACTION: [], CI: []}
     for file, text in files.items():
         for step in read_steps(text):
+            unused_no_cache.discard(step.get("action", ""))
             if paired_step(file, step):
                 pairs[file].append(step)
                 continue
@@ -158,9 +179,21 @@ def violations(files: dict[str, str]) -> list[str]:
             else:
                 found.append(f"{file}: {step['job']}: unlisted {action} writer")
     found.extend(f"{file}: stale {action} exception for {path}" for file, action, path in sorted(unused))
+    found.extend(f"stale NO_CACHE entry for {action}" for action in sorted(unused_no_cache))
     found.extend(check_go(read_steps(files[ACTION]), pairs[ACTION]))
     found.extend(check_pair(pairs[CI], "testcontainers", IMAGE_SAVE, IMAGE_RESTORE))
     return found
+
+
+def read_files(root: Path) -> dict[str, str]:
+    """Read workflow and composite action sources relative to the GitHub directory."""
+    patterns = ("workflows/**/*.yml", "workflows/**/*.yaml", "actions/**/action.yml", "actions/**/action.yaml")
+    return {
+        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+        for pattern in patterns
+        for path in root.glob(pattern)
+        if path.is_file()
+    }
 
 
 class CacheSavePolicyTest(unittest.TestCase):
@@ -169,8 +202,7 @@ class CacheSavePolicyTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         """Read the same workflow and action inventory for every mutation."""
-        paths = [*ROOT.joinpath("workflows").iterdir(), *ROOT.glob("actions/*/action.yml")]
-        cls.files = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in paths if p.is_file()}
+        cls.files = read_files(ROOT)
 
     def test_real_files_pass(self) -> None:
         """Every checked-in cache writer has a policy and every exception is used."""
@@ -247,10 +279,44 @@ class CacheSavePolicyTest(unittest.TestCase):
             ("actions/setup-go@v7", "{cache: true}"),
             ("actions/setup-node@v7", "{cache: npm}"),
             ("actions/setup-python@v7", "{cache: pip}"),
+            ("actions/setup-java@v5", "{cache: maven}"),
+            ("actions/setup-dotnet@v5", "{cache: true}"),
+            ("actions/unknown@v1", "{cache: false}"),
         ]:
             action = uses.strip("'").partition("@")[0]
             job = f"  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: {uses}\n        with: {inputs}\n"
             self.plant(CI, "\njobs:\n", "\njobs:\n" + job, f"{CI}: extra: unlisted {action} writer")
+
+    def test_unknown_action(self) -> None:
+        """A new action may save a cache without any inputs."""
+        job = "  extra:\n    steps:\n      - uses: actions/unknown@v1\n"
+        self.plant(CI, "\njobs:\n", "\njobs:\n" + job, f"{CI}: extra: unlisted actions/unknown writer")
+
+    def test_stale_no_cache(self) -> None:
+        """Retire a non-writer exemption when its last use disappears."""
+        self.plant("workflows/stale.yml", "actions/stale@", "other/stale@", "stale NO_CACHE entry for actions/stale")
+
+    def test_discovery(self) -> None:
+        """Report writers in both YAML extensions and nested directories."""
+        action = "runs:\n  using: composite\n  steps:\n    - uses: actions/cache/save@v6\n"
+        workflow = "jobs:\n  extra:\n    steps:\n      - uses: actions/cache/save@v6\n"
+        cases = {
+            "actions/extra/action.yaml": (action, "runs"),
+            "actions/a/b/action.yml": (action, "runs"),
+            "workflows/extra.yaml": (workflow, "extra"),
+            "workflows/nested/extra.yml": (workflow, "extra"),
+        }
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for file, (text, _) in cases.items():
+                path = root / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            files = read_files(root)
+        found = violations(self.files | files)
+        for file, (_, job) in cases.items():
+            with self.subTest(file=file):
+                self.assertIn(f"{file}: {job}: unlisted actions/cache/save writer", found)
 
     def test_exceptions(self) -> None:
         """Only the listed action and path in the listed file qualify."""
