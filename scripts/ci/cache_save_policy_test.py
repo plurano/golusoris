@@ -3,12 +3,12 @@
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 # SPDX-License-Identifier: EUPL-1.2
 
-"""Keep large CI caches saved by main only, with planted cases for every rule.
+"""Check workflow and composite action references and keep large CI cache saves on main.
 
-Every actions/* action outside NO_CACHE counts as a writer unless its setup inputs exempt it.
-Automatic setup-node caching from a root package.json is not checked.
-Caches that other actions keep by themselves
-(setup-uv, setup-qemu, setup-buildx, golangci-lint) are not checked here.
+Check every job and step `uses:` against local files or reviewed external names and cache inputs.
+Every actions/* step outside NO_CACHE counts as a writer unless its setup inputs exempt it.
+This misses automatic setup-node caching from a root package.json, caches external actions keep
+by default (setup-uv, setup-qemu, setup-buildx, golangci-lint), and caches written by run: scripts.
 """
 
 from __future__ import annotations
@@ -45,6 +45,7 @@ IMAGE_COMMAND = r'''printf 'name=%s\n' "${ImageOS:-none}" >> "$GITHUB_OUTPUT"'''
 PACT = ".workingdir/cache/pact-ffi"
 API = "workflows/praetor-api.yml"
 REUSABLE = "workflows/ci-go.yml"
+REBUILD = "workflows/rebuild-on-base.yml"
 GO_FILE = "${{ inputs.go-version-file }}"
 LOCKFILE = "tools/markdownlint/package-lock.json"
 CACHE = "actions/cache"
@@ -64,6 +65,28 @@ NO_CACHE = {
     "actions/upload-artifact",
     "actions/upload-pages-artifact",
 }
+EXTERNAL = {
+    "anchore/sbom-action",
+    "anchore/sbom-action/download-syft",
+    "astral-sh/setup-uv",
+    "docker/build-push-action",
+    "docker/login-action",
+    "docker/setup-buildx-action",
+    "docker/setup-qemu-action",
+    "github/codeql-action/upload-sarif",
+    "golangci/golangci-lint-action",
+    "goreleaser/goreleaser-action",
+    "ossf/scorecard-action",
+    "plurano/golusoris/.github/actions/stop-on-draft",
+    "plurano/horistes/.github/workflows/release-please.yml",
+    "plurano/horistes/actions/docker-hub-mirror",
+    "plurano/horistes/actions/install-gitleaks",
+    "plurano/horistes/actions/regenerate",
+    "plurano/horistes/actions/release-pr-ci",
+    "plurano/horistes/actions/verified-download",
+    "sigstore/cosign-installer",
+}
+CACHE_INPUTS = {("docker/build-push-action", "no-cache", "true")}
 ALLOWED = {
     (CI, CACHE, PACT): "Only the pinned Pact FFI asset.",
     ("workflows/portability.yml", CACHE, PACT): "Only the pinned Pact FFI asset.",
@@ -81,16 +104,35 @@ ALLOWED = {
 
 
 class Source(NamedTuple):
-    """Keep the action type and steps from the same YAML parse."""
+    """Keep the action type, workflow calls and steps from the same YAML parse."""
 
     composite: bool
+    workflows: list[tuple[str, str]]
     steps: list[dict[str, str]]
+
+
+def uses_name(value: str) -> str:
+    """Preserve exact local paths and compare external names independently of ref and case."""
+    name = value.strip()
+    return name if name.startswith(".") else name.partition("@")[0].lower()
+
+
+def record_field(step: dict[str, str], fields: list[str], value: str) -> None:
+    """Collect cache policy fields regardless of their order in the step."""
+    match fields:
+        case ["uses"]:
+            step["action"] = uses_name(value)
+        case [field] if field in {"if", "id", "run", "shell"}:
+            step[field] = value
+        case ["with", field]:
+            step[f"with.{field.lower()}"] = value
 
 
 @cache
 def read_source(text: str) -> Source:
-    """Read the action type and group steps with aliases resolved at their use sites."""
+    """Group workflow calls and steps with aliases resolved at their use sites."""
     composite = False
+    workflows = []
     steps = {}
     for item in workflow_aliases.scalars(text.removesuffix("\n").split("\n")):
         if item["key"]:
@@ -99,6 +141,9 @@ def read_source(text: str) -> Source:
             case ["runs", "using"]:
                 composite = item["text"] == "composite"
                 continue
+            case ["jobs", job, "uses"]:
+                workflows.append((job, uses_name(item["text"])))
+                continue
             case ["jobs", job, "steps", index, *fields]:
                 pass
             case ["runs", "steps", index, *fields]:
@@ -106,15 +151,8 @@ def read_source(text: str) -> Source:
             case _:
                 continue
         step = steps.setdefault((job, index), {"job": job, "index": index})
-        match fields:
-            case ["uses"]:
-                name = item["text"].strip()
-                step["action"] = name if name.startswith(".") else name.partition("@")[0].lower()
-            case [field] if field in {"if", "id", "run", "shell"}:
-                step[field] = item["text"]
-            case ["with", field]:
-                step[f"with.{field.lower()}"] = item["text"]
-    return Source(composite, list(steps.values()))
+        record_field(step, fields, item["text"])
+    return Source(composite, workflows, list(steps.values()))
 
 
 def checked_local_action(action: str, files: dict[str, str]) -> bool:
@@ -125,6 +163,47 @@ def checked_local_action(action: str, files: dict[str, str]) -> bool:
         if file in files:
             return read_source(files[file]).composite
     return False
+
+
+def check_workflows(
+    file: str, workflows: list[tuple[str, str]], files: dict[str, str], unused: set[str],
+) -> list[str]:
+    """Accept local workflow files and reviewed external workflows only at job level."""
+    found = []
+    for job, workflow in workflows:
+        if workflow.startswith("./.github/workflows/") and workflow.removeprefix("./.github/") in files:
+            continue
+        if workflow in EXTERNAL and "/.github/workflows/" in workflow:
+            unused.discard(workflow)
+        else:
+            found.append(f"{file}: {job}: workflow {workflow} is not checked")
+    return found
+
+
+def check_action(
+    file: str, step: dict[str, str], files: dict[str, str], unused: set[str], unused_inputs: set[tuple[str, str, str]],
+) -> list[str]:
+    """Require a checked composite or a reviewed action and cache inputs outside actions/*."""
+    if "action" not in step or step["action"].startswith("actions/"):
+        return []
+    action = step["action"]
+    label = f"{file}: {step['job']}"
+    if action.startswith("."):
+        return [] if checked_local_action(action, files) else [f"{label}: local action {action} is not checked"]
+    if action not in EXTERNAL or "/.github/workflows/" in action:
+        return [f"{label}: action {action} is not checked"]
+    unused.discard(action)
+    found = []
+    for key, value in step.items():
+        if not key.startswith("with.") or "cache" not in key:
+            continue
+        field = key.removeprefix("with.")
+        row = (action, field, value)
+        if row in CACHE_INPUTS:
+            unused_inputs.discard(row)
+        else:
+            found.append(f"{label}: {action} input {field} is not checked")
+    return found
 
 
 def writer_path(step: dict[str, str]) -> str | None:
@@ -186,12 +265,15 @@ def violations(files: dict[str, str]) -> list[str]:
     found = []
     unused = set(ALLOWED)
     unused_no_cache = NO_CACHE.copy()
+    unused_external = EXTERNAL.copy()
+    unused_inputs = CACHE_INPUTS.copy()
     pairs = {ACTION: [], CI: []}
     for file, text in files.items():
-        for step in read_source(text).steps:
+        source = read_source(text)
+        found.extend(check_workflows(file, source.workflows, files, unused_external))
+        for step in source.steps:
+            found.extend(check_action(file, step, files, unused_external, unused_inputs))
             action = step.get("action", "")
-            if action.startswith(".") and not checked_local_action(action, files):
-                found.append(f"{file}: {step['job']}: local action {action} is not checked")
             unused_no_cache.discard(action)
             if paired_step(file, step):
                 pairs[file].append(step)
@@ -206,6 +288,10 @@ def violations(files: dict[str, str]) -> list[str]:
                 found.append(f"{file}: {step['job']}: unlisted {action} writer")
     found.extend(f"{file}: stale {action} exception for {path}" for file, action, path in sorted(unused))
     found.extend(f"stale NO_CACHE entry for {action}" for action in sorted(unused_no_cache))
+    found.extend(f"stale EXTERNAL entry for {name}" for name in sorted(unused_external))
+    found.extend(
+        f"stale CACHE_INPUTS entry for {action} input {field}={value}" for action, field, value in sorted(unused_inputs)
+    )
     found.extend(check_go(read_source(files[ACTION]).steps, pairs[ACTION]))
     found.extend(check_pair(pairs[CI], "testcontainers", IMAGE_SAVE, IMAGE_RESTORE))
     return found
@@ -318,6 +404,60 @@ class CacheSavePolicyTest(unittest.TestCase):
         """A new action may save a cache without any inputs."""
         job = "  extra:\n    steps:\n      - uses: actions/unknown@v1\n"
         self.plant(CI, "\njobs:\n", "\njobs:\n" + job, f"{CI}: extra: unlisted actions/unknown writer")
+
+    def test_unchecked_actions(self) -> None:
+        """Check composite steps, remote repository paths and container actions without inputs."""
+        self.plant(
+            APT, "  steps:\n", "  steps:\n    - uses: $/tools/x\n",
+            f"{APT}: runs: action $/tools/x is not checked",
+        )
+        for uses, name in (
+            ("plurano/golusoris/.github/actions/setup-go@" + "a" * 40, "plurano/golusoris/.github/actions/setup-go"),
+            ("Swatinem/rust-cache@v2", "swatinem/rust-cache"),
+            ("docker://alpine:3", "docker://alpine:3"),
+            ("other/action@v1", "other/action"),
+            (
+                "plurano/horistes/.github/workflows/release-please.yml@v1",
+                "plurano/horistes/.github/workflows/release-please.yml",
+            ),
+        ):
+            job = f"  extra:\n    steps:\n      - uses: {uses}\n"
+            self.plant(CI, "\njobs:\n", "\njobs:\n" + job, f"{CI}: extra: action {name} is not checked")
+
+    def test_external_cache_inputs(self) -> None:
+        """Require the reviewed input name, action and value together."""
+        for field, value in (("cache-to", "type=gha,mode=max"), ("cache-from", "type=gha"), ("no-cache", "false")):
+            message = f"{REBUILD}: rebuild: docker/build-push-action input {field} is not checked"
+            self.plant(REBUILD, "no-cache: true", f"{field}: {value}", message)
+        self.plant(
+            REBUILD, "docker/build-push-action@", "docker/setup-buildx-action@",
+            f"{REBUILD}: rebuild: docker/setup-buildx-action input no-cache is not checked",
+        )
+        self.plant(
+            REBUILD, "no-cache: true", "no-cache: true\n          use-CACHE-here: true",
+            f"{REBUILD}: rebuild: docker/build-push-action input use-cache-here is not checked",
+        )
+
+    def test_unchecked_workflows(self) -> None:
+        """Require an inventoried local workflow or an explicitly listed workflow at job level."""
+        for uses in (
+            "./tools/x.yml", "./.github/workflows/missing.yml", "other/repo/.github/workflows/ci.yml@v1",
+            "$/.github/workflows/ci.yml", "docker/build-push-action@v1",
+        ):
+            job = f"  extra:\n    uses: {uses}\n"
+            message = f"{CI}: extra: workflow {uses.partition('@')[0]} is not checked"
+            self.plant(CI, "\njobs:\n", "\njobs:\n" + job, message)
+
+    def test_stale_external_entries(self) -> None:
+        """Retire external names and input exceptions independently after their last use."""
+        self.plant(
+            "workflows/regenerate.yml", "plurano/horistes/actions/regenerate@", "actions/checkout@",
+            "stale EXTERNAL entry for plurano/horistes/actions/regenerate",
+        )
+        self.plant(
+            REBUILD, "no-cache: true", "pull: true",
+            "stale CACHE_INPUTS entry for docker/build-push-action input no-cache=true",
+        )
 
     def test_unchecked_local_actions(self) -> None:
         """Report each unchecked local step at its workflow or composite call site."""
