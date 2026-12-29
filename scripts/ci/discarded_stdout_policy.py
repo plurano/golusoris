@@ -7,8 +7,8 @@ Without CLI arguments, scans every regular *_test.sh file at any depth below scr
 sorted order. Decides each statement's redirections by a fixed allow-list: <, <<, <<- and
 <<< on fd 0, >, >> and >| on fd 2, 2>&1, and 2>&- leave stdout untouched; >, >> and >| on
 fd 1 plus unnumbered &>, &>> and >&word to a target that is not /dev/null send stdout to a
-file; >&2 and 1>&2 pass unless the same statement sends fd 2 to /dev/null before them; any
-/dev/null output target and every other form, >&- and 1>&- included, are reported on calls
+file; >&2 and 1>&2 copy fd 2's current target to fd 1 (refused after 2>&-); any /dev/null
+output target and every other form, >&- and 1>&- included, are reported on calls
 that run bash, sh or python3 directly, by path basename, through env, or inside a
 redirected subshell, { } block, && or || chain, loop, if or case whose inner statement
 does not send stdout to a file or pipe it. A call through env is accepted only as env,
@@ -41,11 +41,25 @@ INTERPRETERS = frozenset({"bash", "sh", "python3"})
 UNTOUCHED_INPUT_REDIRS = frozenset(
     (op, fd) for op in ("<", "<<", "<<-", "<<<") for fd in (None, "0")
 )
-STDERR_OUT_REDIRS = frozenset((op, "2") for op in (">", ">>", ">|"))
-STDOUT_FILE_REDIRS = frozenset(
-    {("&>", None), ("&>>", None)}
-    | {(op, fd) for op in (">", ">>", ">|") for fd in (None, "1")}
-)
+FD_STDOUT = "stdout"
+FD_STDERR = "stderr"
+FD_FILE = "file"
+FD_NULL = "/dev/null"
+FD_CLOSED = "closed"
+FD1_OUT_REDIRS = frozenset((op, fd) for op in (">", ">>", ">|") for fd in (None, "1"))
+FD2_OUT_REDIRS = frozenset((op, "2") for op in (">", ">>", ">|"))
+BOTH_OUT_REDIRS = frozenset({("&>", None), ("&>>", None)})
+DUP_ACTIONS = {
+    ("2", "1"): "copy_fd1",
+    ("2", "-"): "close_fd2",
+    (None, "2"): "copy_fd2",
+    ("1", "2"): "copy_fd2",
+}
+FD2_STATE_BY_TAG = {
+    "fd2_file": FD_FILE,
+    "fd2_null": FD_NULL,
+    "close_fd2": FD_CLOSED,
+}
 DUP_FD_RE = re.compile(r"[0-9]+-?")
 DBL_QUOTE_ESCAPES = frozenset({"$", "`", '"', "\\"})
 PLAIN_WORD_RE = re.compile(r"[A-Za-z0-9_./:,@%+=-]+")
@@ -62,6 +76,12 @@ UNSUPPORTED_REDIR_MESSAGE = (
     "unsupported redirection on an interpreter call; use expect_success or a plain form"
 )
 REFUSED_MESSAGES = frozenset({FINDING_MESSAGE, UNSUPPORTED_REDIR_MESSAGE})
+RESULT_BY_FD1: dict[str, str | bool | None] = {
+    FD_NULL: FINDING_MESSAGE,
+    FD_FILE: False,
+    FD_STDOUT: None,
+    FD_STDERR: None,
+}
 
 
 class PolicyError(RuntimeError):
@@ -141,14 +161,11 @@ def _word_value(word: dict[str, Any], budget: _Budget) -> tuple[str, str | None]
 
 def _classify_dup_redir(raw_fd: str | None, target: str | None) -> str:
     """Classify one >& redirection into a state tag or finding message."""
-    if raw_fd == "2" and target in {"1", "-"}:
-        return "untouched"
-    if raw_fd not in {None, "1"} or target is None:
-        return UNSUPPORTED_REDIR_MESSAGE
-    if target == "2":
-        return "copy_fd2"
-    if raw_fd is None and target != "-" and not DUP_FD_RE.fullmatch(target):
-        return FINDING_MESSAGE if target == "/dev/null" else "elsewhere"
+    action = DUP_ACTIONS.get((raw_fd, target))
+    if action is not None:
+        return action
+    if raw_fd is None and target is not None and target != "-" and not DUP_FD_RE.fullmatch(target):
+        return FINDING_MESSAGE if target == FD_NULL else "both_file"
     return UNSUPPORTED_REDIR_MESSAGE
 
 
@@ -158,10 +175,12 @@ def _classify_redir(redir: dict[str, Any], budget: _Budget) -> str:
     if key in UNTOUCHED_INPUT_REDIRS:
         return "untouched"
     _prefix, target = _word_value(redir["Word"], budget)
-    if key in STDERR_OUT_REDIRS:
-        return "fd2_null" if target == "/dev/null" else "untouched"
-    if key in STDOUT_FILE_REDIRS:
-        return FINDING_MESSAGE if target == "/dev/null" else "elsewhere"
+    if key in FD1_OUT_REDIRS:
+        return FINDING_MESSAGE if target == FD_NULL else "fd1_file"
+    if key in FD2_OUT_REDIRS:
+        return "fd2_null" if target == FD_NULL else "fd2_file"
+    if key in BOTH_OUT_REDIRS:
+        return FINDING_MESSAGE if target == FD_NULL else "both_file"
     if key[0] == ">&":
         return _classify_dup_redir(key[1], target)
     return UNSUPPORTED_REDIR_MESSAGE
@@ -169,20 +188,27 @@ def _classify_redir(redir: dict[str, Any], budget: _Budget) -> str:
 
 def _stdout_redirect(redirs: list[dict[str, Any]], budget: _Budget) -> str | bool | None:
     """Return a finding message if refused, False if stdout goes to a file, or None."""
-    stdout: str | bool | None = None
-    fd2_null = False
+    fd1 = FD_STDOUT
+    fd2 = FD_STDERR
     for redir in redirs[: MAX_AST_NODES + 1]:
         budget.step()
         tag = _classify_redir(redir, budget)
         if tag in REFUSED_MESSAGES:
             return tag
-        fd2_null = fd2_null or tag == "fd2_null"
-        # The shell applies redirections left to right: the last one naming stdout wins.
-        if tag == "elsewhere":
-            stdout = False
+        # Redirections apply left to right; N>&M copies M's target at that moment.
+        if tag == "fd1_file":
+            fd1 = FD_FILE
+        elif tag == "both_file":
+            fd1 = fd2 = FD_FILE
+        elif tag in FD2_STATE_BY_TAG:
+            fd2 = FD2_STATE_BY_TAG[tag]
+        elif tag == "copy_fd1":
+            fd2 = fd1
         elif tag == "copy_fd2":
-            stdout = FINDING_MESSAGE if fd2_null else None  # an outer redirect may own fd 2
-    return stdout
+            if fd2 == FD_CLOSED:
+                return UNSUPPORTED_REDIR_MESSAGE
+            fd1 = fd2
+    return RESULT_BY_FD1[fd1]
 
 
 def _command_name(exact: str | None) -> str:
