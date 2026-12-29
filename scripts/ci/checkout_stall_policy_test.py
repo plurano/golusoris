@@ -35,6 +35,11 @@ REQUIRED_ENV: dict[str, str] = {
     "GIT_HTTP_LOW_SPEED_LIMIT": "500000",
     "GIT_HTTP_LOW_SPEED_TIME": "60",
 }
+# A sparse checkout defaults to the filter blob:none: git then downloads the file contents during
+# `git checkout`, which actions/checkout does not retry. This filter leaves out no file, so all
+# contents arrive with the fetch, which it does retry.
+REQUIRED_FILTER = "blob:limit=1g"
+FILTER_INPUTS = frozenset({"filter", "sparse-checkout"})
 REQUIRED_NAMES_LOWER: dict[str, str] = {name.lower(): name for name in REQUIRED_ENV}
 
 # Closed list of workflows whose checkout steps keep Git's own behaviour:
@@ -73,6 +78,8 @@ class _ParsedWorkflow:
 
     checkouts: dict[tuple[str, str], int] = field(default_factory=dict)
     step_env: dict[tuple[str, str], dict[str, tuple[str, int]]] = field(default_factory=dict)
+    # The filter and sparse-checkout inputs of each step, by lower-case name.
+    step_inputs: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
     # (step or None, finding): a finding tied to a step counts only when that step is no checkout.
     mentions: list[tuple[tuple[str, str] | None, str]] = field(default_factory=list)
     malformed: list[str] = field(default_factory=list)
@@ -105,6 +112,9 @@ def _record_step(parsed: _ParsedWorkflow, rel: str, item: dict[str, Any]) -> Non
                 parsed.checkouts[(job, step)] = item["line"]
         case ["jobs", job, "steps", step, "uses", _, *_]:
             parsed.malformed.append(f"{where}: job {job} step {step} has non-scalar uses")
+        case ["jobs", job, "steps", step, "with", name, *_] if name.lower() in FILTER_INPUTS:
+            text = "" if item["key"] else item["text"]
+            parsed.step_inputs.setdefault((job, step), {})[name.lower()] = text
         case ["jobs", job, "steps", step, "env", name] if name.lower() in REQUIRED_NAMES_LOWER:
             if item["key"]:
                 scope = f"{where}: job {job} step {step} env sets {name}"
@@ -127,7 +137,7 @@ def _inspect_scalars(rel: str, items: list[dict[str, Any]]) -> _ParsedWorkflow:
 
 
 def _checkout_findings(rel: str, parsed: _ParsedWorkflow) -> list[str]:
-    """Return a finding for each checkout step without the exact quoted value of a variable."""
+    """Return a finding for each checkout step with a wrong variable or a filter that delays files."""
     findings: list[str] = []
     for (job, step), line in list(parsed.checkouts.items())[:MAX_SCALARS]:
         env = parsed.step_env.get((job, step), {})
@@ -143,6 +153,10 @@ def _checkout_findings(rel: str, parsed: _ParsedWorkflow) -> list[str]:
             elif env[name][0] != expected or env[name][1] not in QUOTED_STYLES:
                 got = f"{env[name][0]!r} (style {env[name][1]})"
                 findings.append(f"{where} env {name} must be quoted {expected!r}, got {got}")
+        inputs = parsed.step_inputs.get((job, step), {})
+        if inputs and inputs.get("filter") != REQUIRED_FILTER:
+            got = repr(inputs["filter"]) if "filter" in inputs else "none"
+            findings.append(f"{where} must set filter {REQUIRED_FILTER!r}, got {got}")
     return findings
 
 
@@ -401,6 +415,45 @@ class CheckoutStallPolicyTests(unittest.TestCase):
         for old, new, needle in mutations:
             with self.subTest(new=new):
                 self._assert_one(VALID_CHECKOUT_WORKFLOW.replace(old, new, 1), needle)
+
+    def test_planted_filter_that_delays_files(self) -> None:
+        """Report a sparse checkout without the filter, and any other filter on a checkout."""
+        sparse = "        with:\n          sparse-checkout: tools\n"
+        good = f"{sparse}          filter: {REQUIRED_FILTER}\n"
+        self.assertEqual(self._findings(VALID_CHECKOUT_WORKFLOW + good), [])
+        cases = (
+            (sparse, "must set filter 'blob:limit=1g', got none"),
+            ("        with:\n          Sparse-Checkout: |\n            tools\n", "got none"),
+            (f"{sparse}          filter: blob:none\n", "got 'blob:none'"),
+            ("        with:\n          filter: tree:0\n", "got 'tree:0'"),
+        )
+        for text, needle in cases:
+            with self.subTest(text=text):
+                self._assert_one(VALID_CHECKOUT_WORKFLOW + text, needle)
+
+    def test_filter_brings_file_contents_with_the_fetch(self) -> None:
+        """Check out with real git after the server is gone: only the required filter works."""
+        for wanted, works in ((REQUIRED_FILTER, True), ("blob:none", False)):
+            with self.subTest(filter=wanted), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp).resolve()
+                env = repo_git.fixture_environ()
+                client, sha = _prepare_bare_http_repo(root, env)
+                bare = root / "repo.git"
+                repo_git.run_git(["config", "uploadpack.allowFilter", "true"], cwd=bare, env=env)
+                repo_git.run_git(["remote", "add", "origin", bare.as_uri()], cwd=client, env=env)
+                fetch = ["fetch", "-q", "--no-tags", "--depth=1", f"--filter={wanted}", "origin", "main"]
+                repo_git.run_git(fetch, cwd=client, env=env)
+                bare.rename(root / "gone.git")
+                done = subprocess.run(  # noqa: S603 - fixed git argv in a temporary directory. # nosec B603
+                    ["git", "checkout", "-q", "--detach", sha],  # noqa: S607 - git on PATH.
+                    cwd=client,
+                    env=env,
+                    capture_output=True,
+                    timeout=FETCH_TIMEOUT_SECONDS,
+                    check=False,
+                )
+                self.assertEqual(done.returncode == 0, works, done.stderr)
+                self.assertEqual((client / "README.md").exists(), works)
 
     def test_planted_value_outside_checkout(self) -> None:
         """Report either variable on the workflow, a job, a container or another step.
