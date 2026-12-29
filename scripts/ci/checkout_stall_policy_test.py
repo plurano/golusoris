@@ -91,15 +91,31 @@ def _is_checkout_uses(value: str) -> bool:
     return action == "actions/checkout" or action.startswith("actions/checkout/")
 
 
-def _env_scope(path: list[str]) -> tuple[str, str] | None:
-    """Return (scope, variable) when path is an env entry of the workflow, a job or a container."""
+def _env_scope(path: list[str]) -> tuple[str, list[str]] | None:
+    """Return (scope, path below env) for the env of the workflow, a job or its container.
+
+    The env of a service container is left out: no step runs there.
+    """
     match path:
-        case ["env", name]:
-            return "workflow env", name
-        case ["jobs", job, "env", name]:
-            return f"job {job} env", name
-        case ["jobs", job, "container", "env", name]:
-            return f"job {job} container env", name
+        case ["env", *below]:
+            return "workflow env", below
+        case ["jobs", job, "env", *below]:
+            return f"job {job} env", below
+        case ["jobs", job, "container", "env", *below]:
+            return f"job {job} container env", below
+    return None
+
+
+def _shared_env_finding(item: dict[str, Any]) -> str | None:
+    """Return why one scalar of a shared env could set either variable, or None."""
+    scope = _env_scope(item["path"])
+    if scope is None:
+        return None
+    where, below = scope
+    if item["key"] and len(below) == 1 and below[0].lower() in REQUIRED_NAMES_LOWER:
+        return f"{where} sets {below[0]}; only checkout steps may"
+    if not item["key"] and not below and item["text"]:
+        return f"{where} is one value; list its variables so this test can read them"
     return None
 
 
@@ -115,6 +131,13 @@ def _record_step(parsed: _ParsedWorkflow, rel: str, item: dict[str, Any]) -> Non
         case ["jobs", job, "steps", step, "with", name, *_] if name.lower() in FILTER_INPUTS:
             text = "" if item["key"] else item["text"]
             parsed.step_inputs.setdefault((job, step), {})[name.lower()] = text
+        case ["jobs", job, "steps", step, "with"] if not item["key"] and item["text"]:
+            # An expression can hold a sparse-checkout input, so the filter finding applies.
+            parsed.step_inputs.setdefault((job, step), {})["with"] = item["text"]
+        case ["jobs", job, "steps", step, "env"] if not item["key"] and item["text"]:
+            scope = f"{where}: job {job} step {step} env is one value"
+            text = f"{scope}; list its variables so this test can read them"
+            parsed.mentions.append(((job, step), text))
         case ["jobs", job, "steps", step, "env", name] if name.lower() in REQUIRED_NAMES_LOWER:
             if item["key"]:
                 scope = f"{where}: job {job} step {step} env sets {name}"
@@ -129,10 +152,9 @@ def _inspect_scalars(rel: str, items: list[dict[str, Any]]) -> _ParsedWorkflow:
     parsed = _ParsedWorkflow()
     for item in items[:MAX_SCALARS]:
         _record_step(parsed, rel, item)
-        scope = _env_scope(item["path"])
-        if item["key"] and scope is not None and scope[1].lower() in REQUIRED_NAMES_LOWER:
-            text = f"{rel}:{item['line']}: {scope[0]} sets {scope[1]}; only checkout steps may"
-            parsed.mentions.append((None, text))
+        shared = _shared_env_finding(item)
+        if shared is not None:
+            parsed.mentions.append((None, f"{rel}:{item['line']}: {shared}"))
     return parsed
 
 
@@ -426,6 +448,7 @@ class CheckoutStallPolicyTests(unittest.TestCase):
             ("        with:\n          Sparse-Checkout: |\n            tools\n", "got none"),
             (f"{sparse}          filter: blob:none\n", "got 'blob:none'"),
             ("        with:\n          filter: tree:0\n", "got 'tree:0'"),
+            ("        with: ${{ fromJSON(inputs.with) }}\n", "must set filter 'blob:limit=1g', got none"),
         )
         for text, needle in cases:
             with self.subTest(text=text):
@@ -481,6 +504,25 @@ class CheckoutStallPolicyTests(unittest.TestCase):
         for body, needle in cases:
             with self.subTest(needle=needle):
                 self._assert_one(body, needle)
+
+    def test_planted_env_as_one_value_outside_checkout(self) -> None:
+        """Report an expression in place of the env mapping, and accept an empty env."""
+        job_line = "    timeout-minutes: 10\n"
+        base = VALID_CHECKOUT_WORKFLOW
+        value = "env: ${{ fromJSON(inputs.env) }}\n"
+        cases = (
+            (base.replace("jobs:\n", f"{value}jobs:\n", 1), "workflow env is one value"),
+            (base.replace(job_line, f"{job_line}    {value}", 1), "job build env is one value"),
+            (
+                base.replace(job_line, f"{job_line}    container:\n      {value}", 1),
+                "job build container env is one value",
+            ),
+            (f"{base}      - run: echo ok\n        {value}", "job build step #1 env is one value"),
+        )
+        for body, needle in cases:
+            with self.subTest(needle=needle):
+                self._assert_one(body, needle)
+                self.assertEqual(self._findings(body.replace(value, "env:\n")), [])
 
     def test_planted_new_workflow_without_env(self) -> None:
         """Detect a new .yml or .yaml workflow using actions/checkout (any case) without env."""
