@@ -39,6 +39,7 @@ func (s *fakeDeliverStore) ListEndpoints(context.Context, string) ([]Endpoint, e
 
 func (s *fakeDeliverStore) DeleteEndpoint(context.Context, string) error { return nil }
 
+// SaveDelivery records d and returns the configured error, or the context error when honourCtx is set.
 func (s *fakeDeliverStore) SaveDelivery(ctx context.Context, d Delivery) error {
 	if s.err != nil {
 		return s.err
