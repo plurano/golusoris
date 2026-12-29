@@ -7,7 +7,7 @@ Without CLI arguments, scans every regular *_test.sh file at any depth below scr
 sorted order. Decides each statement's redirections by a fixed allow-list: <, <<, <<- and
 <<< on fd 0, >, >> and >| on fd 2, 2>&1, and 2>&- leave stdout untouched; >, >> and >| on
 fd 1 plus unnumbered &>, &>> and >&word to a target that is not /dev/null send stdout to a
-file; >&2 and 1>&2 pass when the same statement sends fd 2 nowhere to /dev/null; any
+file; >&2 and 1>&2 pass unless the same statement sends fd 2 to /dev/null before them; any
 /dev/null output target and every other form, >&- and 1>&- included, are reported on calls
 that run bash, sh or python3 directly, by path basename, through env, or inside a
 redirected subshell, { } block, && or || chain, loop, if or case whose inner statement

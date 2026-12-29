@@ -253,7 +253,10 @@ assert_required_suite_once() {
 		printf 'required suite did not run exactly once\n' >&2
 		return 1
 	fi
-	[[ "$output" == *'16 suites passed'* ]]
+	if [[ "$output" != *": ${#required_suites[@]} suites passed"* ]]; then
+		printf 'runner did not report %d required suites: %s\n' "${#required_suites[@]}" "$output" >&2
+		return 1
+	fi
 }
 
 extra_root="$(new_repo extra-suites)"
