@@ -132,21 +132,35 @@ func TestBuilderParseAndFields(t *testing.T) {
 		pkg  string
 		want capabilities.Builder
 	}{
-		{"db/pgx", capabilities.Builder{Readiness: "ReadinessModule"}},
-		{"outbox", capabilities.Builder{Migrations: &capabilities.BuilderMigrations{FS: "MigrationsFS"}}},
-		{"jobs", capabilities.Builder{Migrations: &capabilities.BuilderMigrations{Func: "Migrate"}}},
+		{"db/pgx", capabilities.Builder{
+			Name: "db", Option: "Module", Readiness: "ReadinessModule",
+			Config: capabilities.BuilderConfig{Keys: []string{"db.dsn"}, Compound: []string{"db.connect_timeout"}},
+		}},
+		{"outbox", capabilities.Builder{
+			Name: "outbox", Option: "Module",
+			Requires:   []string{"db.migrate", "jobs.queue"},
+			Supply:     []string{"Dispatcher"},
+			Config:     capabilities.BuilderConfig{Keys: []string{"outbox.enabled"}, Compound: []string{"outbox.retry_delay"}},
+			Migrations: &capabilities.BuilderMigrations{FS: "MigrationsFS"},
+		}},
+		{"jobs", capabilities.Builder{
+			Name: "jobs", Option: "Module",
+			Requires:   []string{"db.postgres"},
+			Config:     capabilities.BuilderConfig{Compound: []string{"jobs.producer_only"}},
+			Migrations: &capabilities.BuilderMigrations{Func: "Migrate"},
+		}},
 	} {
 		pkg, ok := idx.Lookup("github.com/golusoris/golusoris/" + tc.pkg)
 		if !ok || pkg.Builder == nil {
 			t.Fatalf("%s: no builder block", tc.pkg)
 		}
-		if pkg.Builder.Readiness != tc.want.Readiness || !reflect.DeepEqual(pkg.Builder.Migrations, tc.want.Migrations) {
-			t.Fatalf("%s builder = %+v, want readiness and migrations of %+v", tc.pkg, *pkg.Builder, tc.want)
+		if !reflect.DeepEqual(*pkg.Builder, tc.want) {
+			t.Fatalf("%s builder = %+v, want %+v", tc.pkg, *pkg.Builder, tc.want)
 		}
 	}
 }
 
-// TestBuilderBoundaryCases verifies single-character names, empty selections, and indices without builders.
+// TestBuilderBoundaryCases verifies single-character and hyphenated names, empty selections, and indices without builders.
 func TestBuilderBoundaryCases(t *testing.T) {
 	t.Parallel()
 	plainIdx, err := capabilities.Parse([]byte(valid))
@@ -169,13 +183,19 @@ func TestBuilderBoundaryCases(t *testing.T) {
     builder:
       name: a
       option: X
+  - import: github.com/golusoris/golusoris/y
+    domain: y
+    capabilities: [y.one]
+    builder:
+      name: a-2
+      option: Y
 `
 	singleIdx, err := capabilities.Parse([]byte(singleLetter))
 	if err != nil {
-		t.Fatalf("single-letter builder name: %v", err)
+		t.Fatalf("single-letter and hyphenated builder names: %v", err)
 	}
-	if got := singleIdx.BuilderNames(); !slices.Equal(got, []string{"a"}) {
-		t.Fatalf("BuilderNames() = %v, want [a]", got)
+	if got := singleIdx.BuilderNames(); !slices.Equal(got, []string{"a", "a-2"}) {
+		t.Fatalf("BuilderNames() = %v, want [a a-2]", got)
 	}
 }
 
@@ -247,6 +267,7 @@ func TestBuilderValidationRejectsNamesAndIdentifiers(t *testing.T) {
 		{"unexported option", "      name: svc\n      option: module\n"},
 		{"qualified option", "      name: svc\n      option: pkg.Module\n"},
 		{"keyword option", "      name: svc\n      option: func\n"},
+		{"exported qualified option", "      name: svc\n      option: Pkg.Module\n"},
 		{"unexported readiness", "      name: svc\n      option: Module\n      readiness: readinessModule\n"},
 		{"invalid readiness ident", "      name: svc\n      option: Module\n      readiness: a.B\n"},
 		{"unexported supply", "      name: svc\n      option: Module\n      supply: [options]\n"},
@@ -320,12 +341,59 @@ func TestBuilderValidationRejectsRequiresAndCycles(t *testing.T) {
 	}
 }
 
-// TestBuilderValidationNamesOwnCapability verifies that a self-reference is reported as such, not as a cycle.
-func TestBuilderValidationNamesOwnCapability(t *testing.T) {
+// TestBuilderValidationNamesRequiresFault verifies that a bad requirement is reported for its own fault.
+func TestBuilderValidationNamesRequiresFault(t *testing.T) {
 	t.Parallel()
-	_, err := capabilities.Parse([]byte(withTargetBuilder("      name: svc\n      option: Module\n      requires: [app.svc]\n")))
-	if err == nil || !strings.Contains(err.Error(), `cannot require own capability "app.svc"`) {
-		t.Fatalf("Parse() error = %v, want the own capability named", err)
+	for requires, want := range map[string]string{
+		"app.svc":     `cannot require own capability "app.svc"`,
+		"BadKey":      `requires "BadKey" is not a valid capability key`,
+		"missing.cap": `requires "missing.cap" without a builder provider`,
+	} {
+		_, err := capabilities.Parse([]byte(withTargetBuilder("      name: svc\n      option: Module\n      requires: [" + requires + "]\n")))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Parse(requires %s) error = %v, want %q", requires, err, want)
+		}
+	}
+}
+
+// TestBuilderSelectExpandsRequirements verifies file order across transitive requirements and every provider of a key.
+func TestBuilderSelectExpandsRequirements(t *testing.T) {
+	t.Parallel()
+	const head = "version: 1\nframework: github.com/golusoris/golusoris\npackages:\n"
+	entry := func(name, capability, requires string) string {
+		return "  - import: github.com/golusoris/golusoris/" + name + "\n    domain: " + name +
+			"\n    capabilities: [" + capability + "]\n    builder: {name: " + name + ", option: Module, requires: [" + requires + "]}\n"
+	}
+	for _, tc := range []struct {
+		name   string
+		src    string
+		choose []string
+		want   []string
+	}{
+		{
+			"transitive requirement keeps file order",
+			entry("a", "a.cap", "") + entry("b", "b.cap", "") + entry("c", "c.cap", "a.cap") + entry("d", "d.cap", "c.cap"),
+			[]string{"b", "d"},
+			[]string{"a", "b", "c", "d"},
+		},
+		{
+			"every provider of a required key",
+			entry("a", "x.cap", "") + entry("b", "x.cap", "") + entry("c", "c.cap", "x.cap"),
+			[]string{"c"},
+			[]string{"a", "b", "c"},
+		},
+	} {
+		idx, err := capabilities.Parse([]byte(head + tc.src))
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", tc.name, err)
+		}
+		pkgs, err := idx.Select(tc.choose)
+		if err != nil {
+			t.Fatalf("%s: Select: %v", tc.name, err)
+		}
+		if got := packageImports(pkgs); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: Select(%v) = %v, want %v", tc.name, tc.choose, got, tc.want)
+		}
 	}
 }
 

@@ -26,10 +26,10 @@ packages:
     description: koanf v2 — env + file + YAML, hot reload
     status: stable                               # stable | beta | experimental
     replaces: [github.com/spf13/viper]           # third-party modules superseded
-    builder:                                     # optional: golusoris add / application builder wiring
+    builder:                                     # optional: application builder wiring
       name: db                                   # [a-z][a-z0-9-]*; shared name selects all matching packages
       option: Module                             # required exported fx option in package
-      requires: [db.postgres]                    # capability keys provided by other builder packages (acyclic)
+      requires: [db.postgres]                    # acyclic; pulls in every builder package providing key
       supply: [Options]                          # exported types app supplies itself
       config:
         keys: [db.dsn]                           # starter keys (dotted lowercase paths)
