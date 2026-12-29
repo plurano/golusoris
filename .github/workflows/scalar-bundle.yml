@@ -19,6 +19,11 @@ concurrency:
   group: scalar-bundle
   cancel-in-progress: false
 
+# Abort a stalled checkout fetch so actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   check:
     name: Check embedded bundle age

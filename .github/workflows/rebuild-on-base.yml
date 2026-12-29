@@ -36,6 +36,9 @@ env:
   COSIGN_VERSION: 3.1.4
   # renovate: datasource=github-releases depName=anchore/syft versioning=semver
   SYFT_VERSION: 1.57.2
+  # Abort a stalled checkout fetch so actions/checkout retries it.
+  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 concurrency:
   group: rebuild-on-base-${{ github.repository }}-${{ github.ref }}

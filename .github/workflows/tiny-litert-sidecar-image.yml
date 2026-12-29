@@ -32,6 +32,11 @@ concurrency:
   # Build-only pull request and merge queue runs cancel; the publish job keeps its own non-cancelling group.
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
+# Abort a stalled checkout fetch so actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   contracts:
     name: Sidecar contracts

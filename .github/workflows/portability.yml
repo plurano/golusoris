@@ -23,6 +23,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
+# Abort a stalled checkout fetch so actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 # main requires these matrix contexts, so the merge queue runs them too; each leg had its first hosted green
 # before it became required: Platform Neutrality (Linux), Platform Neutrality (Linux arm64), Platform Neutrality (macOS), Platform Neutrality (macOS Intel), Platform Neutrality (Windows).
 # Windows arm64 runs blocking on windows-11-arm with the pinned llvm-mingw toolchain since its first hosted green (#1341).

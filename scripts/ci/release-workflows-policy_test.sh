@@ -213,6 +213,9 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 jobs:
   require-green-ci:
     uses: ./.github/workflows/require-green-ci.yml
@@ -1360,6 +1363,8 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 	'^(  apidiff:\n(?:    .*\n)*?    permissions:)\n      contents: read$' '\1 write-all'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got env:' \
 	'^jobs:$' 'env:\n  BASH_ENV: ./hook\n\njobs:'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got   BASH_ENV: ./hook' \
+	'^(  GIT_HTTP_LOW_SPEED_TIME: "60")$' '\1\n  BASH_ENV: ./hook'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got defaults:' \
 	'^jobs:$' 'defaults:\n  run:\n    shell: sh\n\njobs:'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected   contents: read, got   contents: write' \

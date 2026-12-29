@@ -23,6 +23,11 @@ concurrency:
   group: sbom-${{ github.ref }}
   cancel-in-progress: false
 
+# Abort a stalled checkout fetch so actions/checkout retries it.
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
+
 jobs:
   # An SBOM attesting a commit nobody verified is a supply-chain claim with
   # nothing behind it. Same gate as release.yml, same reason.
