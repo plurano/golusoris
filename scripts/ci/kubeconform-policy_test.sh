@@ -880,8 +880,12 @@ if any(
     for ln in key_lines
 ):
     sys.exit("cache-key step uses command substitution inside output write")
-if not any("GITHUB_OUTPUT" in ln and "key=" in ln for ln in key_lines):
-    sys.exit("cache-key step does not write key= to GITHUB_OUTPUT")
+want_key_lines = [
+    'key="$(bash scripts/ci/kubeconform.sh --cache-key)"',
+    "printf 'key=%s\\n' \"$key\" >> \"$GITHUB_OUTPUT\"",
+]
+if key_lines != want_key_lines:
+    sys.exit("cache-key step must compute the key with --cache-key and write it to GITHUB_OUTPUT")
 
 if res_s.get("uses") != want_restore or sav_s.get("uses") != want_save:
     sys.exit("restore/save action pin mismatches install-cgo-libs")
@@ -987,6 +991,14 @@ test_workflow_cache_wiring() {
 	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
 		'(.jobs.kubeconform.steps[] | select(.id == "schema-key")).run = "echo \"key=$(bash scripts/ci/kubeconform.sh --cache-key)\" >> \"$GITHUB_OUTPUT\""' \
 		'command substitution inside output write'
+	# shellcheck disable=SC2016 # Plant a constant key write after discarding the computed key.
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select(.id == "schema-key")).run = "bash scripts/ci/kubeconform.sh --cache-key >/dev/null\nprintf '\''key=%s\\n'\'' \"static\" >> \"$GITHUB_OUTPUT\""' \
+		'must compute the key'
+	# shellcheck disable=SC2016 # Plant a constant in place of the computed key in the write.
+	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
+		'(.jobs.kubeconform.steps[] | select(.id == "schema-key")).run = "key=\"$(bash scripts/ci/kubeconform.sh --cache-key)\"\nprintf '\''key=%s\\n'\'' \"static\" >> \"$GITHUB_OUTPUT\""' \
+		'must compute the key'
 	reject_workflow_mutation "$yq_bin" "$wf" "$ref" \
 		'.jobs.kubeconform.steps = ([.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@") | not)] + [.jobs.kubeconform.steps[] | select((.uses // "") | test("^actions/cache/save@"))])' \
 		'bad step order'
