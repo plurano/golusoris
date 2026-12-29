@@ -76,6 +76,8 @@ GUARD_CASES: tuple[tuple[str, int, str, str], ...] = (
     ("accept", 0, "not-printf-single", "#!/usr/bin/env bash\nprintf '%s\\n' 'bash check.sh >/dev/null'"),
     ("accept", 0, "not-printf-multiline", "#!/usr/bin/env bash\nprintf '%s\\n' '\nbash check.sh >/dev/null\n'"),
     ("accept", 0, "not-stderr-only", "#!/usr/bin/env bash\nbash check.sh 2>/dev/null"),
+    ("report", 2, "digit-ends-word", "#!/usr/bin/env bash\nbash x2>/dev/null"),
+    ("report", 2, "fd1-leading-zeros", f"#!/usr/bin/env bash\nbash check.sh {'0' * 5000}1>/dev/null"),
     ("accept", 0, "not-expect-failure", "#!/usr/bin/env bash\nexpect_failure bash check.sh >/dev/null"),
     ("accept", 0, "not-expect-failure-matching", "#!/usr/bin/env bash\nexpect_failure_matching 'boom' bash check.sh >/dev/null"),
     ("accept", 0, "not-wrapper-function", "#!/usr/bin/env bash\nrun_policy >/dev/null\nrun_installer >/dev/null"),
@@ -624,6 +626,14 @@ class DiscardedStdoutPolicyTest(unittest.TestCase):
         )
         planted = self.write_script("sed_quote_trap_test.sh", suite)
         self.assert_single_report(planted, 9)
+
+    def test_quotes_of_one_file_do_not_reach_the_next(self) -> None:
+        """Report a call in the second file although the first one ends in uneven quote text."""
+        first = self.write_script("first_test.sh", "#!/usr/bin/env bash\nv=\"$(sed -n 's/x\"y/z/p' f)\"")
+        second = self.write_script("second_test.sh", "#!/usr/bin/env bash\nbash check.sh >/dev/null")
+        code, out, err = self.run_main([str(first), str(second)])
+        self.assertEqual((code, err), (1, ""))
+        self.assertEqual([line.split(": ")[0] for line in out.splitlines()], [f"{second}:2"])
 
     def test_regression_python_heredoc_odd_quotes_in_command_substitution(self) -> None:
         """Report a discarded interpreter call after a \"$(python3 - <<'PY' ... PY)\" block with odd quotes."""
