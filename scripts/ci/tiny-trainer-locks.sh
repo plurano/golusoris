@@ -68,25 +68,27 @@ compile_target_lock() {
 	compile_lock "$root/$target/requirements.in" "$python_version" "$work" "$cutoff"
 }
 
+# Chain header writes and lock copy so any read or write failure propagates under || callers.
 add_spdx_header() {
 	local generated="$1"
 	local destination="$2"
 	{
-		printf '%s\n' '# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>'
-		printf '# %s-%s: %s\n' SPDX License-Identifier EUPL-1.2
-		printf '%s\n' '#'
-		cat "$generated"
+		printf '%s\n' '# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>' &&
+			printf '# %s-%s: %s\n' SPDX License-Identifier EUPL-1.2 &&
+			printf '%s\n' '#' &&
+			cat "$generated"
 	} >"$destination"
 }
 
+# Stage the SPDX-prefixed lock before touching or comparing the committed file.
 materialize_lock() {
 	local mode="$1"
 	local generated="$2"
 	local committed="$3"
 	local candidate="${generated%.lock}.with-spdx.lock"
-	add_spdx_header "$generated" "$candidate"
+	add_spdx_header "$generated" "$candidate" || return 1
 	if [[ "$mode" == --write ]]; then
-		install -m 0644 "$candidate" "$committed"
+		install -m 0644 "$candidate" "$committed" || return 1
 	elif ! cmp -s "$candidate" "$committed"; then
 		# diff exits 1 for the difference cmp found and 2 when the committed lock is unreadable;
 		# both outcomes mean the lock is stale, so the diff only informs the report below.
@@ -174,6 +176,7 @@ audit_locks() {
 	esac
 }
 
+# Pin lock resolution to the exact three-part Python version declared in the image Dockerfile.
 extract_dockerfile_python_version() {
 	local path="$1"
 	local dockerfile="$path"
@@ -195,7 +198,7 @@ extract_dockerfile_python_version() {
 		if [[ "$line" =~ ^[[:space:]]*ARG[[:space:]]+PYTHON_IMAGE= ]]; then
 			matches+=("$line")
 		fi
-	done <"$dockerfile"
+	done <"$dockerfile" || return 1
 
 	if ((${#matches[@]} == 0)); then
 		printf '%s: missing ARG PYTHON_IMAGE= directive\n' "$dockerfile" >&2
@@ -285,7 +288,7 @@ target_python_version() {
 	local root="$1" target="$2"
 	if [[ "$target" == "$COPIER_LOCK_TARGET" ]]; then
 		printf '%s\n' "$COPIER_PYTHON_VERSION"
-		return 0
+		return
 	fi
 	extract_dockerfile_python_version "$root/$target/Dockerfile"
 }
@@ -332,7 +335,7 @@ compile_all_locks() {
 		"$AUDIT_LOCK_EXCLUDE_NEWER" || return "$failure"
 	materialize_lock "$mode" "$work/requirements.lock" \
 		"$root/scripts/ci/tiny-trainer-pip-audit.lock" || return "$failure"
-	printf 'tiny trainer locks: %s (%d contexts)\n' "${mode#--}" "$MAX_LOCK_CONTEXTS"
+	printf 'tiny trainer locks: %s (%d contexts)\n' "${mode#--}" "$MAX_LOCK_CONTEXTS" || return "$failure"
 }
 
 # Validate targets and Dockerfiles before running --check, --write, or --audit.

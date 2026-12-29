@@ -205,6 +205,31 @@ sys.exit({"unexpected": 2, "unreported": 1, "unflagged": 0}.get(fault, status))
 EOF
 chmod 0755 "$stub_bin/pip-audit"
 
+# Fault-inject missing or failed compile output before delegating to the Python stub.
+run_compile_stub() {
+	local mount_src="" item
+	for item in "$@"; do
+		case "$item" in
+			type=bind,src=*,dst=/src)
+				mount_src="${item#type=bind,src=}"
+				mount_src="${mount_src%,dst=/src}"
+				;;
+		esac
+	done
+	if [[ -n "${stub_compile_pkg:-}" && -f "$mount_src/requirements.in" ]] &&
+		grep -Eq "^${stub_compile_pkg}==" "$mount_src/requirements.in"; then
+		case "${stub_compile_fault:-}" in
+			no-output) return 0 ;;
+			fail)
+				printf '# partial lock\n' >"$mount_src/requirements.lock"
+				return 1
+				;;
+		esac
+	fi
+	REGEN_STUB_INDEX="$stub_compile_index" \
+		python3 -B "$repo_root/scripts/ci/testdata/regen_docker_stub.py" "$@"
+}
+
 # Run the container sh -c audit script or uv pip compile stub locally.
 docker() {
 	printf '%s\n' "$@" >>"$stub_docker_args"
@@ -214,8 +239,7 @@ docker() {
 	local arg
 	for arg in "$@"; do
 		if [[ "$arg" == compile ]]; then
-			REGEN_STUB_INDEX="$stub_compile_index" \
-				python3 -B "$repo_root/scripts/ci/testdata/regen_docker_stub.py" "$@"
+			run_compile_stub "$@"
 			return $?
 		fi
 	done
@@ -497,6 +521,51 @@ process_locks --check "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || c
 if ((check_status != 1)) || ! grep -Fq "$copier_lock is stale" "$audit_err"; then
 	fail_audit_case "stale copier lock check" "expected stale failure, got $check_status ($(cat "$audit_err"))"
 fi
+
+# Assert a failed or output-less compile leaves --write non-zero and every committed lock untouched.
+assert_compile_write_refused() {
+	local case_name="$1" pkg="$2" fault="$3"
+	local snapshot_dir lock write_status=0
+	local -a all_locks=(
+		ai/tiny/trainers/gemma/requirements.lock
+		ai/tiny/trainers/litert/requirements.lock
+		ai/tiny/serve/tflite/sidecar/requirements.lock
+		"$copier_lock"
+		"$audit_lock"
+	)
+	snapshot_dir="$(mktemp -d "$suite_root/compile-snapshot.XXXXXX")"
+	for lock in "${all_locks[@]}"; do
+		mkdir -p "$snapshot_dir/$(dirname "$lock")"
+		cp "$stub_compile_src/$lock" "$snapshot_dir/$lock"
+	done
+	tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+	: >"$stub_docker_args"
+	if [[ "$fault" == docker ]]; then
+		stub_failure=docker \
+			process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || write_status=$?
+	else
+		stub_compile_pkg="$pkg" stub_compile_fault="$fault" \
+			process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || write_status=$?
+	fi
+	if ((write_status == 0)) || [[ "$(cat "$audit_out")" == *"tiny trainer locks: write"* ]]; then
+		fail_audit_case "$case_name" "expected non-zero --write failure, got $write_status ($(cat "$audit_out" "$audit_err"))"
+	fi
+	for lock in "${all_locks[@]}"; do
+		if ! cmp -s "$snapshot_dir/$lock" "$stub_compile_src/$lock"; then
+			fail_audit_case "$case_name" "committed lock $lock modified on failed --write"
+		fi
+	done
+}
+
+assert_compile_write_refused "copier compile without lock" copier no-output
+assert_compile_write_refused "copier compile failure" copier fail
+assert_compile_write_refused "docker compile failure" '' docker
+printf 'copier==9.19.3\n' >"$stub_compile_src/$COPIER_LOCK_TARGET/requirements.in"
+assert_compile_write_refused "pip-audit compile without lock" pip-audit no-output
+assert_compile_write_refused "pip-audit compile failure" pip-audit fail
+printf 'fixture==1.0\n' >"$suite_root/generated.lock"
+expect_failure add_spdx_header "$positive_fixture" "$suite_root"
+expect_failure materialize_lock --write "$suite_root/generated.lock" "$suite_root/missing-dir/requirements.lock"
 
 # Expect usage and exit 2 before Docker starts.
 assert_usage_refused() {
