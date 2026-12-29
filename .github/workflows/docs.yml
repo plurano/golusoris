@@ -24,11 +24,6 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
-# Abort a stalled checkout fetch so actions/checkout retries it.
-env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
-
 jobs:
   build:
     name: Build mkdocs site
@@ -37,6 +32,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Pull Docker Hub images through mirror.gcr.io
         uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
 

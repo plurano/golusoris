@@ -54,9 +54,6 @@ env:
   GORELEASER_VERSION: 2.20.5
   # renovate: datasource=node-version depName=node versioning=node
   NODE_VERSION: 26.15.1
-  # Abort a stalled checkout fetch so actions/checkout retries it.
-  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 concurrency:
   group: release-go-${{ github.repository }}-${{ github.ref }}
@@ -102,6 +99,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:

@@ -19,11 +19,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Abort a stalled checkout fetch so actions/checkout retries it.
-env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
-
 jobs:
   probe:
     name: SQLite Stall Probe (${{ matrix.os }}, ${{ matrix.variant }}, ${{ matrix.attempt }})
@@ -49,6 +44,9 @@ jobs:
         uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553 # #1212
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Setup Go
         uses: ./.github/actions/setup-go
       # Exclude the TEMP dir the failing tests used (C:), not RUNNER_TEMP (D:), so only scanning changes.

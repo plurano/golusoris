@@ -31,11 +31,6 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Abort a stalled checkout fetch so actions/checkout retries it.
-env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
-
 jobs:
   # Nothing is built or published until the tagged commit shows a green
   # `CI success`. release-please tags the merge commit seconds after the merge,
@@ -67,6 +62,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
 
       - uses: ./.github/actions/setup-go
 
@@ -121,6 +119,9 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
 
       - name: Require e2e, upgrade and dogfood evidence for the released range
         shell: bash
@@ -156,6 +157,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
 
       - name: Publish verified immutable core release
         shell: bash

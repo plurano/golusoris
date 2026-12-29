@@ -25,11 +25,6 @@ on:
 permissions:
   contents: read
 
-# Abort a stalled checkout fetch so actions/checkout retries it.
-env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
-
 jobs:
   rescan:
     name: Rescan Portability Windows logs
@@ -48,6 +43,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Stub tests
         run: python3 -B scripts/ci/windows-panic-rescan_test.py
       # The known pre-fix crash must register as a hit with this job's token.

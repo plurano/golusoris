@@ -213,9 +213,6 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
-env:
-  GIT_HTTP_LOW_SPEED_LIMIT: "500000"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
 jobs:
   require-green-ci:
     uses: ./.github/workflows/require-green-ci.yml
@@ -239,6 +236,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - uses: ./.github/actions/setup-go
       # apidiff type-checks every module, including the cgo ones.
       - name: Install cgo system libraries
@@ -287,6 +287,9 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Require e2e, upgrade and dogfood evidence for the released range
         shell: bash
         env:
@@ -318,6 +321,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Publish verified immutable core release
         shell: bash
         env:
@@ -1087,7 +1093,7 @@ expect_failure 'release caller differs from the expected workflow: expected     
 	check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /persist-credentials: false/ { next } { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected           persist-credentials: false, got       - name: Publish verified immutable core release' \
+expect_failure 'release caller differs from the expected workflow: expected           persist-credentials: false, got         env:' \
 	check_core_release_caller "$negative_core"
 
 # rewrite_workflow_fixture writes a regex-mutated copy of src workflow to dst.
@@ -1350,7 +1356,7 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 refuse_core_caller_change 'release caller differs from the expected workflow: expected     steps:, got       contents: write' \
 	'^(  apidiff:\n(?:    .*\n)*?    outputs:\n      section: [^\n]+)$' \
 	'\1\n      contents: write'
-refuse_core_caller_change 'release caller differs from the expected workflow: expected       - name: Require e2e, upgrade and dogfood evidence for the released range, got           if: allowed' \
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         env:, got           if: allowed' \
 	'^(  depth-evidence:\n(?:    .*\n)*?          persist-credentials: false)$' \
 	'\1\n          if: allowed'
 # shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
@@ -1363,8 +1369,6 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 	'^(  apidiff:\n(?:    .*\n)*?    permissions:)\n      contents: read$' '\1 write-all'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got env:' \
 	'^jobs:$' 'env:\n  BASH_ENV: ./hook\n\njobs:'
-refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got   BASH_ENV: ./hook' \
-	'^(  GIT_HTTP_LOW_SPEED_TIME: "60")$' '\1\n  BASH_ENV: ./hook'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected jobs:, got defaults:' \
 	'^jobs:$' 'defaults:\n  run:\n    shell: sh\n\njobs:'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected   contents: read, got   contents: write' \
@@ -1430,7 +1434,7 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 	'^(        run: bash scripts/ci/publish-core-release\.sh .*)$' \
 	'\1\n      - run: echo extra'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected       - uses: actions/checkout@<sha>, got       - name: Publish verified immutable core release' \
-	'^(  publish-core:\n(?:    .*\n)*?    steps:\n)(      - uses: .*\n        with:\n          ref: .*\n          persist-credentials: false\n)(      - name: Publish verified immutable core release\n(?:        .*\n?)+)' \
+	'^(  publish-core:\n(?:    .*\n)*?    steps:\n)(      - uses: .*\n        with:\n          ref: .*\n          persist-credentials: false\n        env:\n(?:          .*\n)+)(      - name: Publish verified immutable core release\n(?:        .*\n?)+)' \
 	'\1\3\n\2'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected         with:, got         continue-on-error: true' \
 	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@.*)$' \
@@ -1438,16 +1442,19 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 refuse_core_caller_change 'release caller pins actions/checkout to multiple digests' \
 	'^(  publish-core:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v\S+)$' \
 	'\g<1>0000000000000000000000000000000000000000\2'
-refuse_core_caller_change 'release caller differs from the expected workflow: expected         with:, got       - name: Publish verified immutable core release' \
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         with:, got         env:' \
 	'^(  publish-core:\n(?:    .*\n)*?      - uses: .*\n)        with:\n          ref: .*\n          persist-credentials: false\n' \
 	'\1'
 # shellcheck disable=SC2016 # Match literal GitHub expressions in workflow YAML.
 refuse_core_caller_change 'release caller differs from the expected workflow: expected           ref: ${{ github.sha }}, got           ref: ${{ github.ref }}' \
 	'^(  publish-core:\n(?:    .*\n)*?        with:\n          ref:) \$\{\{ github\.sha \}\}$' \
 	'\1 ${{ github.ref }}'
-refuse_core_caller_change 'release caller differs from the expected workflow: expected       - name: Publish verified immutable core release, got           fetch-depth: 0' \
+refuse_core_caller_change 'release caller differs from the expected workflow: expected         env:, got           fetch-depth: 0' \
 	'^(  publish-core:\n(?:    .*\n)*?          persist-credentials: false)$' \
 	'\1\n          fetch-depth: 0'
+refuse_core_caller_change 'release caller differs from the expected workflow: expected       - name: Publish verified immutable core release, got           BASH_ENV: ./hook' \
+	'^(  publish-core:\n(?:    .*\n)*?          GIT_HTTP_LOW_SPEED_TIME: "60")$' \
+	'\1\n          BASH_ENV: ./hook'
 refuse_core_caller_change 'release caller differs from the expected workflow: expected         shell: bash, got         continue-on-error: true' \
 	'^      - name: Publish verified immutable core release$' \
 	"      - name: Publish verified immutable core release\n        continue-on-error: true"
