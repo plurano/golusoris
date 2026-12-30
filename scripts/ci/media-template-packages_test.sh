@@ -12,11 +12,13 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/bin"
 cat >"$work/bin/docker" <<'STUB'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >>"$STUB_LOG"
+printf -v args ' %q' "$@"
+printf '%s\n' "${args# }" >>"$STUB_LOG"
 [[ "$*" != *withdrawn=* ]]
 STUB
 chmod +x "$work/bin/docker"
 export STUB_LOG="$work/calls"
+cases=0
 
 # Run the script on the template from stdin and compare exit code and docker calls.
 check() { # name, expected exit code, expected docker calls; template on stdin
@@ -25,11 +27,22 @@ check() { # name, expected exit code, expected docker calls; template on stdin
 	: >"$STUB_LOG"
 	PATH="$work/bin:$PATH" bash "$here/media-template-packages.sh" linux/amd64 "$work/template" >"$work/out" 2>&1 || status=$?
 	calls="$(wc -l <"$STUB_LOG")"
-	if [[ "$status" != "$2" || "$calls" != "$3" ]]; then
+	if [[ "$status" != "$2" || "$calls" -ne "$3" ]]; then
 		printf 'media-template-packages_test: %s: exit %s with %s calls, want %s with %s\n' "$1" "$status" "$calls" "$2" "$3" >&2
 		cat "$work/out" >&2
 		return 1
 	fi
+	cases=$((cases + 1))
+}
+
+# A valid list in the same stage must not mask an unread instruction.
+reject() {
+	check "$1" 1 0 <<T
+FROM base:1
+RUN apk add valid=1
+$2
+T
+	grep -Fq "$work/template:${4:-3}: $3" "$work/out"
 }
 
 check "both stages resolve" 0 2 <<'T'
@@ -41,8 +54,10 @@ RUN echo three=3
 FROM base:2
 RUN apk add --no-cache four=4-r0
 T
-grep -Fq 'base:1 add --no-cache --simulate one=1-r0 two=2-r0' "$STUB_LOG"
-grep -Fq 'base:2 add --no-cache --simulate four=4-r0' "$STUB_LOG"
+diff -u - "$STUB_LOG" <<'T'
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:1 add --no-cache --simulate one=1-r0 two=2-r0
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:2 add --no-cache --simulate four=4-r0
+T
 if grep -Fq 'three=3' "$STUB_LOG"; then
 	printf 'media-template-packages_test: a line after the package list was read as packages\n' >&2
 	exit 1
@@ -54,11 +69,18 @@ RUN apk add --no-cache withdrawn=1-r0
 FROM base:2
 RUN apk add --no-cache four=4-r0
 T
+diff -u - "$STUB_LOG" <<'T'
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:1 add --no-cache --simulate withdrawn=1-r0
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:2 add --no-cache --simulate four=4-r0
+T
 check "withdrawn in the last stage" 1 1 <<'T'
 FROM base:1
 RUN apk add --no-cache \
     one=1-r0 \
     withdrawn=1-r0
+T
+diff -u - "$STUB_LOG" <<'T'
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:1 add --no-cache --simulate one=1-r0 withdrawn=1-r0
 T
 check "stage without packages" 1 0 <<'T'
 FROM base:1
@@ -67,4 +89,51 @@ T
 check "no stage" 1 0 <<'T'
 # empty
 T
-printf 'media-template-packages_test: 5 cases passed\n'
+
+reject "tab after RUN" $'RUN\tapk add missed=1' 'unsupported apk'
+reject "double space after RUN" 'RUN  apk add missed=1' 'unsupported apk'
+reject "compound command" 'RUN apk update && apk add missed=1' 'unsupported apk'
+reject "mount before apk" 'RUN --mount=type=cache apk add missed=1' 'unsupported apk'
+reject "apk by path" 'RUN /sbin/apk add missed=1' 'unsupported apk'
+reject "second command" 'RUN apk add one=1 && echo done' 'invalid apk entry: &&'
+reject "attached separator" 'RUN apk add one=1;true' 'invalid apk entry: one=1;true'
+reject "unpinned package" 'RUN apk add one=1 missing' 'invalid apk entry: missing'
+reject "unpinned continuation" $'RUN apk add one=1 \\\n    missing' 'invalid apk entry: missing' 4
+reject "empty version" 'RUN apk add missing=' 'invalid apk entry: missing='
+reject "empty name" 'RUN apk add ~1' 'invalid apk entry: ~1'
+reject "command attached to flag" 'RUN apk add --no-cache;true one=1' 'invalid apk entry: --no-cache;true'
+reject "flags only" 'RUN apk add --no-cache' 'empty apk list'
+reject "unfinished list" "RUN apk add one=1 \\" 'unfinished apk list'
+reject "continued command" $'RUN echo \\\nRUN apk add missed=1' 'unsupported apk' 4
+
+check "apk before first stage" 1 0 <<'T'
+RUN apk add missed=1
+FROM base:1
+RUN apk add valid=1
+T
+grep -Fq "$work/template:1: apk before FROM" "$work/out"
+
+check "comments and blank lines inside a list" 0 1 <<'T'
+# RUN apk add ignored
+FROM base:1
+RUN echo myapk
+RUN apk add -U --no-cache \
+    one=1-r0 \
+
+    # apk add ignored
+    two~2.0
+RUN apk add three=3
+T
+diff -u - "$STUB_LOG" <<'T'
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:1 add --no-cache --simulate one=1-r0 two~2.0 three=3
+T
+
+# Even valid partial output must be discarded on a reader error.
+cat >"$work/bin/awk" <<'STUB'
+#!/usr/bin/env bash
+printf 'base:1 one=1\n'
+exit 23
+STUB
+chmod +x "$work/bin/awk"
+check "reader failed after a stage" 23 0 </dev/null
+printf 'media-template-packages_test: %d cases passed\n' "$cases"

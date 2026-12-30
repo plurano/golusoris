@@ -9,14 +9,42 @@ set -euo pipefail
 # Print one line per stage: base image, then its pinned packages.
 stage_packages() {
 	awk '
-		/^FROM / { if (image != "") print image packages; image = $2; packages = ""; next }
-		/^RUN apk add / { reading = 1; sub(/^RUN apk add/, "") }
-		reading {
-			more = sub(/\\[[:space:]]*$/, "")
-			for (i = 1; i <= NF; i++) if ($i !~ /^-/) packages = packages " " $i
-			reading = more
+		function reject(message) {
+			print FILENAME ":" FNR ": " message > "/dev/stderr"
+			failed = 1
+			exit 1
 		}
-		END { if (image != "") print image packages }
+		/^[[:space:]]*(#|$)/ { next }
+		!reading && !continued && /^RUN apk add / {
+			if (image == "") reject("apk before FROM")
+			sub(/^RUN apk add /, "")
+			reading = 1
+			pinned = 0
+		}
+		reading {
+			reading = sub(/\\[[:space:]]*$/, "")
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^-[[:alnum:]-][[:alnum:]_.=+\/:@-]*$/) continue
+				if ($i !~ /^[[:alnum:]_+][[:alnum:]_.+-]*[=~][[:alnum:]][[:alnum:]_.+-]*$/)
+					reject("invalid apk entry: " $i)
+				packages = packages " " $i
+				pinned = 1
+			}
+			if (!reading && !pinned) reject("empty apk list")
+			next
+		}
+		/(^|[^[:alnum:]_])apk([^[:alnum:]_]|$)/ { reject("unsupported apk instruction") }
+		!continued && /^FROM / {
+			if (image != "") print image packages
+			image = $2
+			packages = ""
+		}
+		{ continued = /\\[[:space:]]*$/ }
+		END {
+			if (failed) exit 1
+			if (reading) reject("unfinished apk list")
+			if (image != "") print image packages
+		}
 	' "$1"
 }
 
@@ -26,16 +54,21 @@ main() {
 		printf 'usage: %s <platform> <dockerfile>\n' "${0##*/}" >&2
 		return 2
 	fi
-	local platform="$1" template="$2" stages=0 failed=0 image line
+	local platform="$1" template="$2" stages=0 failed=0 image line output
 	local -a fields packages
+	output="$(stage_packages "$template")" || return $?
+	if [[ -z "$output" ]]; then
+		printf 'media-template-packages: no stage found in %s\n' "$template" >&2
+		return 1
+	fi
 	while IFS= read -r line; do
 		read -r -a fields <<<"$line"
 		image="${fields[0]}"
-		packages=("${fields[@]:1}")
-		if ((${#packages[@]} == 0)); then
+		if ((${#fields[@]} < 2)); then
 			printf 'media-template-packages: stage %s pins no package\n' "$image" >&2
 			return 1
 		fi
+		packages=("${fields[@]:1}")
 		stages=$((stages + 1))
 		if docker run --rm --platform "$platform" --user 0 --entrypoint apk "$image" \
 			add --no-cache --simulate "${packages[@]}" </dev/null; then
@@ -44,11 +77,7 @@ main() {
 			printf 'media-template-packages: stage %d of %s does not resolve on %s\n' "$stages" "$template" "$platform" >&2
 			failed=1
 		fi
-	done < <(stage_packages "$template")
-	if ((stages == 0)); then
-		printf 'media-template-packages: no stage found in %s\n' "$template" >&2
-		return 1
-	fi
+	done <<<"$output"
 	return "$failed"
 }
 
