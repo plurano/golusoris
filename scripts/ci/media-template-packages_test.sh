@@ -90,6 +90,11 @@ T
 check "no stage" 1 0 <<'T'
 # empty
 T
+check "junk before a pinned package" 1 0 <<'T'
+FROM base:1
+RUN apk add @one=1
+T
+grep -Fxq "$work/template:2: invalid apk entry: @one=1" "$work/out"
 
 reject "tab after RUN" $'RUN\tapk add missed=1' 'unsupported apk'
 reject "double space after RUN" 'RUN  apk add missed=1' 'unsupported apk'
