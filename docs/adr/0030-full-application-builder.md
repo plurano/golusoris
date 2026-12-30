@@ -33,7 +33,7 @@ Three more facts shape the design:
 
 Each template comes from the repository that owns the part. `praetorctl adopt` supplies the quality gates ([ADR-0019](0019-praetor-governance-and-capability-contract.md)). There is no second builder in `sveltesentio`, `goenvoy` or `praetor`.
 
-The code moves to one package, `internal/scaffold`, which both `cmd/golusoris` and `cmd/golusoris-mcp` import. It runs Copier `9.19.2` as a subprocess with a deadline and an output limit, as `cmd/golusoris/internal/scaffold/bump.go` already does for the Go tool.
+The code moves to one package, `internal/scaffold`, which both `cmd/golusoris` and `cmd/golusoris-mcp` import. It runs Copier `9.19.3` as a subprocess with a deadline and an output limit, as `cmd/golusoris/internal/scaffold/bump.go` already does for the Go tool. `internal/scaffold/copier/requirements.in` and `internal/scaffold/copier/requirements.lock` pin Copier and its dependencies for hash-checked installation in CI and the dev container, because a full lock covers every dependency and not only `copier`; the builder accepts only the version in `internal/scaffold/copier/requirements.in`, and Renovate (`renovate.json`) plus `scripts/ci/regenerate.py` update both files together.
 
 Copier renders the templates and later replays template changes on the application. Every template keeps its own answers file, so each part can be updated by itself. These rules set the trust boundary:
 
@@ -155,7 +155,7 @@ When a step after rendering fails, a second `init` refuses the target directory 
 
 | Option | Evaluation |
 | --- | --- |
-| Copier `9.19.2` subprocess behind `internal/scaffold` | Chosen: multi-template answers files, update replay, no template tasks when run without `--trust` and with its own settings file; Go wraps post-steps and conflict checks. |
+| Copier `9.19.3` subprocess behind `internal/scaffold` | Chosen: multi-template answers files, update replay, no template tasks when run without `--trust` and with its own settings file; Go wraps post-steps and conflict checks. |
 | Own Go renderer plus three-way merge (`kubebuilder alpha update` model) | Rejected for now: single binary, but fetch, answers, deletions, renames, and three-way merge become custom code; kept as revisit path. |
 | `hay-kot/scaffold` SDK | Rejected: Go, but the SDK is unreleased and does not update generated files. |
 | Gruntwork `boilerplate` | Rejected: Go library, no update replay for generated projects, large dependency tree. |
@@ -166,7 +166,7 @@ When a step after rendering fails, a second `init` refuses the target directory 
 
 ## Consequences
 
-- `golusoris init` needs Python 3.11 or newer, Git 2.31 or newer (the first with `rev-parse --path-format`), Copier `9.19.2`, Go, Node tooling and `praetorctl` on the machine.
+- `golusoris init` needs Python 3.11 or newer, Git 2.31 or newer (the first with `rev-parse --path-format`), Copier `9.19.3`, Go, Node tooling and `praetorctl` on the machine.
 - The command line and the MCP server share one tested implementation, and `capabilities.yaml` is the only module list.
 - Applications commit their `.copier-answers.*.yml` files, so later template fixes can be replayed.
 - The user commits between two template updates, because Copier updates only a clean Git repository.
@@ -176,7 +176,6 @@ When a step after rendering fails, a second `init` refuses the target directory 
 
 @lusoris answers each of these before the named slice starts.
 
-- **Slice 1:** how is `copier==9.19.2` pinned by hash in `tools/tool-versions.env` and in the dev container?
 - **Slice 2:** which variables, answers file name and package manager command does the `sveltesentio` template use?
 - **Slice 3:** does `goenvoy` need its own template, or is wiring in `template/` enough?
 - **Slice 5:** which existing repository is rebuilt first?
