@@ -15,9 +15,10 @@ stage_packages() {
 			failed = 1
 			exit 1
 		}
+		# Comments too: Docker reads a directive after any Unicode space.
+		/[^\t -~]/ { reject("unsupported character") }
 		tolower($0) ~ /^[[:space:]]*#[[:space:]]*(escape|syntax)[[:space:]]*=/ { reject("unsupported parser directive") }
 		/^[[:space:]]*(#|$)/ { next }
-		/[^\t -~]/ { reject("unsupported character") }
 		/<</ { reject("unsupported heredoc") }
 		/[^[:space:]]\\[[:space:]]*$/ { reject("line continuation attached to a word") }
 		!reading && !continued && /^RUN apk add / {
