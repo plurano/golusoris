@@ -6,7 +6,7 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys v1.6.0
-	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261030052321-26a731438cab
+	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261230125155-22ea8a457a6a
 	github.com/testcontainers/testcontainers-go v0.45.0
 )
 

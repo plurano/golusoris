@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.2
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/kms v1.66.0
-	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261030052321-26a731438cab
+	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261230125155-22ea8a457a6a
 	github.com/testcontainers/testcontainers-go v0.45.0
 )
 

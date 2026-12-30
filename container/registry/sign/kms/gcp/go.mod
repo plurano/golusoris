@@ -3,7 +3,7 @@ module github.com/plurano/golusoris/container/registry/sign/kms/gcp
 go 1.27.5
 
 require (
-	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261030052321-26a731438cab
+	github.com/plurano/golusoris/container/registry/sign v0.0.0-20261230125155-22ea8a457a6a
 	golang.org/x/oauth2 v0.38.0
 )
 
