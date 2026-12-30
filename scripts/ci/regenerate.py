@@ -2810,17 +2810,21 @@ def _run_fetch_sha256_recovery_cases() -> tuple[list[str], int]:
     return failures, accepted
 
 
-def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
-    """Verify fetch_sha256 bounds three 503s and stops at once on 404 or oversized bodies."""
-    failures: list[str] = []
-    url = "https://example.com/releases/tool.tar.gz"
+def _run_http_refusal_cases(
+    prefix: str,
+    url: str,
+    fetch: Callable[[], object],
+    message_start: str,
+    failures: list[str],
+) -> int:
+    """Count refusals after three HTTP 503s and after a single HTTP 404."""
     errs = [_make_http_error(url, 503, "Service Unavailable") for _ in range(3)]
     refused = _check_download_refusal(
-        "sha256-three-503",
+        f"{prefix}-three-503",
         url,
-        lambda: fetch_sha256(url),
+        fetch,
         [errs[0][0], errs[1][0], errs[2][0]],
-        f"could not fetch release asset {url}: HTTP Error 503: Service Unavailable",
+        f"{message_start}: HTTP Error 503: Service Unavailable",
         3,
         [2.0, 4.0],
         [errs[0][1], errs[1][1], errs[2][1]],
@@ -2828,14 +2832,28 @@ def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
     )
     err404, fp404 = _make_http_error(url, 404, "Not Found")
     refused += _check_download_refusal(
-        "sha256-404-at-once",
+        f"{prefix}-404-at-once",
         url,
-        lambda: fetch_sha256(url),
+        fetch,
         [err404],
-        f"could not fetch release asset {url}: HTTP Error 404: Not Found",
+        f"{message_start}: HTTP Error 404: Not Found",
         1,
         [],
         [fp404],
+        failures,
+    )
+    return refused
+
+
+def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
+    """Verify fetch_sha256 bounds three 503s and stops at once on 404 or oversized bodies."""
+    failures: list[str] = []
+    url = "https://example.com/releases/tool.tar.gz"
+    refused = _run_http_refusal_cases(
+        "sha256",
+        url,
+        lambda: fetch_sha256(url),
+        f"could not fetch release asset {url}",
         failures,
     )
     with unittest.mock.patch.object(sys.modules[__name__], "MAX_DIGEST_BYTES", 16):
@@ -2886,28 +2904,11 @@ def _run_fetch_preset_refusal_cases() -> tuple[list[str], int]:
     """Verify fetch_preset bounds three 503s and stops at once on 404 or oversize."""
     failures: list[str] = []
     url = "https://raw.githubusercontent.com/example/preset/HEAD/default.json"
-    errs = [_make_http_error(url, 503, "Service Unavailable") for _ in range(3)]
-    refused = _check_download_refusal(
-        "preset-three-503",
+    refused = _run_http_refusal_cases(
+        "preset",
         url,
         lambda: fetch_preset(url),
-        [errs[0][0], errs[1][0], errs[2][0]],
-        f"could not fetch Renovate preset {url}: HTTP Error 503: Service Unavailable",
-        3,
-        [2.0, 4.0],
-        [errs[0][1], errs[1][1], errs[2][1]],
-        failures,
-    )
-    err404, fp404 = _make_http_error(url, 404, "Not Found")
-    refused += _check_download_refusal(
-        "preset-404-at-once",
-        url,
-        lambda: fetch_preset(url),
-        [err404],
-        f"could not fetch Renovate preset {url}: HTTP Error 404: Not Found",
-        1,
-        [],
-        [fp404],
+        f"could not fetch Renovate preset {url}",
         failures,
     )
     refused += _check_download_refusal(
