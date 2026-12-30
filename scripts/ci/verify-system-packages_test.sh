@@ -393,7 +393,7 @@ fi
 
 # Planted identity cases: each fails for its stated reason.
 expect_identity_rejection() {
-	local name="$1" reason="$2" expression="$3"
+	local name="$1" reason="$2" expression="$3" want="${4:-1}"
 	local planted="$suite_root/identity-$name.yml" output status=0
 	sed "$expression" "$repo_root/.github/workflows/ci-go.yml" >"$planted"
 	if cmp -s "$repo_root/.github/workflows/ci-go.yml" "$planted"; then
@@ -401,7 +401,7 @@ expect_identity_rejection() {
 		exit 1
 	fi
 	output="$(python3 -B "$repo_root/scripts/ci/workflow_identity_policy.py" "$planted" 2>&1)" || status=$?
-	if ((status != 1)) || [[ "$output" != *"$reason"* ]]; then
+	if ((status != want)) || [[ "$output" != *"$reason"* ]]; then
 		printf 'identity check: negative control %s: status %d: %s\n' "$name" "$status" "$output" >&2
 		exit 1
 	fi
@@ -495,7 +495,7 @@ expect_identity_rejection container-options 'jobs.gosec.container.options: job c
 # shellcheck disable=SC2016 # Plant a literal GitHub expression.
 expect_identity_rejection container-expression 'jobs.gosec.container: job container' \
 	"$container_line"'    container: ${{ fromJSON(inputs.container) }}/'
-expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}"
+expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}" 3
 expect_identity_rejection spectral-continues 'spectral: no pinned identity check step' \
 	's/^        id: workflow-source$/&\n        continue-on-error: true/'
 # The resolve step is pinned whole: a changed result or an early exit is a finding.
@@ -534,14 +534,17 @@ expect_identity_status() {
 }
 readonly identity_policy="$repo_root/scripts/ci/workflow_identity_policy.py"
 printf '\377' >"$suite_root/not-utf8.yml"
+printf 'jobs: [\n' >"$suite_root/not-yaml.yml"
 expect_identity_status 3 'usage:' python3 -B "$identity_policy"
 expect_identity_status 3 'read:' python3 -B "$identity_policy" "$suite_root/missing.yml"
 expect_identity_status 3 'read:' python3 -B "$identity_policy" "$suite_root/not-utf8.yml"
+expect_identity_status 3 'not-yaml.yml: ' python3 -B "$identity_policy" "$suite_root/not-yaml.yml"
 expect_identity_status 3 'read:' env PYTHONPATH="$repo_root/scripts/ci" python3 -B -c '
 import subprocess, sys, unittest.mock
 import workflow_identity_policy as policy
-stopped = subprocess.TimeoutExpired("parser", 1)
+stopped = (subprocess.TimeoutExpired("parser", 1), TypeError("invalid response"))
 with unittest.mock.patch.object(policy, "scalars", side_effect=stopped):
-    sys.exit(policy.main(sys.argv[1:]))' "$repo_root/.github/workflows/ci-go.yml"
+    codes = {policy.main(sys.argv[1:]) for _ in stopped}
+sys.exit(3 if codes == {3} else 1)' "$repo_root/.github/workflows/ci-go.yml"
 
 printf 'system package install and verify policy tests passed\n'

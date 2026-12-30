@@ -255,12 +255,12 @@ def main(argv: list[str]) -> int:
     try:
         text = Path(argv[0]).read_text(encoding="utf-8")
         found = findings(text)
-    except (OSError, UnicodeDecodeError, subprocess.SubprocessError) as err:
+    except (OSError, TypeError, UnicodeDecodeError, subprocess.SubprocessError) as err:
         sys.stderr.write(f"workflow_identity_policy: read: {err}\n")
         return 3
     except ValueError as err:
         sys.stderr.write(f"{argv[0]}: {err}\n")
-        return 1
+        return 3
     for finding in found:
         sys.stderr.write(f"{finding}\n")
     return 1 if found else 0
