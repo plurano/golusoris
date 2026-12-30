@@ -871,6 +871,7 @@ def pip_refusal_cases(stmt: dict[str, Any]) -> list[tuple[str, str]]:
         ({"products": [{"@id": "pkg:pypi/foo-bar@1.*"}]}, "exact version"),
         ({"products": [{"@id": "pkg:pypi/foo-bar@1.2"}]}, "no lock pins foo-bar==1.2"),
         ({"products": [*stmt["products"], {"@id": "pkg:pypi/c@4"}]}, "no lock pins c==4"),
+        ({"products": [*stmt["products"], {"@id": "pkg:pypi/e@6"}]}, "no lock pins e==6"),
         ({"vulnerability": {"name": "GHSA-fake --flag"}}, "invalid advisory ID"),
         ({"products": [{"@id": ""}]}, "malformed OpenVEX product"),
         ({"products": [{}]}, "malformed OpenVEX"),
@@ -889,13 +890,29 @@ def pip_refusal_cases(stmt: dict[str, Any]) -> list[tuple[str, str]]:
     ]
 
 
+def check_lock_path_cases(repo: Path) -> list[str]:
+    """Refuse lock paths with control characters, a missing lock and one outside the root."""
+    refusals = (
+        ("bad\tlock", "invalid lock path"),
+        ("bad\nlock", "invalid lock path"),
+        ("missing.lock", "could not read lock"),
+        ("../outside.lock", "relative to root"),
+    )
+    return [
+        failure
+        for lock, reason in refusals
+        for failure in check_pip_case(repo, error=reason, lock=lock)
+    ]
+
+
 def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[str], int, int]:
     """Exercise exact pins, expiry boundaries, empty output and OSV independence."""
     vex = repo / VEX_PATH
     original = vex.read_text(encoding="utf-8")
     (repo / "first.lock").write_text("foo-bar==1.20\na==1\n", encoding="utf-8")
     (repo / "second.lock").write_text(
-        "Foo_..Bar==1.2.3; marker\nb==2\\\nc==3 # pin\nd==4\n", encoding="utf-8"
+        "Foo_..Bar==1.2.3; marker\nb==2\\\nc==3 # pin\nd==4\ne==5 ; sys_platform == 'win32' \\\n",
+        encoding="utf-8",
     )
     stmt = {
         "status": "not_affected",
@@ -912,7 +929,9 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     data["statements"].append(
         stmt | {"products": first_product, "vulnerability": {"name": "CVE-first"}}
     )
-    other_products = [{"@id": f"pkg:pypi/{pin}"} for pin in ("a@1", "b@2", "c@3", "d@4")]
+    other_products = [
+        {"@id": f"pkg:pypi/{pin}"} for pin in ("a@1", "b@2", "c@3", "d@4", "e@5")
+    ]
     data["statements"].append(
         stmt | {"products": other_products, "vulnerability": {"name": "PYSEC-second"}}
     )
@@ -921,6 +940,7 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
         "./first.lock\tfoo-bar\t1.20\tCVE-first\n./first.lock\ta\t1\tPYSEC-second\n"
         "second.lock\tfoo-bar\t1.2.3\tGHSA-fixture\nsecond.lock\tb\t2\tPYSEC-second\n"
         "second.lock\tc\t3\tPYSEC-second\nsecond.lock\td\t4\tPYSEC-second\n"
+        "second.lock\te\t5\tPYSEC-second\n"
     )
     failures.extend(check_pip_case(repo, expected, lock="./first.lock"))
     failures.extend(check_scoped_cases(repo, data))
@@ -934,10 +954,7 @@ def selftest_pip_ignores(repo: Path, test_today: datetime.date) -> tuple[list[st
     for invalid in ("bad", "20261018"):
         failures.extend(check_cli_case(repo, ["check", "--today", invalid], error="invalid --today"))
     failures.extend(check_cli_case(repo, ["pip-ignores", "--lock"], error="--lock"))
-    for path in ("bad\tlock", "bad\nlock"):
-        failures.extend(check_pip_case(repo, error="invalid lock path", lock=path))
-    failures.extend(check_pip_case(repo, error="could not read lock", lock="missing.lock"))
-    failures.extend(check_pip_case(repo, error="relative to root", lock="../outside.lock"))
+    failures.extend(check_lock_path_cases(repo))
     cases = pip_refusal_cases(stmt)
     for document, reason in cases:
         vex.write_text(document, encoding="utf-8")
