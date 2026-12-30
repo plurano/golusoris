@@ -102,7 +102,7 @@ reject "unpinned package" 'RUN apk add one=1 missing' 'invalid apk entry: missin
 reject "unpinned continuation" $'RUN apk add one=1 \\\n    missing' 'invalid apk entry: missing' 4
 reject "empty version" 'RUN apk add missing=' 'invalid apk entry: missing='
 reject "empty name" 'RUN apk add ~1' 'invalid apk entry: ~1'
-reject "command attached to flag" 'RUN apk add --no-cache;true one=1' 'invalid apk entry: --no-cache;true'
+reject "command attached to flag" 'RUN apk add --no-cache;true one=1' 'unsupported apk option: --no-cache;true'
 reject "flags only" 'RUN apk add --no-cache' 'empty apk list'
 reject "unfinished list" "RUN apk add one=1 \\" 'unfinished apk list'
 reject "continued command" $'RUN echo \\\nRUN apk add missed=1' 'unsupported apk' 4
@@ -128,13 +128,30 @@ reject "carriage return" $'FROM base:2\r\nRUN apk add missed=1' 'unsupported cha
 reject "unknown instruction" 'ONBUILD RUN true' 'unsupported instruction'
 reject "indented instruction" ' RUN true' 'unsupported instruction'
 reject "version range" 'RUN apk add one<2' 'invalid apk entry: one<2'
+reject "other repository" 'RUN apk add --repository=https://example.test/os one=1' 'unsupported apk option: --repository='
+reject "option that starts like an accepted one" 'RUN apk add --no-cached one=1' 'unsupported apk option: --no-cached'
+reject "apk add inside a list" $'RUN apk add one=1 \\\nRUN apk add two=2' 'invalid apk entry: RUN' 4
+reject "attached backslash with blanks" $'RUN echo x\\  \nFROM base:2\nRUN apk add missed=1' 'line continuation attached'
+reject "text after the image" $'FROM base:2 builder\nRUN apk add missed=1' 'unsupported FROM'
+reject "indented directive" $'  # escape=`\nFROM base:2\nRUN apk add missed=1' 'unsupported parser directive'
+reject "bare FROM" $'FROM\nRUN apk add missed=1' 'unsupported FROM'
+reject "health check" 'HEALTHCHECK CMD true' 'unsupported instruction'
+reject "shell" 'SHELL ["/bin/sh"]' 'unsupported instruction'
+reject "earlier stage as image" $'FROM base:2 AS Builder\nRUN apk add two=2\nFROM builder\nRUN apk add three=3' 'unsupported FROM of an earlier stage: builder' 5
+
+check "stage named like its own image" 0 2 <<'T'
+FROM base AS base
+RUN apk add one=1
+FROM base:2
+RUN apk add two=2
+T
 
 check "continued line that starts with FROM, spaces after a backslash" 0 1 <<T
 FROM base:1
 RUN echo apkindex \\$(printf '  ')
 FROM here \\
 from there
-RUN apk add --repository=https://example.test/os@1 one=1 \\$(printf '  ')
+RUN apk add --update-cache one=1 \\$(printf '  ')
     two=2
 T
 diff -u - "$STUB_LOG" <<'T'

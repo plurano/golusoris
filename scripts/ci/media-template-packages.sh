@@ -29,7 +29,8 @@ stage_packages() {
 		reading {
 			reading = sub(/\\[[:space:]]*$/, "")
 			for (i = 1; i <= NF; i++) {
-				if ($i ~ /^-[[:alnum:]-][[:alnum:]_.=+\/:@-]*$/) continue
+				if ($i ~ /^(--no-cache|--update-cache|-U)$/) continue
+				if ($i ~ /^-/) reject("unsupported apk option: " $i)
 				if ($i !~ /^[[:alnum:]_+][[:alnum:]_.+-]*[=~][[:alnum:]][[:alnum:]_.+-]*$/)
 					reject("invalid apk entry: " $i)
 				packages = packages " " $i
@@ -41,6 +42,9 @@ stage_packages() {
 		/(^|[^[:alnum:]_])apk([^[:alnum:]_]|$)/ { reject("unsupported apk instruction") }
 		!continued && tolower($0) ~ /^[[:space:]]*from([[:space:]]|$)/ {
 			if (!/^FROM +[[:alnum:]][[:alnum:]_.\/:@-]*( +AS +[[:alnum:]_.-]+)? *$/) reject("unsupported FROM instruction")
+			# Docker matches stage names without regard to case.
+			if (tolower($2) in stages) reject("unsupported FROM of an earlier stage: " $2)
+			if (NF == 4) stages[tolower($4)] = 1
 			if (image != "") print image packages
 			image = $2
 			packages = ""
