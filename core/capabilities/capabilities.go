@@ -85,6 +85,8 @@ type Package struct {
 	// Replaces lists third-party module paths this package supersedes, so
 	// migration tooling can derive its catalog from the framework itself.
 	Replaces []string `yaml:"replaces,omitempty" json:"replaces,omitempty"`
+	// Builder describes how the application builder wires this package.
+	Builder *Builder `yaml:"builder,omitempty" json:"builder,omitempty"`
 }
 
 // Index is the parsed capabilities.yaml.
@@ -153,7 +155,7 @@ func (idx *Index) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return idx.validateBuilders()
 }
 
 func validateBuilderKits(kits []string) error {
@@ -181,6 +183,7 @@ func validCoordinate(kit string) bool {
 	return len(name) <= 100 && repoRE.MatchString(name) && name != "." && name != ".."
 }
 
+// validatePackage checks one entry: identity, capabilities, replacements, builder block, and status.
 func (idx *Index) validatePackage(p *Package, seen, modules map[string]bool) error {
 	if err := idx.validatePackageIdentity(p, seen, modules); err != nil {
 		return err
@@ -190,6 +193,9 @@ func (idx *Index) validatePackage(p *Package, seen, modules map[string]bool) err
 		return err
 	}
 	if err := validateReplacements(p); err != nil {
+		return err
+	}
+	if err := validateBuilder(p); err != nil {
 		return err
 	}
 	switch p.Status {

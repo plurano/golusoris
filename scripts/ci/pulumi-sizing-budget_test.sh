@@ -11,9 +11,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 # shellcheck source=scripts/ci/lib/policy-test.sh
 . "$repo_root/scripts/ci/lib/policy-test.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-pulumi-sizing-budget.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+policy_suite_init "golusoris-pulumi-sizing-budget"
 check="$repo_root/scripts/ci/pulumi-sizing-budget.sh"
 app_go="$repo_root/deploy/pulumi/app.go"
 sizing_go="$repo_root/examples/minimal/sizing_test.go"
