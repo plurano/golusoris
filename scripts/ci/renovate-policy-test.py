@@ -367,6 +367,14 @@ def test_split_image_authorities(found: list[dict[str, str]], content: str) -> b
     return False
 
 
+TRAINER_DOCKERFILES = (
+    "ai/tiny/trainers/gemma/Dockerfile",
+    "ai/tiny/trainers/litert/Dockerfile",
+)
+SIDECAR_FILES = ["ai/tiny/serve/tflite/sidecar/Dockerfile"]
+TINY_DOCKERFILES = (*TRAINER_DOCKERFILES, *SIDECAR_FILES)
+
+
 COPIER_REQUIREMENTS = "internal/scaffold/copier/requirements.in"
 PIP_REQUIREMENT_TARGETS = (
     "ai/tiny/trainers/gemma/requirements.in",
@@ -464,12 +472,9 @@ def test_direct_python_pins(config: dict[str, object]) -> bool:
 
 
 def test_trainer_manager_coverage(config: dict[str, object]) -> bool:
-    """Require Renovate ownership for trainer bases and exact direct Python pins."""
+    """Require Renovate ownership for trainer and sidecar images and exact direct Python pins."""
     expected = {
-        "dockerfile": (
-            "ai/tiny/trainers/gemma/Dockerfile",
-            "ai/tiny/trainers/litert/Dockerfile",
-        ),
+        "dockerfile": TINY_DOCKERFILES,
         "pip_requirements": PIP_REQUIREMENT_TARGETS,
     }
     for manager_name, paths in expected.items():
@@ -485,7 +490,7 @@ def test_trainer_manager_coverage(config: dict[str, object]) -> bool:
             if not any(matches_file(str(pattern), path) for pattern in patterns):
                 print(f"Renovate {manager_name} does not own {path}", file=sys.stderr)
                 return False
-    return test_direct_python_pins(config) and test_trainer_frontend_pins(expected["dockerfile"])
+    return test_direct_python_pins(config) and test_trainer_frontend_pins(TRAINER_DOCKERFILES)
 
 
 def test_trainer_frontend_pins(paths: tuple[str, ...]) -> bool:
@@ -503,6 +508,62 @@ def test_trainer_frontend_pins(paths: tuple[str, ...]) -> bool:
     if len(frontends) != 1:
         print("trainer Dockerfile frontend pins differ", file=sys.stderr)
         return False
+    return True
+
+
+def tiny_uv_install_valid(content: str) -> bool:
+    """Bind the retry and hash requirements to the sole pip install invocation."""
+    lines = [" ".join(line.split()) for line in content.replace("\\\n", "").splitlines()]
+    stage = r"FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+@sha256:[a-f0-9]{64} AS uv"
+    if not any(re.fullmatch(stage, line) for line in lines):
+        return False
+    runs = [line for line in lines if line.upper().startswith("RUN ")]
+    install = (
+        "RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv "
+        "python -m venv --without-pip /opt/venv && "
+        "UV_HTTP_RETRIES=5 UV_HTTP_TIMEOUT=60 UV_PYTHON_DOWNLOADS=never "
+        "uv pip install --python /opt/venv/bin/python --no-cache "
+        "--require-hashes --link-mode copy --compile-bytecode -r /tmp/requirements.lock && "
+    )
+    # Count both shell and JSON exec forms so a second install cannot bypass the lock.
+    installs = re.findall(r"""\bpip(?:3(?:\.\d+)?)?["', ]+install\b""", "\n".join(runs))
+    return len(installs) == 1 and any(run.startswith(install) for run in runs)
+
+
+def test_tiny_uv_installs(config: dict[str, object]) -> bool:
+    """Check all three real images and reject regressions even beside a valid install."""
+    trainer_only = {**config, "dockerfile": {"managerFilePatterns": ["/^ai/tiny/trainers/"]}}
+    with contextlib.redirect_stderr(io.StringIO()):
+        accepted = test_trainer_manager_coverage(trainer_only)
+    if accepted:
+        print("Renovate accepted missing sidecar coverage", file=sys.stderr)
+        return False
+    for relative in TINY_DOCKERFILES:
+        content = (ROOT / relative).read_text(encoding="utf-8")
+        if not tiny_uv_install_valid(content):
+            print(f"{relative}: expected digest-pinned uv and one retrying hash-locked install", file=sys.stderr)
+            return False
+        mutations = {
+            "plain pip": content.replace("uv pip install", "python -m pip install"),
+            "extra pip": content + "\nRUN pip install extra\n",
+            "exec pip": content + '\nRUN ["python", "-m", "pip", "install", "extra"]\n',
+            "no digest": re.sub(r"@sha256:[a-f0-9]{64} AS uv", " AS uv", content),
+            "no mount": content.replace("--mount=from=uv", "--mount=from=other"),
+            "seed pip": content.replace("--without-pip", ""),
+            "wrong interpreter": content.replace("--python /opt/venv/bin/python", "--python python"),
+            "cache": content.replace("--no-cache", ""),
+            "no hashes": content.replace("--require-hashes", ""),
+            "link mode": content.replace("--link-mode copy", "--link-mode symlink"),
+            "no bytecode": content.replace("--compile-bytecode", ""),
+            "wrong lock": content.replace("-r /tmp/requirements.lock", "-r /tmp/other.lock"),
+            "no retries": content.replace("UV_HTTP_RETRIES=5", ""),
+            "no timeout": content.replace("UV_HTTP_TIMEOUT=60", ""),
+            "Python download": content.replace("UV_PYTHON_DOWNLOADS=never", ""),
+        }
+        for name, mutated in mutations.items():
+            if tiny_uv_install_valid(mutated):
+                print(f"{relative}: accepted uv negative control {name}", file=sys.stderr)
+                return False
     return True
 
 
@@ -909,7 +970,6 @@ def python_cap_valid(config: dict[str, object], files: list[str], cap: str) -> b
 
 
 TRAINER_FILES = ["ai/tiny/trainers/gemma/**", "ai/tiny/trainers/litert/**"]
-SIDECAR_FILES = ["ai/tiny/serve/tflite/sidecar/Dockerfile"]
 
 
 def trainer_python_cap_valid(config: dict[str, object]) -> bool:
@@ -1890,6 +1950,7 @@ def main() -> int:
         test_image_authorities_match(found),
         test_split_image_authorities(found, contents[SPLIT_IMAGES_PATH]),
         test_trainer_manager_coverage(config),
+        test_tiny_uv_installs(config),
         test_private_job_image_authority(config, contents),
         test_negative_controls(config, contents),
         test_core_indirect_rule(config, core_gomod),

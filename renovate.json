@@ -26,6 +26,7 @@
     "managerFilePatterns": [
       "/^tools/Dockerfile(?:\\.media)?\\.template$/",
       "/^ai/tiny/trainers/(?:gemma|litert)/Dockerfile$/",
+      "/^ai/tiny/serve/tflite/sidecar/Dockerfile$/",
       "/^scripts/ci/backup-restore\\.Dockerfile$/"
     ]
   },
