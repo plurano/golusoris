@@ -5,6 +5,7 @@
 
 set -euo pipefail
 
+# Print the folder's absolute path. The script exits 3 if it cannot enter the folder or the path contains a line break.
 absolute_dir() {
 	# A relative path must bypass CDPATH and the special meaning of cd -.
 	local dir="$1"

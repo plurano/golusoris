@@ -16,6 +16,7 @@ trap 'rm -rf "$suite_root"' EXIT
 for git_var in "${!GIT_@}"; do unset "$git_var"; done
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
+# Require an exit code and a message from a command. With code 3, no container may have been started.
 expect_failure() {
 	local code="$1" expected="$2" output status=0
 	shift 2
@@ -96,6 +97,7 @@ fake_log="$suite_root/fake.log"
 export FAKE_LOG="$fake_log" DOCKER_BIN="$fake"
 lint=(bash "$repo_root/scripts/ci/reuse-lint.sh" --root)
 
+# Lint a folder outside Git and require that this folder itself is mounted.
 check_direct() {
 	: >"$fake_log.mount"
 	"${lint[@]}" "$1"
@@ -185,6 +187,7 @@ expect_failure 1 "missing licence: $unlicensed" "${lint[@]}" "$linked"
 rm "$linked/src/$unlicensed"
 "${lint[@]}" "$linked"
 
+# Lint the linked worktree with the given TMPDIR and require that the staging folder is gone afterwards.
 check_stage() {
 	local parent="$1" temp="$2" data
 	STAGE_PARENT="$parent" TMPDIR="$temp" "${lint[@]}" "$linked"
