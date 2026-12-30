@@ -259,6 +259,7 @@ func TestBuilderValidationRejectsNamesAndIdentifiers(t *testing.T) {
 		block string
 	}{
 		{"empty name", "      name: \"\"\n      option: Module\n"},
+		{"uppercase first letter", "      name: Db\n      option: Module\n"},
 		{"uppercase name", "      name: DB\n      option: Module\n"},
 		{"digit-leading name", "      name: 8k8s\n      option: Module\n"},
 		{"hyphen-leading name", "      name: -db\n      option: Module\n"},
@@ -297,6 +298,9 @@ func TestBuilderValidationRejectsConfigAndMigrations(t *testing.T) {
 		{"hyphenated compound key", "      name: svc\n      option: Module\n      config:\n        compound: [auth-oidc.issuer_url]\n"},
 		{"duplicate compound key", "      name: svc\n      option: Module\n      config:\n        compound: [a.b_c, a.b_c]\n"},
 		{"malformed config key", "      name: svc\n      option: Module\n      config:\n        keys: [NoDot]\n"},
+		{"config key with an uppercase tail", "      name: svc\n      option: Module\n      config:\n        keys: [svc.addR]\n"},
+		{"config key with a hyphenated tail", "      name: svc\n      option: Module\n      config:\n        keys: [svc.addr-x]\n"},
+		{"config key starting with a digit", "      name: svc\n      option: Module\n      config:\n        keys: [8svc.addr]\n"},
 		{"duplicate config key", "      name: svc\n      option: Module\n      config:\n        keys: [svc.addr, svc.addr]\n"},
 	}
 	for _, tc := range cases {
@@ -353,6 +357,10 @@ func TestBuilderValidationNamesRequiresFault(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Parse(requires %s) error = %v, want %q", requires, err, want)
 		}
+	}
+	second := strings.Replace(withTargetBuilder("      name: svc\n      option: Module\n      requires: [app.extra]\n"), "[app.svc]", "[app.svc, app.extra]", 1)
+	if _, err := capabilities.Parse([]byte(second)); err == nil || !strings.Contains(err.Error(), `cannot require own capability "app.extra"`) {
+		t.Errorf("Parse(requires its second capability) error = %v, want its own fault", err)
 	}
 }
 
@@ -414,5 +422,85 @@ func TestBuilderSelectIgnoresRequiresOrder(t *testing.T) {
 	}
 	if got, want := packageImports(pkgs), []string{"a", "b", "c"}; !slices.Equal(got, want) {
 		t.Fatalf("Select([c]) = %v, want %v", got, want)
+	}
+}
+
+// builderIndex parses one single-capability builder package per entry; an entry reads "import name requires".
+func builderIndex(t *testing.T, entries ...string) *capabilities.Index {
+	t.Helper()
+	var src strings.Builder
+	src.WriteString("version: 1\nframework: github.com/golusoris/golusoris\npackages:\n")
+	for _, entry := range entries {
+		f := strings.SplitN(entry, " ", 3)
+		src.WriteString("  - import: github.com/golusoris/golusoris/" + f[0] + "\n    domain: " + f[0] +
+			"\n    capabilities: [" + f[0] + ".cap]\n    builder: {name: " + f[1] + ", option: Module, requires: [" + f[2] + "]}\n")
+	}
+	idx, err := capabilities.Parse([]byte(src.String()))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return idx
+}
+
+// TestBuilderNamesAreSorted declares names in reverse, so map order cannot pass for sorted order.
+func TestBuilderNamesAreSorted(t *testing.T) {
+	t.Parallel()
+	want := strings.Split("abcdefghijklmnop", "")
+	entries := make([]string, 0, len(want))
+	for _, name := range slices.Backward(want) {
+		entries = append(entries, name+" "+name+" ")
+	}
+	if got := builderIndex(t, entries...).BuilderNames(); !slices.Equal(got, want) {
+		t.Fatalf("BuilderNames() = %v, want %v", got, want)
+	}
+}
+
+// TestBuilderSelectReachesEveryPackage covers selections that a shortcut in the walk would cut short.
+func TestBuilderSelectReachesEveryPackage(t *testing.T) {
+	t.Parallel()
+	dense := strings.Split("abcdefgh", "")
+	denseEntries := make([]string, 0, len(dense))
+	for i, name := range dense {
+		requires := make([]string, 0, i)
+		for _, earlier := range dense[:i] {
+			requires = append(requires, earlier+".cap")
+		}
+		denseEntries = append(denseEntries, name+" "+name+" "+strings.Join(requires, ", "))
+	}
+	slices.Reverse(denseEntries) // the walk from the first package then follows every edge
+	for _, tc := range []struct {
+		name    string
+		entries []string
+		choose  []string
+		want    []string
+	}{
+		{"shared name selects independent packages", []string{"a s ", "b s ", "c other "}, []string{"s"}, []string{"a", "b"}},
+		{
+			"repeated name keeps file order",
+			[]string{"a first ", "b second ", "c third a.cap", "d fourth c.cap"},
+			append(slices.Repeat([]string{"fourth"}, 9), "second"),
+			[]string{"a", "b", "c", "d"},
+		},
+		{"every package requires all later ones", denseEntries, []string{"h"}, dense},
+	} {
+		pkgs, err := builderIndex(t, tc.entries...).Select(tc.choose)
+		if err != nil {
+			t.Fatalf("%s: Select: %v", tc.name, err)
+		}
+		if got := packageImports(pkgs); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: Select(%v) = %v, want %v", tc.name, tc.choose, got, tc.want)
+		}
+	}
+}
+
+// TestBuilderSelectRefusesUnresolvedIndex covers an index built in code, which Parse never checked.
+func TestBuilderSelectRefusesUnresolvedIndex(t *testing.T) {
+	t.Parallel()
+	idx := &capabilities.Index{Packages: []capabilities.Package{{
+		Import:  targetBuilderImport,
+		Builder: &capabilities.Builder{Name: "svc", Option: "Module", Requires: []string{"missing.cap"}},
+	}}}
+	if pkgs, err := idx.Select([]string{"svc"}); !errors.Is(err, capabilities.ErrInvalid) || pkgs != nil {
+		t.Fatalf("Select() = %v, %v; want ErrInvalid", pkgs, err)
 	}
 }
