@@ -8,29 +8,15 @@ set -euo pipefail
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly TEST_DIR
 readonly GATE="$TEST_DIR/core-skew.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-core-skew-policy.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$TEST_DIR/lib/policy-test.sh"
+policy_suite_init "golusoris-core-skew-policy"
 
 # Offline: a dropped replace must fail to resolve instead of reaching a proxy.
 export GOPROXY=off GOFLAGS='' GOWORK=off GOTOOLCHAIN=local
 
 # shellcheck source=scripts/ci/core-skew.sh
 source "$GATE"
-
-expect_failure() {
-	local expected="$1"
-	shift
-	local output
-	if output="$("$@" 2>&1)"; then
-		printf 'expected failure: %s\n' "$*" >&2
-		return 1
-	fi
-	if [[ "$output" != *"$expected"* ]]; then
-		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
-		return 1
-	fi
-}
 
 expect_success() {
 	local expected="$1"
@@ -84,7 +70,7 @@ expect_success 'module builds and tests against the required versions' bash "$GA
 # The in-repo build passes; once the replace is dropped the required version must resolve on its own.
 make_fixture "$suite_root/skew" true
 (cd "$suite_root/skew" && go build ./...)
-expect_failure 'does not build or test against the required versions of: example.com/skewcore' \
+expect_failure_matching 'does not build or test against the required versions of: example.com/skewcore' \
 	bash "$GATE" "$suite_root/skew"
 
 # The gate edits a copy: the checkout keeps its replace.

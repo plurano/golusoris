@@ -11,9 +11,9 @@ readonly WORKFLOW="$SCRIPT_DIR/../../.github/workflows/sqlite-stall-probe.yml"
 readonly SUMMARY="bash scripts/ci/sqlite-probe-load-summary.sh \"\$RUNNER_TEMP/load.log\" || echo \"load summary failed\" >&2"
 # Issue 1222: storagetest outran the 10m default, so file-load needs at least 11m.
 readonly MIN_LOAD_TIMEOUT=11
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-sqlite-stall-policy.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$SCRIPT_DIR/lib/policy-test.sh"
+policy_suite_init "golusoris-sqlite-stall-policy"
 
 check_workflow() {
 	local workflow="$1" job_timeout load_block load_command load_timeout invalid_line

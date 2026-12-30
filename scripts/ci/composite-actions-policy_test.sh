@@ -33,9 +33,9 @@ elif [[ $# -ne 0 ]]; then
 fi
 
 check_workflow "$repo_root/.github/workflows/ci.yml"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-composite-policy.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-composite-policy"
 
 expect_failure() {
   local pattern="$1"
