@@ -11,9 +11,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-system-packages.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-system-packages"
 
 readonly verifier="$repo_root/scripts/ci/verify-system-packages.sh"
 readonly cgo_installer="$repo_root/scripts/ci/install-cgo-libs.sh"
@@ -85,18 +85,6 @@ run_verifier() {
 	run_in "$fake_bin" "$verifier" "$@"
 }
 
-expect_failure() {
-	local pattern="$1"
-	shift
-	local output status=0
-	output="$("$@" 2>&1)" || status=$?
-	if ((status == 0)) || [[ "$output" != *"$pattern"* ]]; then
-		printf 'expected failure containing %q, got status %d: %s\n' \
-			"$pattern" "$status" "$output" >&2
-		return 1
-	fi
-}
-
 require_log() {
 	if ! grep -Fxq -- "$1" "$suite_root/apt.log"; then
 		printf 'apt-get was not called as: %s\nlog:\n%s\n' "$1" \
@@ -118,8 +106,8 @@ run_verifier libfoo-dev 'libfoo-dev=1.0'
 require_no_apt
 
 # Negative: verify-only rejects a missing package and a different pinned version.
-expect_failure 'required system package is not installed: libbar-dev' run_verifier libbar-dev
-expect_failure 'libfoo-dev is version 1.0, declared 2.0' run_verifier 'libfoo-dev=2.0'
+expect_failure_matching 'required system package is not installed: libbar-dev' run_verifier libbar-dev
+expect_failure_matching 'libfoo-dev is version 1.0, declared 2.0' run_verifier 'libfoo-dev=2.0'
 require_no_apt
 
 # Positive: --install updates, installs with bounded retries, then verifies.
@@ -165,24 +153,24 @@ fi
 
 # Negative: a failing apt-get install fails the step.
 reset_state
-FAIL_APT=install expect_failure '' run_verifier --install libbar-dev
+FAIL_APT=install expect_failure_matching '' run_verifier --install libbar-dev
 
 # Negative: an invalid declaration is refused before apt-get runs.
 reset_state
-expect_failure "invalid system package declaration: bad;rm" \
+expect_failure_matching "invalid system package declaration: bad;rm" \
 	run_verifier --install libbar-dev 'bad;rm'
-expect_failure 'usage:' run_verifier --unknown libbar-dev
+expect_failure_matching 'usage:' run_verifier --unknown libbar-dev
 require_no_apt
 
 # Boundary: no packages is a no-op; 64 pass validation; 65 are refused.
 reset_state
 run_verifier --install
 require_no_apt
-mapfile -t many < <(seq -f 'libpkg%g-dev' 1 64)
+many=(libpkg{1..64}-dev)
 run_verifier --install "${many[@]}" >/dev/null
 reset_state
 many+=('libpkg65-dev')
-expect_failure 'expected at most 64' run_verifier --install "${many[@]}"
+expect_failure_matching 'expected at most 64' run_verifier --install "${many[@]}"
 require_no_apt
 
 # Negative: hosts without apt-get or dpkg-query fail with a stated reason.
@@ -196,9 +184,9 @@ mkdir -p "$no_dpkg"
 for tool in awk bash env timeout sudo apt-get; do
 	ln -s "$fake_bin/$tool" "$no_dpkg/$tool"
 done
-expect_failure 'requires a Debian-family runner with apt-get' \
+expect_failure_matching 'requires a Debian-family runner with apt-get' \
 	run_in "$no_apt" "$verifier" --install libbar-dev
-expect_failure 'require a Debian-family runner with dpkg-query' \
+expect_failure_matching 'require a Debian-family runner with dpkg-query' \
 	run_in "$no_dpkg" "$verifier" libfoo-dev
 
 # Positive: the cgo wrapper installs exactly the declared header set.

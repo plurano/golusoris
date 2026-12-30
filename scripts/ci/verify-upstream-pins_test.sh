@@ -9,9 +9,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 script="$repo_root/scripts/verify-upstream-pins.sh"
 readonly script
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-upstream-pins.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-upstream-pins"
 
 fail() {
 	printf 'upstream-pins policy: %s\n' "$*" >&2
