@@ -7,20 +7,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-release-policy.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
-
-expect_failure() {
-	local pattern="$1"
-	shift
-	local output status=0
-	output="$("$@" 2>&1)" || status=$?
-	if ((status == 0)) || [[ "$output" != *"$pattern"* ]]; then
-		printf 'expected failure containing %q: %s\n' "$pattern" "$output" >&2
-		return 1
-	fi
-}
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-release-policy"
 
 check_tag_release() {
 	local path="$1"
@@ -948,11 +937,11 @@ actual="$(ARTIFACTS_JSON="$receipt" EXPECTED_IMAGE_REF='ghcr.io/acme/app:v1.2.3'
 	printf 'receipt parser returned %s, want %s\n' "$actual" "$digest_a" >&2
 	exit 1
 }
-expect_failure 'missing or invalid digest' env ARTIFACTS_JSON="$receipt" \
+expect_failure_matching 'missing or invalid digest' env ARTIFACTS_JSON="$receipt" \
 	EXPECTED_IMAGE_REF='ghcr.io/acme/app:v9.9.9' node "$parser"
 printf '[{"name":"ghcr.io/acme/app:v1.2.3","type":"Docker Image","extra":{"Digest":"%s"}},{"name":"ghcr.io/acme/app:v1.2.3","type":"Docker Manifest","extra":{"Digest":"%s"}}]\n' \
 	"$digest_a" "$digest_b" >"$receipt"
-expect_failure 'ambiguous digests' env ARTIFACTS_JSON="$receipt" \
+expect_failure_matching 'ambiguous digests' env ARTIFACTS_JSON="$receipt" \
 	EXPECTED_IMAGE_REF='ghcr.io/acme/app:v1.2.3' node "$parser"
 
 resolver="$suite_root/rebuild-tag-resolver.sh"
@@ -976,7 +965,7 @@ git -C "$tag_repo" tag -d 'v1.2.3+build.5' >/dev/null
 : >"$resolver_output"
 run_rebuild_resolver "$tag_repo" "$tag_sha" "$resolver_output" "$resolver"
 grep -Fxq "tag=sha-$tag_sha" "$resolver_output"
-expect_failure 'does not match the workflow event SHA' run_rebuild_resolver \
+expect_failure_matching 'does not match the workflow event SHA' run_rebuild_resolver \
 	"$tag_repo" '0000000000000000000000000000000000000000' \
 	"$resolver_output" "$resolver"
 
@@ -990,14 +979,14 @@ git -C "$tag_repo" remote add origin "$tag_remote"
 git -C "$tag_repo" push -q origin HEAD:refs/heads/main --tags
 run_tag_binding "$tag_repo" 'v1.2.3' "$tag_sha" "$tag_binding"
 run_tag_binding "$tag_repo" 'v1.2.4' "$tag_sha" "$tag_binding"
-expect_failure 'release tag no longer exists' run_tag_binding \
+expect_failure_matching 'release tag no longer exists' run_tag_binding \
 	"$tag_repo" 'v9.9.9' "$tag_sha" "$tag_binding"
 printf 'moved tag\n' >>"$tag_repo/input.txt"
 git -C "$tag_repo" add input.txt
 git -C "$tag_repo" commit -qm 'test: move release tag fixture'
 git -C "$tag_repo" tag --no-sign -f -a -m 'moved release fixture' 'v1.2.3' >/dev/null
 git -C "$tag_repo" push -q --force origin refs/tags/v1.2.3
-expect_failure 'release tag no longer resolves to the event commit' run_tag_binding \
+expect_failure_matching 'release tag no longer resolves to the event commit' run_tag_binding \
 	"$tag_repo" 'v1.2.3' "$tag_sha" "$tag_binding"
 
 tag_pattern="$(sed -n "s/.*TAG_PATTERN='\(.*\)'/\1/p" "$release_go" | sed -n '1p')"
@@ -1027,38 +1016,38 @@ run_oci_tag_validator 'v1.2.3' "$oci_validator"
 max_oci_tag="v1.2.3-$(printf '%0121d' 0 | tr '0' a)"
 overlong_oci_tag="${max_oci_tag}a"
 run_oci_tag_validator "$max_oci_tag" "$oci_validator"
-expect_failure 'valid OCI tag' run_oci_tag_validator \
+expect_failure_matching 'valid OCI tag' run_oci_tag_validator \
 	'v1.2.3+build.5' "$oci_validator"
-expect_failure 'valid OCI tag' run_oci_tag_validator \
+expect_failure_matching 'valid OCI tag' run_oci_tag_validator \
 	"$overlong_oci_tag" "$oci_validator"
 
 negative="$suite_root/negative.yml"
 sed '/^on:$/a\  workflow_dispatch:' "$release_build" >"$negative"
-expect_failure 'ref-ambiguous workflow_dispatch' check_tag_release "$negative"
+expect_failure_matching 'ref-ambiguous workflow_dispatch' check_tag_release "$negative"
 sed '/Validate canonical release tag/d' "$release_go" >"$negative"
-expect_failure 'canonical-tag failure gate' check_release_go "$negative"
+expect_failure_matching 'canonical-tag failure gate' check_release_go "$negative"
 sed '/Publish verified immutable release/d' "$release_build" >"$negative"
-expect_failure 'publication contract' check_root_release "$negative"
+expect_failure_matching 'publication contract' check_root_release "$negative"
 sed '/release_smoke\.py/d' "$release_build" >"$negative"
-expect_failure 'release_smoke.py' check_root_release "$negative"
+expect_failure_matching 'release_smoke.py' check_root_release "$negative"
 # Move the smoke step to the end of the file, after publication.
 awk '/^      - name: Smoke-run the release binaries/ { held = 1; buf = $0 "\n"; next }
 	held && /^      - name: / { held = 0 } held { buf = buf $0 "\n"; next } { print } END { printf "%s", buf }' \
 	"$release_build" >"$negative"
-expect_failure 'publishes before its smoke run' check_root_release "$negative"
+expect_failure_matching 'publishes before its smoke run' check_root_release "$negative"
 negative_isolated="$suite_root/negative-isolated.yml"
 cp "$release_build" "$negative_isolated"
 sed -i '/Run GoReleaser/i\      - uses: actions/download-artifact@v4' "$negative_isolated"
-expect_failure 'actions/download-artifact' check_isolated_release_build "$negative_isolated"
+expect_failure_matching 'actions/download-artifact' check_isolated_release_build "$negative_isolated"
 negative_caller="$suite_root/negative-caller.yml"
 cp "$release" "$negative_caller"
 printf '\n      - uses: actions/attest-build-provenance@v4\n' >>"$negative_caller"
-expect_failure 'release caller must not attest provenance' check_release_caller "$negative_caller"
+expect_failure_matching 'release caller must not attest provenance' check_release_caller "$negative_caller"
 negative_depth="$suite_root/negative-depth.yml"
 sed 's/needs: \[require-green-ci, apidiff, depth-evidence\]/needs: [require-green-ci, apidiff]/' "$release" >"$negative_depth"
-expect_failure 'release caller lacks contract' check_release_caller "$negative_depth"
+expect_failure_matching 'release caller lacks contract' check_release_caller "$negative_depth"
 sed "s/ && needs.depth-evidence.result == 'success'//" "$release" >"$negative_depth"
-expect_failure 'release caller lacks contract' check_release_caller "$negative_depth"
+expect_failure_matching 'release caller lacks contract' check_release_caller "$negative_depth"
 core_caller_base="$suite_root/core-caller-base.yml"
 readonly core_caller_base
 build_core_caller_base "$core_release_caller_expected" "$core_caller_base"
@@ -1067,33 +1056,33 @@ check_core_release_caller "$core_caller_base"
 negative_core="$suite_root/negative-core.yml"
 awk '/^  publish-core:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected   publish-core:, got end of file' \
+expect_failure_matching 'release caller differs from the expected workflow: expected   publish-core:, got end of file' \
 	check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^    needs:/ { sub(/require-green-ci, */, "") } { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [depth-evidence]' \
+expect_failure_matching 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [depth-evidence]' \
 	check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^    needs:/ { sub(/, *depth-evidence/, "") } { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [require-green-ci]' \
+expect_failure_matching 'release caller differs from the expected workflow: expected     needs: [require-green-ci, depth-evidence], got     needs: [require-green-ci]' \
 	check_core_release_caller "$negative_core"
 awk '/^  release-build:$/ { in_rb = 1 } in_rb && /^  [a-z]/ && !/^  release-build:$/ { in_rb = 0 } in_rb && /^    if:/ { sub(/startsWith\(github\.ref_name, '\''v'\''\) && /, "") } { print }' \
 	"$core_caller_base" >"$negative_core"
 # shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-expect_failure 'release caller differs from the expected workflow: expected     if: ${{ !cancelled()' \
+expect_failure_matching 'release caller differs from the expected workflow: expected     if: ${{ !cancelled()' \
 	check_core_release_caller "$negative_core"
 awk '/^  require-green-ci:$/ { print; print "    if: ${{ startsWith(github.ref_name, '\''v'\'') }}"; next } { print }' \
 	"$core_caller_base" >"$negative_core"
 # shellcheck disable=SC2016 # Match literal GitHub expression in workflow YAML.
-expect_failure "release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     if: \${{ startsWith(github.ref_name, 'v') }}" \
+expect_failure_matching "release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     if: \${{ startsWith(github.ref_name, 'v') }}" \
 	check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /^      contents: write$/ { print; print "      id-token: write"; next } { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected     steps:, got       id-token: write' \
+expect_failure_matching 'release caller differs from the expected workflow: expected     steps:, got       id-token: write' \
 	check_core_release_caller "$negative_core"
 awk '/^  publish-core:$/ { in_core = 1 } in_core && /^  [a-z]/ && !/^  publish-core:$/ { in_core = 0 } in_core && /persist-credentials: false/ { next } { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected           persist-credentials: false, got         env:' \
+expect_failure_matching 'release caller differs from the expected workflow: expected           persist-credentials: false, got         env:' \
 	check_core_release_caller "$negative_core"
 
 # rewrite_workflow_fixture writes a regex-mutated copy of src workflow to dst.
@@ -1119,9 +1108,9 @@ with open(sys.argv[2], "w", encoding="utf-8") as dst:
     dst.write(workflow)' "$src_path" "$dst_path" "$@"
 }
 
-expect_failure 'fixture expected one match' \
+expect_failure_matching 'fixture expected one match' \
 	rewrite_workflow_fixture "$core_caller_base" "$negative_core" '^no-such-workflow-line:$' 'unused: true'
-expect_failure 'fixture expected one match' \
+expect_failure_matching 'fixture expected one match' \
 	rewrite_workflow_fixture "$core_caller_base" "$negative_core" 'actions/checkout@' 'actions/other@'
 
 six_space_base="$suite_root/six-space-tag-comment.yml"
@@ -1158,7 +1147,7 @@ refuse_core_caller_change() {
 	local reason="$1"
 	shift
 	rewrite_workflow_fixture "$core_caller_base" "$negative_core" "$@"
-	expect_failure "$reason" check_core_release_caller "$negative_core"
+	expect_failure_matching "$reason" check_core_release_caller "$negative_core"
 }
 
 refuse_core_caller_change 'release caller differs from the expected workflow: expected on:, got on: [push]' \
@@ -1211,7 +1200,7 @@ with open(sys.argv[1], encoding="utf-8") as src:
     body = src.read()
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     dst.write("# line\n" * 20001 + body)' "$core_caller_base" "$negative_core"
-expect_failure 'release workflow exceeds 20000 lines' check_core_release_caller "$negative_core"
+expect_failure_matching 'release workflow exceeds 20000 lines' check_core_release_caller "$negative_core"
 refuse_core_caller_change 'release workflow contains a tab' \
 	'^  contents: read$' '\tcontents: read'
 refuse_core_caller_change 'release workflow contains a carriage return' \
@@ -1232,15 +1221,15 @@ refuse_core_caller_change 'release caller differs from the expected workflow: ex
 	'^  publish-core:$' "  publish-core:\n    runs-on: self-hosted\n  publish-core:"
 awk '/^  require-green-ci:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected   require-green-ci:, got   apidiff:' \
+expect_failure_matching 'release caller differs from the expected workflow: expected   require-green-ci:, got   apidiff:' \
 	check_core_release_caller "$negative_core"
 awk '/^  depth-evidence:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected   depth-evidence:, got   release-build:' \
+expect_failure_matching 'release caller differs from the expected workflow: expected   depth-evidence:, got   release-build:' \
 	check_core_release_caller "$negative_core"
 awk '/^  release-build:$/ { skip = 1; next } skip && /^  [a-z]/ { skip = 0 } !skip { print }' \
 	"$core_caller_base" >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected   release-build:, got   publish-core:' \
+expect_failure_matching 'release caller differs from the expected workflow: expected   release-build:, got   publish-core:' \
 	check_core_release_caller "$negative_core"
 
 refuse_core_caller_change 'release caller differs from the expected workflow: expected     uses: ./.github/workflows/require-green-ci.yml, got     needs: [apidiff]' \
@@ -1385,7 +1374,7 @@ refuse_core_caller_change 'release caller pins actions/checkout to multiple dige
 	'^(  depth-evidence:\n(?:    .*\n)*?      - uses: actions/checkout@)[0-9a-f]{40}( # v\S+)$' \
 	'\g<1>2222222222222222222222222222222222222222\2'
 : >"$negative_core"
-expect_failure 'release caller differs from the expected workflow: expected name: release, got end of file' \
+expect_failure_matching 'release caller differs from the expected workflow: expected name: release, got end of file' \
 	check_core_release_caller "$negative_core"
 
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
@@ -1514,33 +1503,33 @@ refuse_core_caller_change 'release workflow contains the placeholder <sha>' \
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 sed '/"$remote_sha" != "$SOURCE_SHA"/d' "$release_go" >"$negative"
 # shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
-expect_failure '"$remote_sha" != "$SOURCE_SHA"' check_release_go "$negative"
+expect_failure_matching '"$remote_sha" != "$SOURCE_SHA"' check_release_go "$negative"
 sed -E 's/version: v\$\{\{ env\.BUILDX_VERSION \}\}/version: latest/' "$rebuild" >"$negative"
-expect_failure 'pinned Buildx binary' check_rebuild "$negative"
+expect_failure_matching 'pinned Buildx binary' check_rebuild "$negative"
 sed 's/@sha256:[0-9a-f]\{64\}//' "$rebuild" >"$negative"
-expect_failure 'QEMU installer image' check_rebuild "$negative"
+expect_failure_matching 'QEMU installer image' check_rebuild "$negative"
 sed '/at least one verification mode must be enabled/d' "$verifier" >"$negative"
-expect_failure 'at least one verification mode' check_verifier "$negative"
+expect_failure_matching 'at least one verification mode' check_verifier "$negative"
 sed '/--signer-digest/d' "$verifier" >"$negative"
-expect_failure '--signer-digest' check_verifier "$negative"
+expect_failure_matching '--signer-digest' check_verifier "$negative"
 sed '/GitHub token login is restricted/d' "$verifier" >"$negative"
-expect_failure 'GitHub token login is restricted' check_verifier "$negative"
+expect_failure_matching 'GitHub token login is restricted' check_verifier "$negative"
 sed '/signer-digest:/,/required: true/d' "$verifier" >"$negative"
-expect_failure 'immutable signer digest' check_verifier "$negative"
+expect_failure_matching 'immutable signer digest' check_verifier "$negative"
 sed '/artifact-metadata: write/d' "$template" >"$negative"
-expect_failure 'artifact-metadata: write' check_caller_permissions "$negative"
+expect_failure_matching 'artifact-metadata: write' check_caller_permissions "$negative"
 sed '/attestations: write/d' "$downstream_docs" >"$negative"
-expect_failure 'attestations: write' check_caller_permissions "$negative"
+expect_failure_matching 'attestations: write' check_caller_permissions "$negative"
 sed '/use_existing_draft: true/d' "$goreleaser_config" >"$negative"
-expect_failure 'use_existing_draft: true' check_release_draft_contract "$negative"
+expect_failure_matching 'use_existing_draft: true' check_release_draft_contract "$negative"
 sed '/^[[:space:]]*signer-digest:/d' "$downstream_docs" >"$negative"
-expect_failure 'signer digest' check_downstream_signer_contract "$negative"
+expect_failure_matching 'signer digest' check_downstream_signer_contract "$negative"
 sed '/- "{{ \.Tag }}"/d' "$downstream_docs" >"$negative"
-expect_failure 'image receipt contract' check_downstream_signer_contract "$negative"
+expect_failure_matching 'image receipt contract' check_downstream_signer_contract "$negative"
 
 negative_config="$suite_root/negative-release-please-config.json"
 sed '/"force-tag-creation": true,/d' "$release_please_config" >"$negative_config"
-expect_failure 'force-tag-creation must be true' \
+expect_failure_matching 'force-tag-creation must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1549,7 +1538,7 @@ c["packages"]["core"]["force-tag-creation"] = False
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure 'core overrides force-tag-creation to false' \
+expect_failure_matching 'core overrides force-tag-creation to false' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1558,7 +1547,7 @@ c["skip-github-release"] = True
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure 'top-level config skips tags and releases' \
+expect_failure_matching 'top-level config skips tags and releases' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1567,7 +1556,7 @@ c["packages"]["."]["draft"] = False
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure 'root package draft must be true' \
+expect_failure_matching 'root package draft must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1576,7 +1565,7 @@ del c["packages"]["."]["exclude-paths"]
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure 'root package must exclude core from its commits' \
+expect_failure_matching 'root package must exclude core from its commits' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1585,7 +1574,7 @@ c["packages"]["."]["package-name"] = "golusoris"
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure '. package must not set package-name' \
+expect_failure_matching '. package must not set package-name' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1594,7 +1583,7 @@ c["packages"]["core"]["draft"] = False
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure 'core package draft must be true' \
+expect_failure_matching 'core package draft must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1603,7 +1592,7 @@ c["packages"]["core"]["skip-github-release"] = True
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure 'core skips its tag and release' \
+expect_failure_matching 'core skips its tag and release' \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1612,7 +1601,7 @@ c["packages"]["core"]["tag-separator"] = "-"
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure "core package tag-separator must be '/'" \
+expect_failure_matching "core package tag-separator must be '/'" \
 	check_release_please_tagging "$negative_config" "$release_please"
 python3 -B -c 'import json,sys
 with open(sys.argv[1], encoding="utf-8") as src:
@@ -1621,7 +1610,7 @@ c["packages"]["."]["include-v-in-tag"] = False
 with open(sys.argv[2], "w", encoding="utf-8") as dst:
     json.dump(c, dst)' \
 	"$release_please_config" "$negative_config"
-expect_failure '. package include-v-in-tag must be true' \
+expect_failure_matching '. package include-v-in-tag must be true' \
 	check_release_please_tagging "$negative_config" "$release_please"
 # rewrite_release_please_workflow mutates release-please.yml into negative fixture path.
 rewrite_release_please_workflow() {
@@ -1629,52 +1618,52 @@ rewrite_release_please_workflow() {
 }
 
 rewrite_release_please_workflow '^    with:\n' '    with:\n      skip-github-release: true\n'
-expect_failure 'release-please skips the tag and release step' \
+expect_failure_matching 'release-please skips the tag and release step' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^    with:\n' '    with:\n      skip-github-release: "true"\n'
-expect_failure 'release-please skips the tag and release step' \
+expect_failure_matching 'release-please skips the tag and release step' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
 rewrite_release_please_workflow '^(    uses: plurano/horistes/.*)@[0-9a-f]{40}$' '\1@main'
-expect_failure 'release-please does not call the shared horistes workflow by commit' \
+expect_failure_matching 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^    uses: plurano/horistes/' '    uses: example/horistes/'
-expect_failure 'release-please does not call the shared horistes workflow by commit' \
+expect_failure_matching 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^(    uses: plurano/horistes/.*@[0-9a-f]{39})[0-9a-f]$' '\1'
-expect_failure 'release-please does not call the shared horistes workflow by commit' \
+expect_failure_matching 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^    (uses: plurano/horistes/.*)$' \
 	'    # \1\n    uses: ./.github/workflows/release-please-local.yml'
-expect_failure 'release-please does not call the shared horistes workflow by commit' \
+expect_failure_matching 'release-please does not call the shared horistes workflow by commit' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
 rewrite_release_please_workflow '^      app_client_id: .*\n' ''
-expect_failure 'release-please does not pass the release app id and key' \
+expect_failure_matching 'release-please does not pass the release app id and key' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^      app_private_key: .*\n' ''
-expect_failure 'release-please does not pass the release app id and key' \
+expect_failure_matching 'release-please does not pass the release app id and key' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^    secrets:\n      app_private_key: .*\n' '    secrets: inherit\n'
-expect_failure 'release-please does not pass the release app id and key' \
+expect_failure_matching 'release-please does not pass the release app id and key' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow \
 	'^(      app_client_id: .*\n)((?:      .*\n)*    secrets:\n)' '\2\1'
-expect_failure 'release-please does not pass the release app id and key' \
+expect_failure_matching 'release-please does not pass the release app id and key' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
 rewrite_release_please_workflow '^      issues_permission: .*\n' ''
-expect_failure 'release-please asks for the issues permission the release app lacks' \
+expect_failure_matching 'release-please asks for the issues permission the release app lacks' \
 	check_release_please_tagging "$release_please_config" "$negative"
 rewrite_release_please_workflow '^      issues_permission: .*$' '      issues_permission: write'
-expect_failure 'release-please asks for the issues permission the release app lacks' \
+expect_failure_matching 'release-please asks for the issues permission the release app lacks' \
 	check_release_please_tagging "$release_please_config" "$negative"
 
 refuse_approval_change() {
 	local reason="$1"
 	shift
 	rewrite_release_please_workflow "$@"
-	expect_failure "$reason" check_release_please_tagging "$release_please_config" "$negative"
+	expect_failure_matching "$reason" check_release_please_tagging "$release_please_config" "$negative"
 }
 
 approval_pin='release-pr-ci does not call the shared horistes action by commit'

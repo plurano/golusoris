@@ -8,9 +8,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 readonly script="$repo_root/scripts/ci/release-depth-evidence.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-depth-evidence.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-depth-evidence"
 
 expect_base_failure() {
 	local want="$1" expected="$2" output status=0
