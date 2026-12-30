@@ -7,7 +7,8 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-reuse-policy.XXXXXX")"
+tmp_root="$(cd -- "${TMPDIR:-/tmp}" && pwd)"
+suite_root="$(mktemp -d "$tmp_root/golusoris-reuse-policy.XXXXXX")"
 readonly suite_root
 trap 'rm -rf "$suite_root"' EXIT
 
@@ -16,11 +17,16 @@ for git_var in "${!GIT_@}"; do unset "$git_var"; done
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
 expect_failure() {
-	local expected="$1"
-	shift
-	local output
-	if output="$("$@" 2>&1)"; then
-		printf 'expected failure: %s\n' "$*" >&2
+	local code="$1" expected="$2" output status=0
+	shift 2
+	: >"$fake_log"
+	output="$("$@" 2>&1)" || status=$?
+	if [[ "$status" -ne "$code" ]]; then
+		printf 'expected exit %s for %s, got %s: %s\n' "$code" "$expected" "$status" "$output" >&2
+		exit 1
+	fi
+	if [[ "$code" == 3 && -s "$fake_log" ]]; then
+		printf 'container called on setup error: %s\n' "$expected" >&2
 		exit 1
 	fi
 	if [[ "$output" != *"$expected"* ]]; then
@@ -38,15 +44,43 @@ cat >"$fake" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >"${FAKE_LOG:?}"
+printf 'call\n' >>"$FAKE_LOG.calls"
 if [[ "${FAKE_FAIL:-false}" == true ]]; then
 	printf 'synthetic REUSE failure\n' >&2
 	exit 9
 fi
 while [[ $# -gt 0 && "$1" != --mount ]]; do shift; done
-data="${2#type=bind,src=}"
-data="${data%,dst=/data,readonly}"
+data="$(python3 - "$2" <<'PY'
+import csv
+import io
+import sys
+
+mount = sys.argv[1]
+fields = next(csv.reader([mount], strict=True))
+if (len(fields) != 4 or fields[0] != "type=bind" or not fields[1].startswith("src=")
+	or fields[2:] != ["dst=/data", "readonly"]):
+	raise SystemExit(f"invalid mount fields: {fields!r}")
+# Round-trip to catch bare quotes accepted by Python and unnecessary quoting of plain paths.
+encoded = io.StringIO()
+csv.writer(encoded, lineterminator="").writerow(fields)
+if encoded.getvalue() != mount:
+	raise SystemExit(f"incorrect mount quoting: {mount}")
+print(fields[1][4:])
+PY
+)"
+if [[ "$data" != /* || ! -d "$data" ]]; then
+	printf 'expected absolute, existing mount source: %s\n' "$data" >&2
+	exit 1
+fi
+if [[ -n "${STAGE_PARENT:-}" ]]; then
+	expected=("$STAGE_PARENT"/golusoris-reuse.*/data)
+	[[ ${#expected[@]} -eq 1 && "$data" == "${expected[0]}" ]] || {
+		printf 'wrong staging source under %s: %s\n' "$STAGE_PARENT" "$data" >&2
+		exit 1
+	}
+fi
+printf '%s\n' "$data" >"$FAKE_LOG.mount"
 if [[ "${CHECK_SOURCES:-false}" == true ]]; then
-	printf '%s\n' "$data" >>"$FAKE_LOG.mount"
 	[[ -L "$data/src/dangling" && -f "$data/src/covered file.txt" && -f "$data/LICENSES/MIT.txt" ]]
 	for file in "$data"/src/*.txt; do
 		if ! grep -Fq 'SPDX-License-''Identifier:' "$file"; then
@@ -59,10 +93,20 @@ EOF
 chmod +x "$fake"
 
 fake_log="$suite_root/fake.log"
-FAKE_LOG="$fake_log" DOCKER_BIN="$fake" \
-	bash "$repo_root/scripts/ci/reuse-lint.sh" --root "$fixture"
+export FAKE_LOG="$fake_log" DOCKER_BIN="$fake"
+lint=(bash "$repo_root/scripts/ci/reuse-lint.sh" --root)
+
+check_direct() {
+	: >"$fake_log.mount"
+	"${lint[@]}" "$1"
+	if [[ "$(<"$fake_log.mount")" != "$1" ]]; then
+		printf 'expected direct mount of %s, got %s\n' "$1" "$(<"$fake_log.mount")" >&2
+		exit 1
+	fi
+}
+
+check_direct "$fixture"
 for required in \
-	"--mount type=bind,src=$fixture,dst=/data,readonly" \
 	'--network none' \
 	'--read-only' \
 	'fsfe/reuse:6.2.0@sha256:85462a75c0f8efda09ddd190b92816b70e7662577c8427429e11e1b9f25a992e' \
@@ -73,18 +117,44 @@ for required in \
 	fi
 done
 
-expect_failure 'synthetic REUSE failure' \
-	env FAKE_LOG="$fake_log" FAKE_FAIL=true DOCKER_BIN="$fake" \
-	bash "$repo_root/scripts/ci/reuse-lint.sh" --root "$fixture"
+FAKE_FAIL=true expect_failure 9 'synthetic REUSE failure' "${lint[@]}" "$fixture"
+expect_failure 2 'usage:' "${lint[@]}"
+expect_failure 2 'usage:' "${lint[@]}" "$fixture" extra
+expect_failure 2 'usage:' bash "$repo_root/scripts/ci/reuse-lint.sh" --unknown
+expect_failure 3 'nonexistent' "${lint[@]}" "$suite_root/nonexistent"
+DOCKER_BIN="$suite_root/no-docker" expect_failure 3 'Docker is required' "${lint[@]}" "$fixture"
+DOCKER_BIN="$suite_root" expect_failure 3 'Docker is required' "${lint[@]}" "$fixture"
+
+scratch="$suite_root/scratch"
+mkdir -p "$scratch/scripts/ci" "$scratch/tools"
+cp "$repo_root/scripts/ci/reuse-lint.sh" "$scratch/scripts/ci/"
+expect_failure 3 'tool-versions.env' bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+for pin in REUSE_VERSION REUSE_IMAGE_DIGEST; do
+	printf 'REUSE_VERSION=test\nREUSE_IMAGE_DIGEST=test\n%s=\n' "$pin" >"$scratch/tools/tool-versions.env"
+	expect_failure 3 'image version and digest' bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+done
 
 missing="$suite_root/missing"
-mkdir -p "$missing"
-expect_failure 'REUSE lint requires REUSE.toml and LICENSES/' \
-	env FAKE_LOG="$fake_log" DOCKER_BIN="$fake" \
-	bash "$repo_root/scripts/ci/reuse-lint.sh" --root "$missing"
+mkdir -p "$missing/LICENSES"
+expect_failure 3 'REUSE lint requires REUSE.toml and LICENSES/' "${lint[@]}" "$missing"
+rmdir "$missing/LICENSES"
+: >"$missing/REUSE.toml"
+expect_failure 3 'REUSE lint requires REUSE.toml and LICENSES/' "${lint[@]}" "$missing"
 
-export FAKE_LOG="$fake_log" DOCKER_BIN="$fake"
-lint=(bash "$repo_root/scripts/ci/reuse-lint.sh" --root)
+special=('comma,path' 'quote"path' 'both,"path')
+for name in "${special[@]}"; do
+	root="$suite_root/$name"
+	git init -q "$root"
+	mkdir -p "$root/LICENSES"
+	: >"$root/REUSE.toml"
+	check_direct "$root"
+done
+for name in $'trailing\n' $'carriage\rreturn'; do
+	root="$suite_root/$name"
+	mkdir -p "$root/LICENSES"
+	: >"$root/REUSE.toml"
+	expect_failure 3 'line break' "${lint[@]}" "$root"
+done
 
 primary="$suite_root/primary"
 linked="$suite_root/linked tree"
@@ -108,15 +178,56 @@ if [[ -e "$(<"$fake_log.mount")" ]]; then
 fi
 unlicensed=$'new file\nwith newline.txt'
 printf 'unlicensed\n' >"$linked/src/$unlicensed"
-expect_failure "missing licence: $unlicensed" "${lint[@]}" "$linked"
+expect_failure 1 "missing licence: $unlicensed" "${lint[@]}" "$linked"
 git -C "$linked" add src
 printf '*.txt\n' >>"$linked/.gitignore"
-expect_failure "missing licence: $unlicensed" "${lint[@]}" "$linked"
+expect_failure 1 "missing licence: $unlicensed" "${lint[@]}" "$linked"
 rm "$linked/src/$unlicensed"
 "${lint[@]}" "$linked"
 
-# A conflicted file has several index entries; bsdtar refuses a hard-linked file named twice.
+check_stage() {
+	local parent="$1" temp="$2" data
+	STAGE_PARENT="$parent" TMPDIR="$temp" "${lint[@]}" "$linked"
+	data="$(<"$fake_log.mount")"
+	if [[ -e "${data%/data}" ]]; then
+		printf 'staging folder survived lint: %s\n' "${data%/data}" >&2
+		exit 1
+	fi
+}
+mkdir "$suite_root/relative" "$suite_root/-"
+(
+	cd "$suite_root"
+	check_stage "$suite_root/relative" relative
+	check_stage "$suite_root/-" -
+)
+for name in "${special[@]}"; do
+	check_stage "$suite_root/$name" "$suite_root/$name"
+done
+TMPDIR="$suite_root/"$'trailing\n' expect_failure 3 'line break' "${lint[@]}" "$linked"
+TMPDIR="$suite_root/nonexistent" expect_failure 3 'nonexistent' "${lint[@]}" "$linked"
+
 mkdir "$suite_root/bin"
+for tool in dirname mktemp mkdir; do
+	printf '#!/usr/bin/env bash\necho "failed %s" >&2\nexit 7\n' "$tool" >"$suite_root/bin/$tool"
+	chmod +x "$suite_root/bin/$tool"
+	PATH="$suite_root/bin:$PATH" expect_failure 3 "failed $tool" "${lint[@]}" "$linked"
+	rm "$suite_root/bin/$tool"
+done
+cat >"$suite_root/bin/id" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "$FAIL_ID" ]]; then
+	printf 'failed id %s\n' "$1" >&2
+	exit 7
+fi
+printf '1000\n'
+EOF
+chmod +x "$suite_root/bin/id"
+for flag in -u -g; do
+	FAIL_ID="$flag" PATH="$suite_root/bin:$PATH" expect_failure 3 "failed id $flag" "${lint[@]}" "$linked"
+done
+rm "$suite_root/bin/id"
+
+# A conflicted file has several index entries; bsdtar refuses a hard-linked file named twice.
 cat >"$suite_root/bin/tar" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == -cf ]]; then
@@ -133,7 +244,7 @@ REAL_TAR="$(command -v tar)" PATH="$suite_root/bin:$PATH" "${lint[@]}" "$linked"
 
 printf '#!/usr/bin/env bash\nexit 1\n' >"$suite_root/bin/tar"
 chmod +x "$suite_root/bin/tar"
-PATH="$suite_root/bin:$PATH" expect_failure 'failed to copy' "${lint[@]}" "$linked"
+PATH="$suite_root/bin:$PATH" expect_failure 3 'failed to copy' "${lint[@]}" "$linked"
 rm "$suite_root/bin/tar"
 
 cat >"$suite_root/bin/git" <<'EOF'
@@ -146,23 +257,22 @@ exec "$REAL_GIT" "$@"
 EOF
 chmod +x "$suite_root/bin/git"
 REAL_GIT="$(command -v git)" PATH="$suite_root/bin:$PATH" \
-	expect_failure 'failed to list' "${lint[@]}" "$linked"
+	expect_failure 3 'failed to list' "${lint[@]}" "$linked"
 REAL_GIT=false PATH="$suite_root/bin:$PATH" \
-	expect_failure 'failed to read the Git worktree' "${lint[@]}" "$linked"
+	expect_failure 3 'failed to read the Git worktree' "${lint[@]}" "$linked"
 
 # Keep the required metadata on disk while leaving the Git file list empty.
 empty="$suite_root/empty tree"
 git -C "$primary" worktree add -q --detach "$empty"
 git -C "$empty" rm -rq --cached .
 printf '/*\n!/golusoris-reuse.*\n' >"$primary/.git/info/exclude"
-expect_failure 'no files to scan' "${lint[@]}" "$empty"
-TMPDIR="$empty" expect_failure 'no files to scan' "${lint[@]}" "$empty"
+expect_failure 3 'no files to scan' "${lint[@]}" "$empty"
+TMPDIR="$empty" expect_failure 3 'no files to scan' "${lint[@]}" "$empty"
 
 # A checkout with its own .git folder is mounted as it is: a runner's container engine may not see TMPDIR.
-"${lint[@]}" "$primary"
-grep -Fq -- "--mount type=bind,src=$primary,dst=/data,readonly" "$fake_log"
+check_direct "$primary"
 
-if [[ "$(wc -l <"$fake_log.mount")" -ne 6 ]]; then
+if [[ "$(wc -l <"$fake_log.calls")" -ne 16 ]]; then
 	printf 'expected one container call per scan and none on setup errors\n' >&2
 	exit 1
 fi

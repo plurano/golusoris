@@ -5,14 +5,30 @@
 
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+absolute_dir() {
+	# A relative path must bypass CDPATH and the special meaning of cd -.
+	local dir="$1"
+	if [[ -n "$dir" && "$dir" != /* ]]; then
+		dir="./$dir"
+	fi
+	cd -- "$dir" || return 3
+	# Check before command substitution can strip a trailing newline from the path.
+	if [[ "$PWD" == *$'\n'* || "$PWD" == *$'\r'* ]]; then
+		printf 'REUSE lint cannot mount a path containing a line break\n' >&2
+		return 3
+	fi
+	pwd
+}
+
+script_dir="$(dirname "${BASH_SOURCE[0]}")" || exit 3
+repo_root="$(absolute_dir "$script_dir/../..")" || exit 3
 scan_root="$repo_root"
 if [[ "${1:-}" == --root ]]; then
 	if [[ $# -ne 2 ]]; then
 		printf 'usage: %s [--root PATH]\n' "$0" >&2
 		exit 2
 	fi
-	scan_root="$(cd "$2" && pwd)"
+	scan_root="$(absolute_dir "$2")" || exit 3
 elif [[ $# -ne 0 ]]; then
 	printf 'usage: %s [--root PATH]\n' "$0" >&2
 	exit 2
@@ -20,20 +36,20 @@ fi
 readonly repo_root scan_root
 
 # shellcheck source=/dev/null
-. "$repo_root/tools/tool-versions.env"
+. "$repo_root/tools/tool-versions.env" || exit 3
+if [[ -z "${REUSE_VERSION:-}" || -z "${REUSE_IMAGE_DIGEST:-}" ]]; then
+	printf 'REUSE lint requires an image version and digest\n' >&2
+	exit 3
+fi
 
 if [[ ! -f "$scan_root/REUSE.toml" || ! -d "$scan_root/LICENSES" ]]; then
 	printf 'REUSE lint requires REUSE.toml and LICENSES/: %s\n' "$scan_root" >&2
-	exit 1
+	exit 3
 fi
 
-docker_bin="${DOCKER_BIN:-}"
-if [[ -z "$docker_bin" ]] && command -v docker >/dev/null; then
-	docker_bin="$(command -v docker)"
-fi
-if [[ -z "$docker_bin" || ! -x "$docker_bin" ]]; then
+if ! docker_bin="${DOCKER_BIN:-$(command -v docker)}" || [[ ! -f "$docker_bin" || ! -x "$docker_bin" ]]; then
 	printf 'Docker is required for the digest-pinned REUSE lint\n' >&2
-	exit 1
+	exit 3
 fi
 
 mount_root="$scan_root"
@@ -41,12 +57,13 @@ mount_root="$scan_root"
 if [[ -f "$scan_root/.git" ]]; then
 	if ! git -C "$scan_root" rev-parse --is-inside-work-tree >/dev/null; then
 		printf 'REUSE lint failed to read the Git worktree %s\n' "$scan_root" >&2
-		exit 1
+		exit 3
 	fi
-	stage="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-reuse.XXXXXX")"
+	tmp_root="$(absolute_dir "${TMPDIR:-/tmp}")" || exit 3
+	stage="$(mktemp -d "${tmp_root%/}/golusoris-reuse.XXXXXX")" || exit 3
 	trap 'rm -rf "$stage"' EXIT
 	mount_root="$stage/data"
-	mkdir "$mount_root"
+	mkdir "$mount_root" || exit 3
 
 	if ! git -C "$scan_root" ls-files -z --deduplicate --cached --others --exclude-standard |
 		while IFS= read -r -d '' path; do
@@ -55,23 +72,33 @@ if [[ -f "$scan_root/.git" ]]; then
 				continue
 			fi
 			if [[ -L "$scan_root/$path" || -f "$scan_root/$path" ]]; then
-				printf '%s\0' "$path" || exit 1
+				printf '%s\0' "$path" || exit 3
 			fi
 		done >"$stage/files"; then
 		printf 'REUSE lint failed to list files in %s\n' "$scan_root" >&2
-		exit 1
+		exit 3
 	fi
 	if [[ ! -s "$stage/files" ]]; then
 		printf 'REUSE lint has no files to scan in %s\n' "$scan_root" >&2
-		exit 1
+		exit 3
 	fi
 	if ! tar -cf - -C "$scan_root" --no-recursion --null -T "$stage/files" |
 		tar -xf - -C "$mount_root"; then
 		printf 'REUSE lint failed to copy files from %s\n' "$scan_root" >&2
-		exit 1
+		exit 3
 	fi
 fi
 
+# The engine parses --mount as CSV, so the quotes must enclose the entire field.
+source_field="src=$mount_root"
+if [[ "$mount_root" == *,* || "$mount_root" == *'"'* ]]; then
+	quote='"'
+	double_quote='""'
+	source_field="\"${source_field//$quote/$double_quote}\""
+fi
+
+uid="$(id -u)" || exit 3
+gid="$(id -g)" || exit 3
 # --mount fails when the engine cannot see the folder; -v would mount an empty one, which lints clean.
 image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
 "$docker_bin" run --rm \
@@ -79,8 +106,8 @@ image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
 	--read-only \
 	--cap-drop ALL \
 	--security-opt no-new-privileges \
-	-u "$(id -u):$(id -g)" \
+	-u "$uid:$gid" \
 	--tmpfs /tmp:rw,noexec,nosuid,size=32m \
-	--mount "type=bind,src=$mount_root,dst=/data,readonly" \
+	--mount "type=bind,$source_field,dst=/data,readonly" \
 	-w /data \
 	"$image" lint
