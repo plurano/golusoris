@@ -54,14 +54,48 @@ expect_failure_matching() {
 	fi
 }
 
-# Literal string check so required publication controls and flags cannot be omitted.
-require_literal() {
-	local path="$1"
-	local literal="$2"
-	if ! grep -Fq -- "$literal" "$path"; then
-		printf '%s lacks required publication control: %s\n' "$path" "$literal" >&2
+# Combined output would let stdout mask an unrelated failure on stderr.
+expect_failure_msg() {
+	if [[ -z "${1:-}" ]]; then
+		printf 'expected a failure message\n' >&2
 		return 1
 	fi
+	if [[ -z "${2:-}" ]]; then
+		printf 'expected a command\n' >&2
+		return 1
+	fi
+	local want="$1"
+	shift
+	local err status=0
+	err="$("$@" 2>&1 >/dev/null)" || status=$?
+	((status != 0)) || {
+		printf 'expected failure: %s\n' "$*" >&2
+		return 1
+	}
+	grep -Fq -- "$want" <<<"$err" || {
+		printf 'wrong failure for %s: %s\n' "$*" "$err" >&2
+		return 1
+	}
+}
+
+# Literal string check so required publication controls and flags cannot be omitted.
+require_literal() {
+	local path="${1:?expected a file}" literal
+	shift
+	if (($# == 0)); then
+		printf 'expected a literal\n' >&2
+		return 1
+	fi
+	for literal in "$@"; do
+		if [[ -z "$literal" ]]; then
+			printf 'expected a literal\n' >&2
+			return 1
+		fi
+		if ! grep -Fq -- "$literal" "$path"; then
+			printf '%s lacks required publication control: %s\n' "$path" "$literal" >&2
+			return 1
+		fi
+	done
 }
 
 # Unconditional step guard so validation and signing cannot be skipped on new or resumed runs.
