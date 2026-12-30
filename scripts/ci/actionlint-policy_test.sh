@@ -277,6 +277,7 @@ for position, start in enumerate(starts):
 PY
 }
 
+# Require build to remain the sole setup-go cache writer and every reader to depend on it.
 check_go_cache_writer_contract() {
 	local workflow="$1"
 	local action="${2:-$repo_root/.github/actions/setup-go/action.yml}"
@@ -291,8 +292,9 @@ if not keys or any("hashFiles('**/go.sum')" not in line for line in keys):
 prefix = "        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-"
 if len(keys) != 2 or any(not line.startswith(prefix) for line in keys):
     raise SystemExit("setup-go composite does not partition both keys by runner image")
+linux_x64 = "runner.os == 'Linux' && runner.arch == 'X64'"
 for ref_test in ("github.ref == 'refs/heads/main'", "github.ref != 'refs/heads/main'"):
-    if f"      if: inputs.cache == 'true' && {ref_test}" not in action.splitlines():
+    if f"      if: inputs.cache == 'true' && {linux_x64} && {ref_test}" not in action.splitlines():
         raise SystemExit("setup-go composite does not forward the cache input")
 default = re.search(r"(?m)^    default: '(true|false)'$", action)
 if default is None:
