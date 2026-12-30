@@ -7,24 +7,6 @@ set -euo pipefail
 
 readonly max_workflow_files=512
 
-usage() {
-	printf 'usage: %s [--root PATH]\n' "${0##*/}" >&2
-}
-
-resolve_root() {
-	local root
-	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-	if [[ $# -eq 0 ]]; then
-		printf '%s\n' "$root"
-		return
-	fi
-	if [[ $# -ne 2 || "$1" != --root ]]; then
-		usage
-		return 2
-	fi
-	(cd "$2" && pwd)
-}
-
 collect_files() {
 	local root="$1"
 	local path
@@ -45,28 +27,17 @@ collect_files() {
 		'.gitea/workflows/*.yml' '.gitea/workflows/*.yaml')
 }
 
+# main lints every GitHub and Gitea workflow with the pinned tools; no workflows is a failure.
 main() {
 	local script_root
 	script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 	# shellcheck source=scripts/ci/lib/lint-tools.sh
 	. "$script_root/scripts/ci/lib/lint-tools.sh"
 	local root
-	root="$(resolve_root "$@")"
+	root="$(resolve_root "$script_root" "$@")"
 	readonly root
-	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
-	if [[ ! -f "$root/.github/actionlint.yaml" ]]; then
-		printf 'missing actionlint configuration: %s\n' \
-			"$root/.github/actionlint.yaml" >&2
-		return 1
-	fi
-
-	# shellcheck source=/dev/null
-	. "$root/tools/tool-versions.env"
 	local actionlint_bin shellcheck_bin
-	actionlint_bin="$(locate_tool "${ACTIONLINT_BIN:-}" actionlint)"
-	check_actionlint "$actionlint_bin"
-	shellcheck_bin="$(locate_tool "${SHELLCHECK_BIN:-}" shellcheck)"
-	check_shellcheck "$shellcheck_bin"
+	require_actionlint "$root"
 
 	local -a files=()
 	collect_files "$root"

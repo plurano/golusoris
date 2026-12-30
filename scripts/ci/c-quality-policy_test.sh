@@ -22,8 +22,10 @@ readonly headers
 new_repo() {
 	local name="$1"
 	local root="$suite_root/$name"
-	mkdir -p "$root/scripts/ci" "$root/tools"
+	mkdir -p "$root/scripts/ci/lib" "$root/tools"
 	install -m 0755 "$repo_root/scripts/ci/c-quality.sh" "$root/scripts/ci/c-quality.sh"
+	install -m 0644 "$repo_root/scripts/ci/lib/lint-tools.sh" \
+		"$root/scripts/ci/lib/lint-tools.sh"
 	install -m 0755 "$repo_root/scripts/ci/ci_scope.py" "$root/scripts/ci/ci_scope.py"
 	install -m 0644 "$repo_root/scripts/ci/gomod.py" "$root/scripts/ci/gomod.py"
 	install -m 0644 "$repo_root/tools/tool-versions.env" "$root/tools/tool-versions.env"

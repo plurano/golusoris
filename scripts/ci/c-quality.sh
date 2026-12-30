@@ -42,8 +42,9 @@ parse_args() {
 	done
 }
 
+# collect_files appends the C sources in CI scope to files; a changed header selects every source.
 collect_files() {
-	local path listing rc=0
+	local listing rc=0
 	if [[ -f "$root/scripts/ci/ci_scope.py" ]]; then
 		python3 "$root/scripts/ci/ci_scope.py" --root "$root" any '*.h' || rc=$?
 		case "$rc" in
@@ -56,25 +57,7 @@ collect_files() {
 		listing="$(git -C "$root" ls-files --cached --others --exclude-standard -- '*.c')" || return 1
 	fi
 
-	while IFS= read -r path; do
-		[[ -z "$path" ]] && continue
-		case "$path" in
-			.config/hiss/testdata/* | vendor/* | third_party/*)
-				continue
-			;;
-		esac
-		[[ -f "$root/$path" || -L "$root/$path" ]] || continue
-		if [[ -L "$root/$path" ]]; then
-			printf 'Clang refuses symlink input: %s\n' "$path" >&2
-			return 1
-		fi
-		files+=("$path")
-		if (( ${#files[@]} > max_c_files )); then
-			printf 'Clang file bound exceeded: %d > %d\n' \
-				"${#files[@]}" "$max_c_files" >&2
-			return 1
-		fi
-	done <<<"$listing"
+	append_source_files Clang "$root" "$max_c_files" <<<"$listing"
 }
 
 resolve_headers() {
@@ -104,14 +87,9 @@ run_clang() {
 	local output="$2"
 	# The child Bash expands the quoted script after Docker starts it.
 	# shellcheck disable=SC2016 # Child shell expands the quoted script after Docker starts it.
-	"$docker_bin" run --rm \
+	run_unprivileged_container "$docker_bin" 64m \
+		--network none --read-only --cap-drop ALL \
 		--platform linux/amd64 \
-		--network none \
-		--read-only \
-		--cap-drop ALL \
-		--security-opt no-new-privileges \
-		-u "$(id -u):$(id -g)" \
-		--tmpfs /tmp:rw,noexec,nosuid,size=64m \
 		-e TMPDIR=/tmp \
 		-e EXPECTED_CLANG_VERSION="$CLANG_VERSION" \
 		-v "$root:/repo:ro" \
@@ -137,7 +115,12 @@ run_clang() {
 		' _ "$source" "$output"
 }
 
+# main compiles and lints the selected C files; --write stores the rebuilt eBPF objects instead of comparing them.
 main() {
+	local script_root
+	script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+	# shellcheck source=scripts/ci/lib/lint-tools.sh
+	. "$script_root/scripts/ci/lib/lint-tools.sh"
 	parse_args "$@"
 	readonly root write
 	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
