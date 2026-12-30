@@ -136,6 +136,7 @@ func TestBump_negativeMissingVersion(t *testing.T) {
 	err = executeBump(t, "v0.9.9")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "go get github.com/golusoris/golusoris@v0.9.9")
+	require.ErrorContains(t, err, "\ngo: ", "the output of go get must reach the user")
 
 	currentMod, err := os.ReadFile("go.mod")
 	require.NoError(t, err)
@@ -156,7 +157,37 @@ func TestBump_negativeTidyFailure(t *testing.T) {
 }
 
 // TestBumpGetWaitDelay verifies that incomplete go get output stops bump before tidy.
+//
+//nolint:paralleltest // Mutates environment and process working directory.
 func TestBumpGetWaitDelay(t *testing.T) {
+	useFakeGo(t, os.Getenv("PATH"))
+	t.Cleanup(func() { stopGoDescendants(t) })
+
+	err := executeBump(t, "v0.2.0")
+
+	require.ErrorIs(t, err, exec.ErrWaitDelay)
+	require.ErrorContains(t, err, "go get github.com/golusoris/golusoris@v0.2.0")
+	calls, err := os.ReadFile("calls.log")
+	require.NoError(t, err)
+	require.Equal(t, "get github.com/golusoris/golusoris@v0.2.0\n", string(calls))
+}
+
+// TestBumpWithoutGitStopsBeforeGoGet verifies that a missing git fails the command before go runs.
+//
+//nolint:paralleltest // Mutates environment and process working directory.
+func TestBumpWithoutGitStopsBeforeGoGet(t *testing.T) {
+	useFakeGo(t, "")
+
+	err := executeBump(t, "v0.2.0")
+
+	require.ErrorIs(t, err, exec.ErrNotFound)
+	require.ErrorContains(t, err, "git")
+	require.NoFileExists(t, "calls.log")
+}
+
+// useFakeGo puts the test binary first on PATH as go, followed by rest, and enters an empty directory.
+func useFakeGo(t *testing.T, rest string) {
+	t.Helper()
 	exe, err := os.Executable()
 	require.NoError(t, err)
 	image, err := os.ReadFile(exe)
@@ -168,21 +199,16 @@ func TestBumpGetWaitDelay(t *testing.T) {
 	}
 	fakeGo := filepath.Join(binDir, name)
 	require.NoError(t, os.WriteFile(fakeGo, image, 0o700))
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	path := binDir
+	if rest != "" {
+		path += string(os.PathListSeparator) + rest
+	}
+	t.Setenv("PATH", path)
 	t.Setenv(fakeGoHelper, exe)
 	t.Chdir(t.TempDir())
 	resolved, err := exec.LookPath("go")
 	require.NoError(t, err)
 	require.Equal(t, fakeGo, resolved)
-	t.Cleanup(func() { stopGoDescendants(t) })
-
-	err = executeBump(t, "v0.2.0")
-
-	require.ErrorIs(t, err, exec.ErrWaitDelay)
-	require.ErrorContains(t, err, "go get github.com/golusoris/golusoris@v0.2.0")
-	calls, err := os.ReadFile("calls.log")
-	require.NoError(t, err)
-	require.Equal(t, "get github.com/golusoris/golusoris@v0.2.0\n", string(calls))
 }
 
 func requireGoTool(t *testing.T) {
