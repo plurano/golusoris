@@ -4,6 +4,8 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 ARG PYTHON_IMAGE="python:3.11.16-slim-bookworm@sha256:4b4c524dc3dce996864e030c7bd9c6b0e517597189fee48f48e05b499442444b"
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+
 FROM ${PYTHON_IMAGE}
 
 ARG VCS_REF="unknown"
@@ -18,9 +20,11 @@ ENV HOME=/tmp/trainer-home \
     PYTHONUNBUFFERED=1
 
 COPY requirements.lock /tmp/requirements.lock
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/python -m pip install --disable-pip-version-check \
-       --no-cache-dir --require-hashes -r /tmp/requirements.lock \
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    python -m venv --without-pip /opt/venv \
+    && UV_HTTP_RETRIES=5 UV_HTTP_TIMEOUT=60 UV_PYTHON_DOWNLOADS=never \
+       uv pip install --python /opt/venv/bin/python --no-cache \
+       --require-hashes --link-mode copy --compile-bytecode -r /tmp/requirements.lock \
     && /usr/local/bin/python -m pip uninstall --yes pip setuptools wheel \
     && rm /tmp/requirements.lock \
     && groupadd --gid 65532 trainer \
