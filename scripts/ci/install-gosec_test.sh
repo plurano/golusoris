@@ -13,9 +13,9 @@ readonly repo_root
 # INSTALL_GOSEC_UNDER_TEST swaps in another installer copy, for the red proof on an old version.
 installer="${INSTALL_GOSEC_UNDER_TEST:-$repo_root/scripts/ci/install-gosec.sh}"
 readonly installer
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-install-gosec.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-install-gosec"
 
 # shellcheck source=tools/tool-versions.env disable=SC1091
 . "$repo_root/tools/tool-versions.env"
