@@ -29,11 +29,12 @@ DOCS = "workflows/praetor-docs.yml"
 RELEASE = "workflows/release-build.yml"
 VACUUM = "${{ runner.temp }}/vacuum-cache"
 MODULES = "${{ steps.go.outputs.GOMODCACHE }}"
-BUILD = "${{ runner.os == 'Linux' && steps.go.outputs.GOCACHE || '' }}"
+BUILD = "${{ steps.go.outputs.GOCACHE }}"
+LINUX_X64 = "runner.os == 'Linux' && runner.arch == 'X64'"
 ON_MAIN = "github.ref == 'refs/heads/main'"
 OFF_MAIN = "github.ref != 'refs/heads/main'"
-GO_SAVE = f"inputs.cache == 'true' && {ON_MAIN}"
-GO_RESTORE = f"inputs.cache == 'true' && {OFF_MAIN}"
+GO_SAVE = f"inputs.cache == 'true' && {LINUX_X64} && {ON_MAIN}"
+GO_RESTORE = f"inputs.cache == 'true' && {LINUX_X64} && {OFF_MAIN}"
 IMAGE_SAVE = f"runner.os == 'Linux' && env.CI_GATED != 'skip' && {ON_MAIN}"
 IMAGE_RESTORE = f"runner.os == 'Linux' && env.CI_GATED != 'skip' && {OFF_MAIN}"
 IMAGES = "~/.cache/testcontainers-images"
@@ -245,7 +246,7 @@ def check_pair(steps: list[dict[str, str]], label: str, save_if: str, restore_if
 
 
 def check_go(steps: list[dict[str, str]], pair: list[dict[str, str]]) -> list[str]:
-    """Keep cgo builds separate across runner images and off macOS and Windows."""
+    """Keep Go caches on Linux X64 only and cgo builds separate across runner images."""
     found = check_pair(pair, "Go", GO_SAVE, GO_RESTORE)
     image = steps[0] if steps else {}
     expected = {"index": "#0", "id": "image", "shell": "bash", "if": None}
@@ -254,7 +255,7 @@ def check_go(steps: list[dict[str, str]], pair: list[dict[str, str]]) -> list[st
     if any(step.get("with.key") != GO_KEY for step in pair):
         found.append("Go: expected image-specific all-module key")
     if any(step.get("with.path", "").removesuffix("\n") != f"{MODULES}\n{BUILD}" for step in pair):
-        found.append("Go: expected modules and Linux-only build cache")
+        found.append("Go: expected modules and build cache")
     return found
 
 
@@ -336,13 +337,21 @@ class CacheSavePolicyTest(unittest.TestCase):
             self.assertIn(message, violations(self.files | {file: text.replace(old, new, count)}))
 
     def test_conditions(self) -> None:
-        """Neither direction of either pair may broaden its ref or input guard."""
+        """Neither direction of either pair may broaden its ref, platform or input guard."""
         cases = [
             (ACTION, GO_SAVE, "inputs.cache == 'true'", "Go: wrong save condition"),
+            (ACTION, GO_SAVE, GO_SAVE.removeprefix("inputs.cache == 'true' && "), "Go: wrong save condition"),
+            (ACTION, GO_SAVE, GO_SAVE.replace("runner.os == 'Linux' && ", ""), "Go: wrong save condition"),
+            (ACTION, GO_SAVE, GO_SAVE.replace("runner.arch == 'X64' && ", ""), "Go: wrong save condition"),
+            (ACTION, GO_SAVE, GO_SAVE.replace("'X64'", "'ARM64'"), "Go: wrong save condition"),
             (ACTION, ON_MAIN, f"({ON_MAIN} || github.event_name == 'pull_request')", "Go: wrong save condition"),
             (ACTION, ON_MAIN, f"!({ON_MAIN})", "Go: wrong save condition"),
             (ACTION, OFF_MAIN, f"{OFF_MAIN} || true", "Go: wrong restore condition"),
             (ACTION, GO_RESTORE, OFF_MAIN, "Go: wrong restore condition"),
+            (ACTION, GO_RESTORE, GO_RESTORE.removeprefix("inputs.cache == 'true' && "), "Go: wrong restore condition"),
+            (ACTION, GO_RESTORE, GO_RESTORE.replace("runner.os == 'Linux' && ", ""), "Go: wrong restore condition"),
+            (ACTION, GO_RESTORE, GO_RESTORE.replace("runner.arch == 'X64' && ", ""), "Go: wrong restore condition"),
+            (ACTION, GO_RESTORE, GO_RESTORE.replace("'X64'", "'ARM64'"), "Go: wrong restore condition"),
             (
                 CI, IMAGE_SAVE, f"{IMAGE_SAVE} || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')",
                 "testcontainers: wrong save condition",
@@ -357,9 +366,10 @@ class CacheSavePolicyTest(unittest.TestCase):
         mismatch = "Go: save and restore steps differ in key or path"
         self.plant(ACTION, "key: go-", "key: go2-", mismatch, 1)
         self.plant(ACTION, MODULES, "~/go/pkg/mod", mismatch, 1)
-        for replacement in ("${{ steps.go.outputs.GOCACHE }}", "~/Library/Caches/go-build", ""):
-            self.plant(ACTION, BUILD, replacement, "Go: expected modules and Linux-only build cache")
-        self.plant(ACTION, MODULES, "~/go/pkg/mod", "Go: expected modules and Linux-only build cache")
+        old_build = "${{ runner.os == 'Linux' && steps.go.outputs.GOCACHE || '' }}"
+        for replacement in (old_build, "~/.cache/go-build", "~/Library/Caches/go-build", ""):
+            self.plant(ACTION, BUILD, replacement, "Go: expected modules and build cache")
+        self.plant(ACTION, MODULES, "~/go/pkg/mod", "Go: expected modules and build cache")
         self.plant(ACTION, "actions/cache/restore@", "actions/cache@", "Go: expected one restore step")
         self.plant(ACTION, "actions/cache@", "actions/cache/save@", "Go: expected one save step")
 
