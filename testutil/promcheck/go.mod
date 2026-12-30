@@ -3,7 +3,7 @@ module github.com/plurano/golusoris/testutil/promcheck
 go 1.27.5
 
 require (
-	github.com/plurano/golusoris v0.18.0
+	github.com/plurano/golusoris v0.23.3-0.20261230103756-21cbe84644e7
 	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3

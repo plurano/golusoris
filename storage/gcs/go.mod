@@ -7,7 +7,7 @@ require (
 	cloud.google.com/go/compute/metadata v0.10.0
 	cloud.google.com/go/storage v1.72.0
 	github.com/jonboulle/clockwork v0.5.0
-	github.com/plurano/golusoris v0.18.0
+	github.com/plurano/golusoris v0.23.3-0.20261230103756-21cbe84644e7
 	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 	google.golang.org/api v0.319.0
