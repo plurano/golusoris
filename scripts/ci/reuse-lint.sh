@@ -36,6 +36,42 @@ if [[ -z "$docker_bin" || ! -x "$docker_bin" ]]; then
 	exit 1
 fi
 
+mount_root="$scan_root"
+# A linked worktree's .git file points outside the container mount, so the tool cannot read the ignore rules there.
+if [[ -f "$scan_root/.git" ]]; then
+	if ! git -C "$scan_root" rev-parse --is-inside-work-tree >/dev/null; then
+		printf 'REUSE lint failed to read the Git worktree %s\n' "$scan_root" >&2
+		exit 1
+	fi
+	stage="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-reuse.XXXXXX")"
+	trap 'rm -rf "$stage"' EXIT
+	mount_root="$stage/data"
+	mkdir "$mount_root"
+
+	if ! git -C "$scan_root" ls-files -z --cached --others --exclude-standard |
+		while IFS= read -r -d '' path; do
+			# TMPDIR can be inside the worktree, making the list itself untracked.
+			if [[ "$scan_root/${path%/*}" -ef "$stage" ]]; then
+				continue
+			fi
+			if [[ -L "$scan_root/$path" || -f "$scan_root/$path" ]]; then
+				printf '%s\0' "$path" || exit 1
+			fi
+		done >"$stage/files"; then
+		printf 'REUSE lint failed to list files in %s\n' "$scan_root" >&2
+		exit 1
+	fi
+	if [[ ! -s "$stage/files" ]]; then
+		printf 'REUSE lint has no files to scan in %s\n' "$scan_root" >&2
+		exit 1
+	fi
+	if ! tar -cf - -C "$scan_root" --no-recursion --null -T "$stage/files" |
+		tar -xf - -C "$mount_root"; then
+		printf 'REUSE lint failed to copy files from %s\n' "$scan_root" >&2
+		exit 1
+	fi
+fi
+
 image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
 "$docker_bin" run --rm \
 	--network none \
@@ -44,6 +80,6 @@ image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
 	--security-opt no-new-privileges \
 	-u "$(id -u):$(id -g)" \
 	--tmpfs /tmp:rw,noexec,nosuid,size=32m \
-	-v "$scan_root:/data:ro" \
+	-v "$mount_root:/data:ro" \
 	-w /data \
 	"$image" lint
