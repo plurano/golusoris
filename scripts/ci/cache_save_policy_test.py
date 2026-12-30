@@ -7,8 +7,9 @@
 
 Check every job and step `uses:` against local files or reviewed external names and cache inputs.
 Every actions/* step outside NO_CACHE counts as a writer unless its setup inputs exempt it.
+Require setup-uv to save only on main or disable caching.
 This misses automatic setup-node caching from a root package.json, caches external actions keep
-by default (setup-uv, setup-qemu, setup-buildx, golangci-lint), and caches written by run: scripts.
+by default (setup-qemu, setup-buildx, golangci-lint), and caches written by run: scripts.
 """
 
 from __future__ import annotations
@@ -26,12 +27,14 @@ ACTION = "actions/setup-go/action.yml"
 APT = "actions/install-cgo-libs/action.yml"
 CI = "workflows/ci.yml"
 DOCS = "workflows/praetor-docs.yml"
+SIDECAR = "workflows/tiny-litert-sidecar-image.yml"
 RELEASE = "workflows/release-build.yml"
 VACUUM = "${{ runner.temp }}/vacuum-cache"
 MODULES = "${{ steps.go.outputs.GOMODCACHE }}"
 BUILD = "${{ steps.go.outputs.GOCACHE }}"
 LINUX_X64 = "runner.os == 'Linux' && runner.arch == 'X64'"
 ON_MAIN = "github.ref == 'refs/heads/main'"
+UV_SAVE = "${{ " + ON_MAIN + " }}"
 OFF_MAIN = "github.ref != 'refs/heads/main'"
 GO_SAVE = f"inputs.cache == 'true' && {LINUX_X64} && {ON_MAIN}"
 GO_RESTORE = f"inputs.cache == 'true' && {LINUX_X64} && {OFF_MAIN}"
@@ -53,6 +56,7 @@ LOCKFILE = "tools/markdownlint/package-lock.json"
 CACHE = "actions/cache"
 RESTORE = "actions/cache/restore"
 SETUP_GO = "actions/setup-go"
+SETUP_UV = "astral-sh/setup-uv"
 # Check each pinned action's source because its name can hide cache writes.
 NO_CACHE = {
     "actions/attest",
@@ -70,7 +74,7 @@ NO_CACHE = {
 EXTERNAL = {
     "anchore/sbom-action",
     "anchore/sbom-action/download-syft",
-    "astral-sh/setup-uv",
+    SETUP_UV,
     "docker/build-push-action",
     "docker/login-action",
     "docker/setup-buildx-action",
@@ -88,7 +92,8 @@ EXTERNAL = {
     "plurano/horistes/actions/verified-download",
     "sigstore/cosign-installer",
 }
-CACHE_INPUTS = {("docker/build-push-action", "no-cache", "true")}
+UV_INPUTS = {(SETUP_UV, "save-cache", UV_SAVE), (SETUP_UV, "enable-cache", "false")}
+CACHE_INPUTS = {("docker/build-push-action", "no-cache", "true"), *UV_INPUTS}
 ALLOWED = {
     (CI, CACHE, PACT): "Only the pinned Pact FFI asset.",
     ("workflows/portability.yml", CACHE, PACT): "Only the pinned Pact FFI asset.",
@@ -196,6 +201,17 @@ def check_action(
     if action not in EXTERNAL or "/.github/workflows/" in action:
         return [f"{label}: action {action} is not checked"]
     unused.discard(action)
+    if action == SETUP_UV:
+        if not any(step.get(f"with.{field}") == value for _, field, value in UV_INPUTS):
+            return [f"{label}: {action} requires save-cache: {UV_SAVE} or enable-cache: false"]
+        # Either alternative covers the action, even when every caller disables caching.
+        unused_inputs.difference_update(UV_INPUTS)
+    return check_cache_inputs(label, step, unused_inputs)
+
+
+def check_cache_inputs(label: str, step: dict[str, str], unused_inputs: set[tuple[str, str, str]]) -> list[str]:
+    """Reject unreviewed cache inputs on external actions."""
+    action = step["action"]
     found = []
     for key, value in step.items():
         if not key.startswith("with.") or "cache" not in key:
@@ -464,6 +480,30 @@ class CacheSavePolicyTest(unittest.TestCase):
             REBUILD, "no-cache: true", "no-cache: true\n          use-CACHE-here: true",
             f"{REBUILD}: rebuild: docker/build-push-action input use-cache-here is not checked",
         )
+
+    def test_setup_uv_save(self) -> None:
+        """Reject implicit saves and conditions that permit writes outside main."""
+        message = f"{SIDECAR}: contracts: astral-sh/setup-uv requires save-cache: {UV_SAVE} or enable-cache: false"
+        line = f"          save-cache: {UV_SAVE}\n"
+        self.plant(SIDECAR, line, "", message, 1)
+        negated = UV_SAVE.replace(ON_MAIN, f"!({ON_MAIN})")
+        widened = UV_SAVE.replace(ON_MAIN, f"{ON_MAIN} || github.event_name == 'push'")
+        for value in ("'true'", "auto", negated, widened):
+            self.plant(SIDECAR, line, f"          save-cache: {value}\n", message, 1)
+
+    def test_setup_uv_sites(self) -> None:
+        """Require the guard on new workflow and composite steps even without inputs."""
+        reason = f"astral-sh/setup-uv requires save-cache: {UV_SAVE} or enable-cache: false"
+        job = "  extra:\n    steps:\n      - uses: astral-sh/setup-uv@v10\n"
+        self.plant(CI, "\njobs:\n", "\njobs:\n" + job, f"{CI}: extra: {reason}")
+        extra = "  steps:\n    - uses: astral-sh/setup-uv@v10\n"
+        self.plant(APT, "  steps:\n", extra, f"{APT}: runs: {reason}")
+
+    def test_setup_uv_disabled(self) -> None:
+        """Disabling all uv caches must also satisfy the policy."""
+        disabled = self.files[SIDECAR].replace(f"save-cache: {UV_SAVE}", "enable-cache: false")
+        self.assertNotEqual(disabled, self.files[SIDECAR])
+        self.assertEqual(violations(self.files | {SIDECAR: disabled}), [])
 
     def test_unchecked_workflows(self) -> None:
         """Require an inventoried local workflow or an explicitly listed workflow at job level."""
