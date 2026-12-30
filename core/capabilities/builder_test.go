@@ -11,26 +11,26 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/capabilities"
+	"github.com/plurano/golusoris/core/capabilities"
 )
 
 const validBuilderYAML = `version: 1
-framework: github.com/golusoris/golusoris
+framework: github.com/plurano/golusoris
 modules:
-  - github.com/golusoris/golusoris/core
+  - github.com/plurano/golusoris/core
 packages:
-  - import: github.com/golusoris/golusoris/core/config
-    module: github.com/golusoris/golusoris/core
+  - import: github.com/plurano/golusoris/core/config
+    module: github.com/plurano/golusoris/core
     domain: config
     capabilities: [config.loader]
-  - import: github.com/golusoris/golusoris/authz
+  - import: github.com/plurano/golusoris/authz
     domain: authz
     capabilities: [authz.casbin]
     builder:
       name: authz
       option: Module
       supply: [Options]
-  - import: github.com/golusoris/golusoris/db/migrate
+  - import: github.com/plurano/golusoris/db/migrate
     domain: db
     capabilities: [db.migrate]
     builder:
@@ -39,7 +39,7 @@ packages:
       requires: [db.postgres]
       config:
         keys: [db.migrate.path, db.migrate.auto]
-  - import: github.com/golusoris/golusoris/db/pgx
+  - import: github.com/plurano/golusoris/db/pgx
     domain: db
     capabilities: [db.postgres]
     builder:
@@ -49,7 +49,7 @@ packages:
         keys: [db.dsn]
         compound: [db.connect_timeout]
       readiness: ReadinessModule
-  - import: github.com/golusoris/golusoris/jobs
+  - import: github.com/plurano/golusoris/jobs
     domain: jobs
     capabilities: [jobs.queue]
     builder:
@@ -60,7 +60,7 @@ packages:
         compound: [jobs.producer_only]
       migrations:
         func: Migrate
-  - import: github.com/golusoris/golusoris/outbox
+  - import: github.com/plurano/golusoris/outbox
     domain: outbox
     capabilities: [jobs.outbox]
     builder:
@@ -76,12 +76,12 @@ packages:
 `
 
 const builderRejectionBase = `version: 1
-framework: github.com/golusoris/golusoris
+framework: github.com/plurano/golusoris
 packages:
-  - import: github.com/golusoris/golusoris/core/nonbuilder
+  - import: github.com/plurano/golusoris/core/nonbuilder
     domain: core
     capabilities: [core.plain]
-  - import: github.com/golusoris/golusoris/db/pgx
+  - import: github.com/plurano/golusoris/db/pgx
     domain: db
     capabilities: [db.postgres]
     builder:
@@ -89,7 +89,7 @@ packages:
       option: Module
 `
 
-const targetBuilderImport = "github.com/golusoris/golusoris/pkg/target"
+const targetBuilderImport = "github.com/plurano/golusoris/pkg/target"
 
 // withTargetBuilder appends a target package carrying builderBlock to builderRejectionBase.
 func withTargetBuilder(builderBlock string) string {
@@ -100,7 +100,7 @@ func withTargetBuilder(builderBlock string) string {
 func packageImports(pkgs []capabilities.Package) []string {
 	out := make([]string, 0, len(pkgs))
 	for _, p := range pkgs {
-		out = append(out, strings.TrimPrefix(p.Import, "github.com/golusoris/golusoris/"))
+		out = append(out, strings.TrimPrefix(p.Import, "github.com/plurano/golusoris/"))
 	}
 	return out
 }
@@ -150,7 +150,7 @@ func TestBuilderParseAndFields(t *testing.T) {
 			Migrations: &capabilities.BuilderMigrations{Func: "Migrate"},
 		}},
 	} {
-		pkg, ok := idx.Lookup("github.com/golusoris/golusoris/" + tc.pkg)
+		pkg, ok := idx.Lookup("github.com/plurano/golusoris/" + tc.pkg)
 		if !ok || pkg.Builder == nil {
 			t.Fatalf("%s: no builder block", tc.pkg)
 		}
@@ -177,13 +177,13 @@ func TestBuilderBoundaryCases(t *testing.T) {
 		t.Fatalf("plain Select([db]) = %v, want ErrUnknownBuilder with known: none", selErr)
 	}
 
-	singleLetter := valid + `  - import: github.com/golusoris/golusoris/x
+	singleLetter := valid + `  - import: github.com/plurano/golusoris/x
     domain: x
     capabilities: [x.one]
     builder:
       name: a
       option: X
-  - import: github.com/golusoris/golusoris/y
+  - import: github.com/plurano/golusoris/y
     domain: y
     capabilities: [y.one]
     builder:
@@ -320,10 +320,10 @@ func TestBuilderValidationRejectsRequiresAndCycles(t *testing.T) {
 		"      option: Module\n      requires: [app.svc]\n",
 		1,
 	)
-	threeCycle := "version: 1\nframework: github.com/golusoris/golusoris\npackages:\n" +
-		"  - import: github.com/golusoris/golusoris/a\n    domain: a\n    capabilities: [a.cap]\n    builder: {name: a, option: Module, requires: [b.cap]}\n" +
-		"  - import: github.com/golusoris/golusoris/b\n    domain: b\n    capabilities: [b.cap]\n    builder: {name: b, option: Module, requires: [c.cap]}\n" +
-		"  - import: github.com/golusoris/golusoris/c\n    domain: c\n    capabilities: [c.cap]\n    builder: {name: c, option: Module, requires: [a.cap]}\n"
+	threeCycle := "version: 1\nframework: github.com/plurano/golusoris\npackages:\n" +
+		"  - import: github.com/plurano/golusoris/a\n    domain: a\n    capabilities: [a.cap]\n    builder: {name: a, option: Module, requires: [b.cap]}\n" +
+		"  - import: github.com/plurano/golusoris/b\n    domain: b\n    capabilities: [b.cap]\n    builder: {name: b, option: Module, requires: [c.cap]}\n" +
+		"  - import: github.com/plurano/golusoris/c\n    domain: c\n    capabilities: [c.cap]\n    builder: {name: c, option: Module, requires: [a.cap]}\n"
 	cases := []struct {
 		name       string
 		src        string
@@ -334,8 +334,8 @@ func TestBuilderValidationRejectsRequiresAndCycles(t *testing.T) {
 		{"self requires", withTargetBuilder("      name: svc\n      option: Module\n      requires: [app.svc]\n"), targetBuilderImport},
 		{"unknown requires", withTargetBuilder("      name: svc\n      option: Module\n      requires: [missing.cap]\n"), targetBuilderImport},
 		{"requires non-builder package", withTargetBuilder("      name: svc\n      option: Module\n      requires: [core.plain]\n"), targetBuilderImport},
-		{"two-package requires cycle", twoCycle, "github.com/golusoris/golusoris/db/pgx"},
-		{"three-package requires cycle", threeCycle, "github.com/golusoris/golusoris/a"},
+		{"two-package requires cycle", twoCycle, "github.com/plurano/golusoris/db/pgx"},
+		{"three-package requires cycle", threeCycle, "github.com/plurano/golusoris/a"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -367,9 +367,9 @@ func TestBuilderValidationNamesRequiresFault(t *testing.T) {
 // TestBuilderSelectExpandsRequirements verifies file order across transitive requirements and every provider of a key.
 func TestBuilderSelectExpandsRequirements(t *testing.T) {
 	t.Parallel()
-	const head = "version: 1\nframework: github.com/golusoris/golusoris\npackages:\n"
+	const head = "version: 1\nframework: github.com/plurano/golusoris\npackages:\n"
 	entry := func(name, capability, requires string) string {
-		return "  - import: github.com/golusoris/golusoris/" + name + "\n    domain: " + name +
+		return "  - import: github.com/plurano/golusoris/" + name + "\n    domain: " + name +
 			"\n    capabilities: [" + capability + "]\n    builder: {name: " + name + ", option: Module, requires: [" + requires + "]}\n"
 	}
 	for _, tc := range []struct {
@@ -408,10 +408,10 @@ func TestBuilderSelectExpandsRequirements(t *testing.T) {
 // TestBuilderSelectIgnoresRequiresOrder verifies that independent requirements keep file order however they are listed.
 func TestBuilderSelectIgnoresRequiresOrder(t *testing.T) {
 	t.Parallel()
-	src := "version: 1\nframework: github.com/golusoris/golusoris\npackages:\n" +
-		"  - import: github.com/golusoris/golusoris/c\n    domain: c\n    capabilities: [c.cap]\n    builder: {name: c, option: Module, requires: [b.cap, a.cap]}\n" +
-		"  - import: github.com/golusoris/golusoris/a\n    domain: a\n    capabilities: [a.cap]\n    builder: {name: a, option: Module}\n" +
-		"  - import: github.com/golusoris/golusoris/b\n    domain: b\n    capabilities: [b.cap]\n    builder: {name: b, option: Module}\n"
+	src := "version: 1\nframework: github.com/plurano/golusoris\npackages:\n" +
+		"  - import: github.com/plurano/golusoris/c\n    domain: c\n    capabilities: [c.cap]\n    builder: {name: c, option: Module, requires: [b.cap, a.cap]}\n" +
+		"  - import: github.com/plurano/golusoris/a\n    domain: a\n    capabilities: [a.cap]\n    builder: {name: a, option: Module}\n" +
+		"  - import: github.com/plurano/golusoris/b\n    domain: b\n    capabilities: [b.cap]\n    builder: {name: b, option: Module}\n"
 	idx, err := capabilities.Parse([]byte(src))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -429,10 +429,10 @@ func TestBuilderSelectIgnoresRequiresOrder(t *testing.T) {
 func builderIndex(t *testing.T, entries ...string) *capabilities.Index {
 	t.Helper()
 	var src strings.Builder
-	src.WriteString("version: 1\nframework: github.com/golusoris/golusoris\npackages:\n")
+	src.WriteString("version: 1\nframework: github.com/plurano/golusoris\npackages:\n")
 	for _, entry := range entries {
 		f := strings.SplitN(entry, " ", 3)
-		src.WriteString("  - import: github.com/golusoris/golusoris/" + f[0] + "\n    domain: " + f[0] +
+		src.WriteString("  - import: github.com/plurano/golusoris/" + f[0] + "\n    domain: " + f[0] +
 			"\n    capabilities: [" + f[0] + ".cap]\n    builder: {name: " + f[1] + ", option: Module, requires: [" + f[2] + "]}\n")
 	}
 	idx, err := capabilities.Parse([]byte(src.String()))
