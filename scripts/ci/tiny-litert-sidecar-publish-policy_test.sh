@@ -46,6 +46,20 @@ check_workflow() {
 	check_smoke_skips_build "$path"
 }
 
+readonly publish_title='litert sidecar'
+readonly publish_group='tiny-litert-sidecar-publish'
+expected_image_settings() {
+	printf '%s\n' '    env:' '      IMAGE_NAME: tiny-litert-sidecar'
+}
+
+# Only the sidecar has Go and uv steps between the pins and the mirror.
+expected_image_setup() {
+	expected_pins || return 1
+	printf '%s\n' '      - uses: ./.github/actions/setup-go' \
+		'      - name: Install uv' '        uses: astral-sh/setup-uv'
+	expected_mirror
+}
+
 publish_fixture tiny-litert-sidecar-image.yml tiny-litert-sidecar- \
 	tiny-litert-sidecar-publish TINY_LITERT_SIDECAR_PUBLISH_ENABLED tiny-litert-sidecar refs/tags/tiny-trainers-v1.2.3
 run_publish_suite
@@ -68,17 +82,5 @@ done
 without_skip="$suite_root/without-skip.yml"
 sed '/SIDECAR_SKIP_BUILD:/d' "$workflow" >"$without_skip"
 expect_failure_msg 'must set SIDECAR_SKIP_BUILD=1' check_workflow "$without_skip"
-
-with_hardcoded_repo="$suite_root/with-hardcoded-repo.yml"
-# shellcheck disable=SC2016 # The planted line keeps $GITHUB_ENV literal.
-sed 's/echo "IMAGE_REPO=.*/echo "IMAGE_REPO=ghcr.io\/golusoris\/tiny-litert-sidecar" >> "$GITHUB_ENV"/' \
-	"$workflow" >"$with_hardcoded_repo"
-expect_failure check_workflow "$with_hardcoded_repo"
-
-with_hardcoded_plurano_repo="$suite_root/with-hardcoded-plurano-repo.yml"
-# shellcheck disable=SC2016 # The planted line keeps $GITHUB_ENV literal.
-sed 's/echo "IMAGE_REPO=.*/echo "IMAGE_REPO=ghcr.io\/plurano\/tiny-litert-sidecar" >> "$GITHUB_ENV"/' \
-	"$workflow" >"$with_hardcoded_plurano_repo"
-expect_failure check_workflow "$with_hardcoded_plurano_repo"
 
 printf 'tiny litert sidecar publication policy tests passed\n'

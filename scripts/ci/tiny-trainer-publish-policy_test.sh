@@ -62,8 +62,31 @@ check_audit_toolchain() {
 	fi
 }
 
+# The trainer publishes both matrix entries under separate concurrency groups.
+readonly publish_title="\${{ matrix.trainer }}"
+readonly publish_group="tiny-trainers-publish-\${{ matrix.trainer }}"
+expected_image_settings() {
+	cat <<-'EOF'
+	    strategy:
+	      fail-fast: false
+	      matrix:
+	        include:
+	          - trainer: gemma
+	            image: tiny-gemma-trainer
+	          - trainer: litert
+	            image: tiny-litert-trainer
+	    env:
+	      IMAGE_NAME: ${{ matrix.image }}
+	EOF
+}
+
+expected_image_setup() {
+	expected_mirror || return 1
+	expected_pins
+}
+
 publish_fixture tiny-trainer-images.yml tiny-trainers- \
-	tiny-trainer-publish TINY_TRAINER_PUBLISH_ENABLED tiny-gemma-trainer
+	tiny-trainer-publish TINY_TRAINER_PUBLISH_ENABLED tiny-gemma-trainer refs/tags/tiny-litert-sidecar-v1.2.3
 run_publish_suite
 
 # shellcheck source=tools/tool-versions.env
@@ -189,15 +212,5 @@ fi
 # revision not 40-hex FAIL
 expect_failure_msg "revision is not a 40-character hex SHA-1" \
 	check_config_json "$valid_amd64_config" linux/amd64 "$test_source" 'not-a-40-hex-revision' "$test_ver"
-
-with_hardcoded_repo="$suite_root/with-hardcoded-repo.yml"
-sed 's/image: tiny-gemma-trainer/image: ghcr.io\/golusoris\/tiny-gemma-trainer/' \
-	"$workflow" >"$with_hardcoded_repo"
-expect_failure check_workflow "$with_hardcoded_repo"
-
-with_hardcoded_plurano_repo="$suite_root/with-hardcoded-plurano-repo.yml"
-sed 's/image: tiny-gemma-trainer/image: ghcr.io\/plurano\/tiny-gemma-trainer/' \
-	"$workflow" >"$with_hardcoded_plurano_repo"
-expect_failure check_workflow "$with_hardcoded_plurano_repo"
 
 printf 'tiny trainer publication policy tests passed\n'

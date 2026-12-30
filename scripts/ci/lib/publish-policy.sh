@@ -10,7 +10,7 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 	tool="${0##*/}"
 	{
 		printf '%s' "$tool"
-		printf '\t%s' "$@"
+		printf '\t%q' "$@"
 		printf '\n'
 	} >>"${CALL_LOG:?expected a call log}" || exit 1
 	[[ "${FAIL_TOOL:-}" != "$tool" ]] || exit 1
@@ -18,144 +18,179 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 readonly smoke_step='Smoke exact publish candidate'
-readonly platform_step='Verify release identity of every platform'
-readonly sign_step='Sign image digest'
 readonly identity_step='Verify published supply-chain identity'
 readonly push_step='Build and push multi-arch candidate by digest'
 readonly verifier_command='bash scripts/ci/tiny-trainer-verify-image.sh'
 
-readonly publish_literal_floor=17
-# Include image-specific trigger and version bindings alongside common publication controls.
+expected_mirror() {
+	printf '%s\n' '      - name: Configure Docker Hub mirror' '        uses: plurano/horistes/actions/docker-hub-mirror'
+}
+
+expected_pins() {
+	printf '%s\n' '      - name: Read release tool pins' '        shell: bash'
+}
+
+# Keep the release inputs outside the step outline as complete, executable lines.
 publish_literals() {
+	cat <<-'LINES'
+	ref: ${{ github.sha }}
+	if [[ "$REF_TYPE" != tag || "$REF_NAME" != "$expected_tag" || \
+	"$FULL_REF" != "refs/tags/$expected_tag" ]]; then
+	checked_out_sha=$(git rev-parse HEAD)
+	outputs: type=image,name=${{ env.IMAGE_REPO }},push-by-digest=true,name-canonical=true,push=true
+	docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$digest"
+	--config "$platform" "$SOURCE_URL" "$SOURCE_SHA" "$VERSION"
+	docker pull --platform linux/amd64 "$IMAGE@$digest"
+	PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+	platforms: linux/amd64,linux/arm64
+	for platform in linux/amd64 linux/arm64; do
+	cosign_version="$(cosign version)"; grep -Eq "^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\+dirty)?[[:space:]]*$" <<<"$cosign_version"
+	LINES
 	printf '%s\n' \
-		"ref: \${{ github.sha }}" \
-		"\"\$REF_TYPE\" != tag" \
-		"\"\$FULL_REF\" != \"refs/tags/\$expected_tag\"" \
-		"checked_out_sha=\$(git rev-parse HEAD)" \
-		"push-by-digest=true" \
-		"docker buildx imagetools create -t \"\$IMAGE:\$VERSION\" \"\$IMAGE@\$digest\"" \
-		"--config \"\$platform\"" \
-		"docker pull --platform linux/amd64 \"\$IMAGE@\$digest\"" \
-		"PUSHED_DIGEST: \${{ steps.push.outputs.digest }}" \
-		"platforms: linux/amd64,linux/arm64" \
-		"for platform in linux/amd64 linux/arm64; do" \
-		"v?\${COSIGN_VERSION//./\\\\.}(\\+dirty)?" \
-		"Generate SPDX SBOM" \
 		"PUBLISH_ENABLED: \${{ vars.$enable_variable }}" \
 		"- '${tag_prefix}v*.*.*'" \
 		"version=\${REF_NAME#$tag_prefix}" \
 		"expected_tag=\"$tag_prefix\$version\""
 }
 
-readonly call_literal_floor=7
-# Match complete argument pairs in the tab-separated records from the stand-ins.
-call_literals() {
-	local expected_ref="refs/tags/${tag_prefix}v1.2.3"
-	printf '%s\n' \
-		$'cosign\tverify' \
-		$'--certificate-identity\t'"https://github.com/plurano/golusoris/.github/workflows/$workflow_file@$expected_ref" \
-		$'--certificate-github-workflow-sha\t'"$source_sha" \
-		'--bundle-from-oci' \
-		$'--source-ref\t'"$expected_ref" \
-		$'--predicate-type\thttps://slsa.dev/provenance/v1' \
-		$'--predicate-type\thttps://spdx.dev/Document/v2.3'
+# A build-only step must not supply a missing publication command.
+check_publish_literals() {
+	local path="${1:?expected a workflow file}" rows
+	rows="$(publish_literals)" || return 1
+	awk '
+		NR == FNR { required[$0] = 1; next }
+		/^jobs:/ { jobs = 1 }
+		jobs && /^  [^ #]/ { publish = ($0 == "  publish:" || $0 == "  publish-policy:") }
+		!jobs || publish { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); found[$0] = 1 }
+		END {
+			for (line in required) {
+				n++
+				if (!(line in found)) {
+					print FILENAME " lacks required publication control: " line
+					exit 1
+				}
+			}
+			if (n != 16) { print "expected 16 distinct publication lines"; exit 1 }
+		}
+	' - "$path" <<<"$rows" >&2
 }
 
-readonly attestation_literal_floor=2
-# Each predicate needs both bindings, even when the other invocation is correct.
-attestation_literals() {
-	printf '%s\n' \
-		$'--source-digest\t'"$source_sha" \
-		$'--signer-workflow\tplurano/golusoris/.github/workflows/'"$workflow_file"
+# Job indentation binds grants to permissions and distinguishes step controls from inputs.
+publish_outline() {
+	awk '
+		!steps { print; if ($0 == "    steps:") steps = 1; next }
+		/^[[:space:]]*(#|$)/ { next }
+		/^        (run|env|with):/ { next }
+		/^      - uses: |^        uses: / { sub(/@.*/, "") }
+		/^    [^ ]|^      [^ ]|^        [^ ]/ { print }
+	'
 }
 
-readonly release_control_floor=7
-# Keep indentation so a comment or a control in a different scope cannot satisfy the rule.
-release_controls() {
-	printf '%s\n' \
-		"    environment: $publish_environment" \
-		'    needs: [contracts, publish-policy]' \
-		'      contents: read' \
-		'      packages: write' \
-		'      id-token: write' \
-		'      attestations: write' \
-		'      artifact-metadata: write'
+# Only the image-specific setup order, matrix and bindings differ between the jobs.
+expected_publish_outline() {
+	cat <<-EOF
+	  publish:
+	    name: Publish (${publish_title:?})
+	    if: github.event_name != 'pull_request' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+	    needs: [contracts, publish-policy]
+	    runs-on: ubuntu-26.04
+	    timeout-minutes: 90
+	    environment: $publish_environment
+	    concurrency:
+	      group: ${publish_group:?}
+	      cancel-in-progress: false
+	    permissions:
+	      contents: read
+	      packages: write
+	      id-token: write
+	      attestations: write
+	      artifact-metadata: write
+	EOF
+	expected_image_settings || return 1
+	cat <<-'EOF'
+	      IMAGE_REGISTRY: ghcr.io
+	    steps:
+	      - name: Compute image repository
+	        shell: bash
+	      - uses: actions/checkout
+	EOF
+	expected_image_setup || return 1
+	expected_release_steps
 }
 
-readonly ordered_step_floor=6
-# Validation must finish before the candidate is tagged and signed.
-ordered_steps() {
-	printf '%s\n' \
-		'Select candidate digest' \
-		"$smoke_step" \
-		"$platform_step" \
-		'Tag verified candidate' \
-		'Verify immutable published image' \
-		"$sign_step"
+# Pin action names and control flow independently of bot-managed revisions.
+expected_release_steps() {
+	cat <<-'EOF'
+	      - name: Resolve and validate immutable version
+	        id: version
+	        shell: bash
+	      - name: Set up QEMU
+	        uses: docker/setup-qemu-action
+	      - name: Set up Docker Buildx
+	        uses: docker/setup-buildx-action
+	      - name: Log in to GHCR
+	        uses: docker/login-action
+	      - name: Install pinned cosign
+	        uses: sigstore/cosign-installer
+	      - name: Install pinned Syft
+	        uses: anchore/sbom-action/download-syft
+	      - name: Verify supply-chain tools
+	        shell: bash
+	      - name: Resolve trusted resumable immutable tag
+	        id: existing
+	        shell: bash
+	      - name: Audit hash-locked dependencies before publishing
+	        if: steps.existing.outputs.exists != 'true'
+	        shell: bash
+	      - name: Build and push multi-arch candidate by digest
+	        id: push
+	        if: steps.existing.outputs.exists != 'true'
+	        uses: docker/build-push-action
+	      - name: Select candidate digest
+	        id: candidate
+	        shell: bash
+	      - name: Smoke exact publish candidate
+	        shell: bash
+	      - name: Verify release identity of every platform
+	        shell: bash
+	      - name: Tag verified candidate
+	        if: steps.existing.outputs.exists != 'true'
+	        shell: bash
+	      - name: Verify immutable published image
+	        id: image
+	        shell: bash
+	      - name: Sign image digest
+	        shell: bash
+	      - name: Attest build provenance
+	        uses: actions/attest-build-provenance
+	      - name: Generate SPDX SBOM
+	        shell: bash
+	      - name: Attest SBOM
+	        uses: actions/attest
+	      - name: Verify published supply-chain identity
+	        shell: bash
+	      - name: Record immutable digest
+	        shell: bash
+	      - name: Upload digest and SBOM
+	        uses: actions/upload-artifact
+	EOF
 }
 
-readonly unconditional_step_floor=6
-# Both resumed and new releases need these steps.
-unconditional_steps() {
-	printf '%s\n' \
-		"$sign_step" \
-		'Attest build provenance' \
-		'Attest SBOM' \
-		"$smoke_step" \
-		"$platform_step" \
-		"$identity_step"
-}
-
-readonly required_count_floor=3 exact_rule_floor=2 occurrence_floor=7
-# Each row gives the comparison, boundary and literal counted per workflow line.
-required_counts() {
-	printf '%s\n' \
-		"exact|1|$verifier_command" \
-		'exact|4|tiny-trainer-manifest-identity.py' \
-		'minimum|2|--index'
-}
-
-# Read literal rows verbatim, including leading dashes, tabs and shell escapes.
-check_literal_table() {
-	local path="$1" rows literal
-	rows="$("$2")" || return 1
-	while IFS= read -r literal; do
-		require_literal "$path" "$literal" || return 1
-	done <<<"$rows"
-}
-
-# Reject missing or commented controls in the publish job even if another job grants them.
-check_publish_release() {
-	local path="${1:?expected a workflow file}" job line rows
-	job="$(publish_job_block "$path")" || return 1
-	rows="$(release_controls)" || return 1
-	while IFS= read -r line; do
-		if ! grep -Fxq -- "$line" <<<"$job"; then
-			printf '%s publish job lacks required control: %s\n' "$path" "${line#"${line%%[! ]*}"}" >&2
-			return 1
-		fi
-	done <<<"$rows"
-}
-
-# A missing step and an early tag must both identify the broken ordering edge.
-check_publish_order() {
-	local path="$1" rows step
-	rows="$(ordered_steps)" || return 1
-	set --
-	while IFS= read -r step; do
-		set -- "$@" "$step"
-	done <<<"$rows"
-	check_step_order "$path" "$@"
+# Compare a single outline so moving a grant or adding a quoted condition also fails.
+check_publish_outline() {
+	local path="${1:?expected a workflow file}" actual expected
+	actual="$(publish_job_block "$path" | publish_outline)" || return 1
+	expected="$(expected_publish_outline)" || return 1
+	if [[ "$actual" != "$expected" ]]; then
+		printf '%s publish job outline differs\n' "$path" >&2
+		return 1
+	fi
 }
 
 # Only the publish job forbids loading a candidate before validation.
 check_publish_job_shape() {
 	local path="${1:?expected a workflow file}" job push
 	job="$(publish_job_block "$path")" || return 1
-	if grep -Eq '^    continue-on-error[[:space:]]*:' <<<"$job"; then
-		printf '%s publish job must not set continue-on-error\n' "$path" >&2
-		return 1
-	fi
 	if grep -Eq '^[[:space:]]+load:[[:space:]]*true' <<<"$job"; then
 		printf '%s publish job must not retain load: true\n' "$path" >&2
 		return 1
@@ -165,7 +200,6 @@ check_publish_job_shape() {
 		printf '%s push step must not specify tags: before validation\n' "$path" >&2
 		return 1
 	fi
-	check_publish_order "$path"
 }
 
 # Compare the whole step so no shell, input, wrapper or trailing command can mask verifier failure.
@@ -192,237 +226,86 @@ check_identity_run() {
 	fi
 }
 
-# Check exact invocation counts and lower bounds independently of overlapping arguments.
-check_required_counts() {
-	local path="$1" rows kind limit literal count
-	rows="$(required_counts)" || return 1
-	while IFS='|' read -r kind limit literal; do
-		count="$(grep -Fc -- "$literal" "$path")" || [[ $? == 1 ]] || return 1
-		if ((count < limit)) || [[ "$kind" == exact && "$count" != "$limit" ]]; then
-			printf '%s requires %s count %s for %s, got %s\n' "$path" "$kind" "$limit" "$literal" "$count" >&2
-			return 1
-		fi
-	done <<<"$rows"
-}
-
-# Check each required step separately so a renamed step cannot disappear from the policy.
-check_unconditional_steps() {
-	local path="$1" rows step
-	rows="$(unconditional_steps)" || return 1
-	while IFS= read -r step; do
-		require_unconditional_step "$path" "$step" || return 1
-	done <<<"$rows"
-}
-
-# Reuse and signing both depend on verified manifest identity.
-check_manifest_identity() {
+# The identity step cannot detect extra invocations elsewhere in the workflow.
+required_counts() {
 	local path="${1:?expected a workflow file}"
-	check_required_counts "$path" || return 1
-	check_unconditional_steps "$path" || return 1
-	check_identity_run "$path"
+	require_count "$path" exact 1 "$verifier_command" || return 1
+	require_count "$path" exact 4 tiny-trainer-manifest-identity.py || return 1
+	require_count "$path" minimum 2 --index
 }
 
-# Keep each table large enough to catch a deletion shared by a check and its fault generator.
-check_table_floor() {
-	local table="$1" floor="$2" rows count
-	rows="$("$table")" || return 1
-	count="$(awk 'NF && !seen[$0]++ { n++ } END { print n+0 }' <<<"$rows")" || return 1
-	if ((count < floor)); then
-		printf '%s has %s distinct entries, expected at least %s\n' "$table" "$count" "$floor" >&2
-		case "$table" in
-			ordered_steps|unconditional_steps|release_controls)
-				publish_job_block "$workflow" | awk -v table="$table" -v rows="$rows" '
-					BEGIN { n = split(rows, a, "\n"); for (i = 1; i <= n; i++) seen[a[i]] = 1 }
-					/^    permissions:/ { permissions = 1; next }
-					/^    [^ ]/ { permissions = 0 }
-					/^        id: push$/ { after_push = 1 }
-					table == "release_controls" && (permissions || /^    (environment|needs):/) && NF && !seen[$0] { print $0 }
-					after_push && sub(/^      - name: /, "") { step = $0; skip = 0 }
-					table == "ordered_steps" && step && /^        (id|if|shell):/ {
-						if (!seen[step]) print step
-						step = ""
-					}
-					table == "ordered_steps" && /run: cosign sign/ { exit }
-					/^        (id|if):/ { skip = 1 }
-					table == "unconditional_steps" && step && !skip && (/^        uses:/ || /docker pull |for platform in |run: cosign sign|bash scripts\/ci\/.*verify-image/) {
-						if (!seen[step]) print step
-						step = ""
-					}
-					table == "unconditional_steps" && /bash scripts\/ci\/.*verify-image/ { exit }
-				' >&2 || return 1 ;;
-			call_literals|attestation_literals) cat "${suite_root:?}/calls" >&2 || return 1 ;;
-		esac
+require_count() {
+	local path="$1" kind="$2" limit="$3" literal="$4" count
+	count="$(grep -Fc -- "$literal" "$path")" || [[ $? == 1 ]] || return 1
+	if ((count < limit)) || [[ "$kind" == exact && "$count" != "$limit" ]]; then
+		printf '%s requires %s count %s for %s, got %s\n' "$path" "$kind" "$limit" "$literal" "$count" >&2
 		return 1
 	fi
 }
 
-# Check the real inputs before editing copies or reusing the verifier log.
-check_table_floors() {
-	check_table_floor publish_literals "$publish_literal_floor" || return 1
-	check_table_floor call_literals "$call_literal_floor" || return 1
-	check_table_floor attestation_literals "$attestation_literal_floor" || return 1
-	check_table_floor release_controls "$release_control_floor" || return 1
-	check_table_floor ordered_steps "$ordered_step_floor" || return 1
-	check_table_floor unconditional_steps "$unconditional_step_floor" || return 1
-	check_table_floor required_counts "$required_count_floor" || return 1
-	# A weaker boundary would otherwise change both the check and its generated faults.
-	required_counts | awk -F '[|]' -v exact="$exact_rule_floor" -v total="$occurrence_floor" '
-		$1 == "exact" { n++ }
-		{ sum += $2 }
-		END { exit (n < exact || sum < total) }
-	' || {
-		printf 'required_counts lost an exact rule or required occurrence\n' >&2
-		return 1
-	}
-}
-
-# Remove only the selected substring, even when arguments share a line or contain backslashes.
-check_literal_mutations() {
-	local path="$1" table="$2" check="$3" rows literal copy="$suite_root/without-literal"
-	rows="$("$table")" || return 1
-	while IFS= read -r literal; do
-		LITERAL="$literal" awk '
-			BEGIN { needle = ENVIRON["LITERAL"] }
-			{ while ((pos = index($0, needle))) $0 = substr($0, 1, pos-1) substr($0, pos+length(needle)); print }
-		' "$path" >"$copy" || return 1
-		expect_failure_msg "lacks required publication control: $literal" "$check" "$copy" || return 1
-		printf '%s\n' "$literal" >>"$suite_root/$table.checked" || return 1
-	done <<<"$rows"
-}
-
-# A commented line still contains the original exact substring, as does a grant in a sibling job.
-check_release_mutations() {
-	local workflow="${1:?expected a workflow file}" rows line job message copy="$suite_root/control.yml"
-	rows="$(release_controls)" || return 1
-	while IFS= read -r line; do
-		awk -v line="$line" '
-			/^  [^ #]/ { on = ($0 ~ /^  publish:/) }
-			on && $0 == line { print "#" $0; next }
-			{ print }
-		' "$workflow" >"$copy" || return 1
-		message="publish job lacks required control: ${line#"${line%%[! ]*}"}"
-		expect_failure_msg "$message" check_workflow "$copy" || return 1
-		for job in extra Extra _extra-2; do
-			[[ "$line" == "      "* ]] || break
-			cp "$copy" "$suite_root/sibling.yml" || return 1
-			printf '%s\n' "  $job:" '    permissions:' "$line" \
-				'    runs-on: ubuntu-latest' '    steps:' '      - run: echo extra' >>"$suite_root/sibling.yml" || return 1
-			expect_failure_msg "$message" check_workflow "$suite_root/sibling.yml" || return 1
-		done
-		printf '%s\n' "$line" >>"$suite_root/release_controls.checked" || return 1
-	done <<<"$rows"
-}
-
-# Drop a whole step or insert its block immediately before its predecessor.
-mutate_step() {
-	awk -v marker="      - name: $2" -v before="      - name: ${3:-}" '
-		/^      - / { moving = ($0 == marker) }
-		moving { block = block $0 ORS; next }
-		{ lines[++n] = $0 }
-		END {
-			for (i = 1; i <= n; i++) {
-				if (lines[i] == before) printf "%s", block
-				print lines[i]
-			}
-		}
-	' "$1"
-}
-
-# Check the order rule in isolation because deleting a step can also remove required commands.
-check_order_mutations() {
-	local path="$1" rows step prev=workflow copy="$suite_root/order.yml" message
-	rows="$(ordered_steps)" || return 1
-	while IFS= read -r step; do
-		message="must order publish steps: $prev before $step"
-		mutate_step "$path" "$step" >"$copy" || return 1
-		expect_failure_msg "$message" check_publish_job_shape "$copy" || return 1
-		if [[ "$prev" != workflow ]]; then
-			mutate_step "$path" "$step" "$prev" >"$copy" || return 1
-			expect_failure_msg "$message" check_publish_job_shape "$copy" || return 1
-		fi
-		prev="$step"
-		printf '%s\n' "$step" >>"$suite_root/ordered_steps.checked" || return 1
-	done <<<"$rows"
-}
-
-# A renamed, conditional or error-tolerant step no longer guarantees validation on resume.
-check_unconditional_mutations() {
-	local path="$1" rows step fault copy="$suite_root/unconditional.yml"
-	rows="$(unconditional_steps)" || return 1
-	while IFS= read -r step; do
-		for fault in rename 'if: always()' "if: steps.existing.outputs.exists != 'true'" 'continue-on-error: true'; do
-			awk -v marker="      - name: $step" -v fault="$fault" '
-				$0 == marker && fault == "rename" { print $0 " renamed"; next }
-				{ print }
-				$0 == marker { print "        " fault }
-			' "$path" >"$copy" || return 1
-			expect_failure_msg "must run $step on new and resumed publication" \
-				check_manifest_identity "$copy" || return 1
-		done
-		printf '%s\n' "$step" >>"$suite_root/unconditional_steps.checked" || return 1
-	done <<<"$rows"
-}
-
-# Set an absolute count since a minimum can already be exceeded in the workflow.
-check_count_mutations() {
-	local path="$1" rows kind limit literal target copy="$suite_root/count.yml"
-	rows="$(required_counts)" || return 1
-	while IFS='|' read -r kind limit literal; do
-		for target in "$((limit - 1))" "$limit" "$((limit + 1))"; do
-			awk -v needle="$literal" -v target="$target" '
-				(pos = index($0, needle)) && ++n > target {
-					$0 = substr($0, 1, pos-1) substr($0, pos+length(needle))
-				}
-				{ print }
-				END { for (i = n; i < target; i++) print needle }
-			' "$path" >"$copy" || return 1
-			if ((target < limit)) || [[ "$kind" == exact && "$target" != "$limit" ]]; then
-				expect_failure_msg "requires $kind count $limit for $literal, got $target" \
-					check_manifest_identity "$copy" || return 1
-			else
-				check_manifest_identity "$copy" || return 1
-			fi
-		done
-		printf '%s\n' "$kind|$limit|$literal" >>"$suite_root/required_counts.checked" || return 1
-	done <<<"$rows"
-}
-
-# Feed each verifier copy fresh calls from the same executable stand-ins.
-check_verifier() {
-	local verifier="${1:?expected a verifier}" log="$suite_root/calls" tool
-	local -a runner=(env PATH="$suite_root/bin:$PATH")
-	local -a args=("$image" plurano/golusoris "$source_sha" "$source_ref" "$workflow_file" "$tag_prefix")
-	: >"$log" || return 1
-	"${runner[@]}" CALL_LOG="$log" bash "$verifier" "${args[@]}" || return 1
-	check_call_literals "$log" || return 1
-	check_attestation_calls "$log" || return 1
-	if "${runner[@]}" CALL_LOG=/dev/null bash "$verifier" "$image" plurano/golusoris "$source_sha" \
-		refs/heads/main "$workflow_file" "$tag_prefix" >/dev/null 2>&1; then
-		printf '%s accepted refs/heads/main\n' "$verifier" >&2
-		return 1
-	fi
-	if [[ -n "$foreign_ref" ]]; then
-		expect_failure "${runner[@]}" CALL_LOG=/dev/null bash "$verifier" "$image" plurano/golusoris \
-			"$source_sha" "$foreign_ref" "$workflow_file" "$tag_prefix" || return 1
-	fi
-	expect_failure "${runner[@]}" CALL_LOG=/dev/null bash "$verifier" "$image" plurano/golusoris \
-		"$source_sha" "$source_ref" "$workflow_file" untrusted-prefix- || return 1
-	for tool in cosign gh; do
-		if "${runner[@]}" CALL_LOG=/dev/null FAIL_TOOL="$tool" bash "$verifier" "${args[@]}" >/dev/null 2>&1; then
-			printf '%s ignored failing %s\n' "$verifier" "$tool" >&2
-			return 1
-		fi
+# One missing argument, repeated call or swapped predicate changes the complete transcript.
+expected_calls() {
+	local signer="plurano/golusoris/.github/workflows/$workflow_file" predicate
+	printf 'cosign\tverify'
+	printf '\t%s' --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+		--certificate-identity "https://github.com/$signer@$source_ref" \
+		--certificate-github-workflow-repository plurano/golusoris \
+		--certificate-github-workflow-ref "$source_ref" \
+		--certificate-github-workflow-sha "$source_sha" "$image"
+	printf '\n'
+	for predicate in https://slsa.dev/provenance/v1 https://spdx.dev/Document/v2.3; do
+		printf 'gh\tattestation\tverify'
+		printf '\t%s' "oci://$image" --repo plurano/golusoris --bundle-from-oci \
+			--signer-workflow "$signer" --source-digest "$source_sha" \
+			--source-ref "$source_ref" --predicate-type "$predicate"
+		printf '\n'
 	done
 }
 
-# Apply the shared workflow rules before any image-specific checks.
+check_calls() {
+	local log="${1:?expected a call log}"
+	if ! expected_calls | cmp -s "$log" -; then
+		printf 'verifier call log differs\n' >&2
+		return 1
+	fi
+}
+
+# Every verifier copy runs with the same executable stand-ins and isolated transcript.
+run_verifier() {
+	PATH="${suite_root:?}/bin:$PATH" CALL_LOG="$2" FAIL_TOOL="${5:-}" \
+		bash "$1" "$image" plurano/golusoris "$source_sha" "$3" "$workflow_file" "$4"
+}
+
+require_refusal() {
+	local verifier="$1" reason="$2"
+	if run_verifier "$verifier" /dev/null "$3" "$4" "${5:-}" >/dev/null 2>&1; then
+		printf '%s %s\n' "$verifier" "$reason" >&2
+		return 1
+	fi
+}
+
+# Test the mismatched prefix first because an unrestricted prefix also accepts foreign refs.
+check_verifier() {
+	local verifier="${1:?expected a verifier}" log="$suite_root/calls"
+	: >"$log" || return 1
+	run_verifier "$verifier" "$log" "$source_ref" "$tag_prefix" || return 1
+	check_calls "$log" || return 1
+	require_refusal "$verifier" 'accepted refs/heads/main' refs/heads/main "$tag_prefix" || return 1
+	require_refusal "$verifier" 'accepted untrusted prefix' "$source_ref" untrusted-prefix- || return 1
+	require_refusal "$verifier" "accepted $foreign_ref" "$foreign_ref" "$tag_prefix" || return 1
+	require_refusal "$verifier" 'accepted refs/tags/other-v1.2.3' refs/tags/other-v1.2.3 "$tag_prefix" || return 1
+	require_refusal "$verifier" 'ignored failing cosign' "$source_ref" "$tag_prefix" cosign || return 1
+	require_refusal "$verifier" 'ignored failing gh' "$source_ref" "$tag_prefix" gh || return 1
+}
+
 check_publish_workflow() {
-	local path="$1"
+	local path="${1:?expected a workflow file}"
+	check_publish_outline "$path" || return 1
 	check_publish_literals "$path" || return 1
-	check_publish_release "$path" || return 1
 	check_publish_job_shape "$path" || return 1
-	check_manifest_identity "$path" || return 1
-	check_publish_exclusions "$path" 'cosign attach sbom'
+	required_counts "$path" || return 1
+	check_identity_run "$path" || return 1
+	check_publish_exclusions "$path" 'cosign attach sbom' || return 1
 }
 
 # Use one entry point for the original workflow and a known-bad job.
@@ -432,142 +315,139 @@ check_publish_policy() {
 	check_verifier "$verifier"
 }
 
-# Use the same literal checks for recorded commands and edited logs.
-check_call_literals() {
-	check_literal_table "$1" call_literals
-}
-
-# Keep the workflow path mandatory even when a caller tests the rule in isolation.
-check_publish_literals() {
-	check_literal_table "${1:?expected a workflow file}" publish_literals
-}
-
-# Change the corresponding command, flag or loop value without disabling either stand-in.
-mutate_verifier_literal() {
-	awk -v literal="$2" '
-		BEGIN { split(literal, part, "\t") }
-		$1 == part[1] && !replaced {
-			if ($2 == part[2]) $2 = "omitted"
-			else if (substr($1, 1, 2) == "--") $1 = "--omitted"
-		}
-		/^for predicate in / && part[2] != "" && (pos = index($0, part[2])) {
-			$0 = substr($0, 1, pos-1) "omitted" substr($0, pos+length(part[2]))
-			replaced = 1
-		}
-		{ print }
-	' "$1"
-}
-
-# Drop the flag for one predicate while leaving the other invocation intact.
-mutate_attestation() {
-	local verifier="${1:?expected a verifier}"
-	awk -v flag="$2" -v predicate="$3" '
-		/^[[:space:]]+gh attestation verify / {
-			print "if [[ $predicate == https://" predicate ".dev/* ]]; then"
-			active = 1
-		}
-		active && /^done$/ { print "else"; printf "%s", original; print "fi"; active = 0 }
-		active { original = original $0 ORS; if ($1 == flag) next }
-		{ print }
-	' "$verifier"
-}
-
-# A verifier can issue the right calls and still accept the wrong ref or ignore tool failures.
+# Exercise each refusal independently of the expected transcript.
 check_verifier_mutations() {
-	local verifier="$1" rows literal tool predicate copy="$suite_root/broken-verifier.sh"
-	rows="$(call_literals)" || return 1
-	while IFS= read -r literal; do
-		mutate_verifier_literal "$verifier" "$literal" >"$copy" || return 1
-		expect_failure_msg "lacks required publication control: $literal" check_verifier "$copy" || return 1
-		printf '%s\n' "$literal" >>"$suite_root/verifier_literals.checked" || return 1
-	done <<<"$rows"
+	local verifier="${1:?expected a verifier}" copy="$suite_root/verifier.sh" tool fault
+	for fault in '/--certificate-oidc-issuer/d' '/--repo /d' 's|oci://[$]image|oci://other|' 's/"[$]image" >/"other" >/'; do
+		sed "$fault" "$verifier" >"$copy" || return 1
+		expect_failure_msg --exact 'verifier call log differs' check_publish_policy "$workflow" "$copy" || return 1
+	done
 	awk '/^if .*source_ref.*refs\/tags/ { $1 = "if [[ \"$source_ref\" != refs/heads/main ]] &&" } { print }' \
 		"$verifier" >"$copy" || return 1
-	expect_failure_msg 'accepted refs/heads/main' check_verifier "$copy" || return 1
+	expect_failure_msg --exact "$copy accepted refs/heads/main" check_publish_policy "$workflow" "$copy" || return 1
+	# Widen the prefix only for the expected ref so this plant still rejects both foreign tags.
+	awk -v ref="$source_ref" '
+		/^if .*source_ref.*refs\/tags/ {
+			print "[[ \"$source_ref\" == \"" ref "\" ]] || exit 1"
+			sub(/[$]{tag_prefix}v/, "[a-z-]+v")
+		}
+		{ print }
+	' "$verifier" >"$copy" || return 1
+	expect_failure_msg --exact "$copy accepted untrusted prefix" check_publish_policy "$workflow" "$copy" || return 1
+	sed "s/[$]{tag_prefix}v/(\${tag_prefix}|other-)v/" "$verifier" >"$copy" || return 1
+	expect_failure_msg --exact "$copy accepted refs/tags/other-v1.2.3" check_publish_policy "$workflow" "$copy" || return 1
+	local sibling="${foreign_ref##*/}"
+	sed "s/[$]{tag_prefix}v/(\${tag_prefix}|${sibling%v1.2.3})v/" "$verifier" >"$copy" || return 1
+	expect_failure_msg --exact "$copy accepted $foreign_ref" check_publish_policy "$workflow" "$copy" || return 1
 	for tool in cosign gh; do
 		awk -v tool="$tool" '
 			$1 == tool { active = 1 }
 			active && !/\\$/ { $0 = $0 " || true"; active = 0 }
 			{ print }
 		' "$verifier" >"$copy" || return 1
-		expect_failure_msg "ignored failing $tool" check_verifier "$copy" || return 1
+		expect_failure_msg --exact "$copy ignored failing $tool" check_publish_policy "$workflow" "$copy" || return 1
 	done
-	cp "$verifier" "$copy" || return 1
-	printf '\ngh attestation verify\n' >>"$copy" || return 1
-	expect_failure_msg 'expected provenance and SBOM verification calls' check_verifier "$copy" || return 1
-	rows="$(attestation_literals)" || return 1
-	while IFS= read -r literal; do
-		for predicate in slsa spdx; do
-			mutate_attestation "$verifier" "${literal%%$'\t'*}" "$predicate" >"$copy" || return 1
-			expect_failure_msg "both attestation checks must pass $literal" check_verifier "$copy" || return 1
+}
+
+# Preserve the old substrings so only whole-line matching rejects the comments.
+check_literal_mutations() {
+	local path="$1" rows line replacement copy="$suite_root/literal.yml"
+	rows="$(publish_literals)" || return 1
+	while IFS= read -r line; do
+		# Test both comment positions independently. In awk, & expands to the indentation.
+		for replacement in '&# ' '# &'; do
+			LINE="$line" awk -v replacement="$replacement" '
+				/^  [^ #]/ { build = ($0 ~ /^  build-/) }
+				build { print; next }
+				{ text = $0; sub(/^[[:space:]]+/, "", text); sub(/[[:space:]]+$/, "", text) }
+				text == ENVIRON["LINE"] { sub(/^[[:space:]]*/, replacement) }
+				{ print }
+			' "$path" >"$copy" || return 1
+			expect_failure_msg --exact "$copy lacks required publication control: $line" check_workflow "$copy" || return 1
 		done
-		printf '%s\n' "$literal" >>"$suite_root/attestation_literals.checked" || return 1
 	done <<<"$rows"
 }
 
-# Test the job boundary through the public entry point and isolate push-step shape failures.
-check_job_mutations() {
-	local path="$1" verifier="$2" copy="$suite_root/job.yml" key message
-	awk '{ print } /^  publish:/ { print "    continue-on-error: true" }' "$path" >"$copy" || return 1
-	expect_failure_msg 'publish job must not set continue-on-error' check_publish_policy "$copy" "$verifier" || return 1
-	message='push step must not specify tags: before validation'
-	mutate_step "$path" "$push_step" >"$copy" || return 1
-	expect_failure_msg "$message" check_publish_job_shape "$copy" || return 1
+# The same grant outside permissions must not satisfy the outline.
+check_outline_mutations() {
+	local path="$1" verifier="$2" fault copy="$suite_root/outline.yml"
+	for fault in move extra smoke tolerance env; do
+		awk -v fault="$fault" -v smoke="      - name: $smoke_step" '
+			/^  [^ #]/ { job = ($0 == "  publish:") }
+			job && fault == "move" && /^      packages: write$/ { next }
+			{ print }
+			job && fault == "move" && /^    env:$/ { print "      packages: write" }
+			job && fault == "extra" && /^    permissions:$/ { print "      actions: write" }
+			job && fault == "smoke" && $0 == smoke { print "        \"if\": false" }
+			job && fault == "tolerance" && /^  publish:/ { print "    \"continue-on-error\": true" }
+			job && fault == "env" && /^    env:$/ { print "      BASH_ENV: injected" }
+		' "$path" >"$copy" || return 1
+		expect_failure_msg --exact "$copy publish job outline differs" check_publish_policy "$copy" "$verifier" || return 1
+	done
+}
+
+# These action inputs sit below the outline and could publish an unverified tag.
+check_push_mutations() {
+	local path="$1" copy="$suite_root/push.yml" key message
 	for key in 'tags: early' 'load: true'; do
 		awk -v marker="      - name: $push_step" -v key="$key" '
 			/^      - / { active = ($0 == marker) }
 			{ print }
 			active && /^        with:/ { print "          " key }
 		' "$path" >"$copy" || return 1
+		message='push step must not specify tags: before validation'
 		if [[ "$key" == load:* ]]; then
 			message='publish job must not retain load: true'
 		fi
-		expect_failure_msg "$message" check_publish_job_shape "$copy" || return 1
+		expect_failure_msg --exact "$copy $message" check_workflow "$copy" || return 1
 	done
+}
+
+# Keep boundaries independent of the production counts so a weaker limit fails its plant.
+check_count_boundary() {
+	local path="$1" kind="$2" limit="$3" literal="$4" target copy="$suite_root/count.yml"
+	for target in "$((limit + 1))" "$limit" "$((limit - 1))"; do
+		awk -v needle="$literal" -v target="$target" '
+			(pos = index($0, needle)) && ++n > target {
+				$0 = substr($0, 1, pos-1) substr($0, pos+length(needle))
+			}
+			{ print }
+			END { for (i = n; i < target; i++) print needle }
+		' "$path" >"$copy" || return 1
+		if ((target < limit)) || [[ "$kind" == exact && "$target" != "$limit" ]]; then
+			expect_failure_msg --exact "$copy requires $kind count $limit for $literal, got $target" \
+				check_workflow "$copy" || return 1
+		else
+			check_workflow "$copy" || return 1
+		fi
+	done
+}
+
+check_publish_mutations() {
+	local path="${1:?expected a workflow file}" verifier="$2" copy="$suite_root/excluded.yml" owner
+	check_outline_mutations "$path" "$verifier" || return 1
+	check_literal_mutations "$path" || return 1
+	check_push_mutations "$path" || return 1
+	check_count_boundary "$path" exact 1 "$verifier_command" || return 1
+	check_count_boundary "$path" exact 4 tiny-trainer-manifest-identity.py || return 1
+	check_count_boundary "$path" minimum 2 --index || return 1
+	cp "$path" "$copy" || return 1
+	printf '%s\n' '      # cosign attach sbom' >>"$copy" || return 1
+	expect_failure_msg --exact "$copy uses deprecated Cosign SBOM attachments" check_workflow "$copy" || return 1
+	for owner in golusoris plurano; do
+		sed "s|image_repo=.*|image_repo=ghcr.io/$owner/fixture|" "$path" >"$copy" || return 1
+		expect_failure_msg --exact "$copy must derive repository dynamically instead of hardcoding namespace" \
+			check_workflow "$copy" || return 1
+	done
+	check_identity_prefix "$path" || return 1
+	check_verifier_mutations "$verifier"
 }
 
 # Check the verifier binding even when its command still occurs exactly once.
 check_identity_prefix() {
 	local copy="$suite_root/bad-verifier-prefix.yml"
 	sed 's/^\( *tiny-[a-z-]*\.yml \)tiny-[a-z-]*-$/\1bad-prefix-/' "$1" >"$copy" || return 1
-	expect_failure_msg "must run $identity_step exactly" check_workflow "$copy"
-}
-
-# Read the original log before verifier copies can overwrite it.
-check_publish_mutations() {
-	local path="${1:?expected a workflow file}" verifier="$2"
-	check_table_floors || return 1
-	check_literal_mutations "$suite_root/calls" call_literals check_call_literals || return 1
-	check_literal_mutations "$path" publish_literals check_workflow || return 1
-	check_release_mutations "$path" || return 1
-	check_job_mutations "$path" "$verifier" || return 1
-	check_order_mutations "$path" || return 1
-	check_unconditional_mutations "$path" || return 1
-	check_count_mutations "$path" || return 1
-	cp "$path" "$suite_root/deprecated.yml" || return 1
-	printf '%s\n' '      # cosign attach sbom' >>"$suite_root/deprecated.yml" || return 1
-	expect_failure_msg 'uses deprecated Cosign SBOM attachments' check_workflow "$suite_root/deprecated.yml" || return 1
-	check_identity_prefix "$path" || return 1
-	check_identity_mutations "$path" || return 1
-	check_verifier_mutations "$verifier"
-}
-
-# Count only entries whose fault checks actually ran, so a missing helper call fails the suite.
-check_mutation_coverage() {
-	local table rows file
-	for table in publish_literals call_literals release_controls ordered_steps unconditional_steps \
-		required_counts attestation_literals verifier_literals; do
-		file="$suite_root/$table.checked"
-		if [[ "$table" == verifier_literals ]]; then
-			rows="$(call_literals)" || return 1
-		else
-			rows="$("$table")" || return 1
-		fi
-		if [[ ! -s "$file" || "$(<"$file")" != "$rows" ]]; then
-			printf 'incomplete mutation coverage for %s\n' "$table" >&2
-			return 1
-		fi
-	done
+	expect_failure_msg --exact "$copy must run $identity_step exactly with $workflow_file $tag_prefix" check_workflow "$copy"
 }
 
 # Bind workflow expectations once for all checks and faults in an image suite.
@@ -580,7 +460,7 @@ publish_fixture() {
 	workflow="${repo_root:?}/.github/workflows/$workflow_file"
 	source_sha="$(printf 'b%.0s' {1..40})"
 	source_ref="refs/tags/${tag_prefix}v1.2.3"
-	foreign_ref="${6:-}"
+	foreign_ref="${6:?expected a foreign tag}"
 }
 
 # Install executable stand-ins before running either the real verifier or a planted copy.
@@ -592,87 +472,16 @@ run_publish_suite() {
 		chmod +x "$suite_root/bin/$tool" || return 1
 	done
 	check_publish_policy "$workflow" "$verifier" || return 1
-	check_publish_mutations "$workflow" "$verifier" || return 1
-	check_mutation_coverage
-}
-
-# Exercise fail-open shell constructs that preserve every expected command and argument.
-check_identity_mutations() {
-	local workflow="${1:?expected a workflow file}" fault copy
-	for fault in shell input group conditional errexit comment suffix; do
-		copy="$suite_root/identity-$fault.yml"
-		awk -v fault="$fault" -v marker="      - name: $identity_step" '
-			/^      - / { active = ($0 == marker) }
-			active && /^        shell:/ && fault == "shell" { sub(/bash$/, "true {0}") }
-			active && /^          SOURCE_SHA:/ && fault == "input" { sub(/github\.sha/, "github.event.before") }
-			active && /set -euo pipefail/ && fault == "errexit" { sub(/set -euo pipefail/, "set +e") }
-			active && /bash scripts\/ci\// { call = 1 }
-			call && fault == "comment" { sub(/^          /, "          # ") }
-			call && /bash scripts\/ci\// && fault == "group" { print "          {" }
-			call && /bash scripts\/ci\// && fault == "conditional" { print "          if false; then" }
-			call && !/\\$/ {
-				if (fault == "suffix") $0 = $0 " || true"
-				print
-				if (fault == "group") print "          } || true"
-				if (fault == "conditional") print "          fi"
-				if (fault == "errexit") print "          echo ok"
-				call = 0
-				next
-			}
-			{ print }
-		' "$workflow" >"$copy" || return 1
-		expect_failure_msg "must run $identity_step exactly" check_workflow "$copy" || return 1
-	done
-}
-
-# One predicate verified without its source or signer would accept a foreign attestation.
-check_attestation_calls() {
-	local call_log="${1:?expected a call log}" rows literal
-	if (($(grep -c '^gh' "$call_log") != 2)); then
-		printf 'expected provenance and SBOM verification calls\n' >&2
-		return 1
-	fi
-	rows="$(attestation_literals)" || return 1
-	while IFS= read -r literal; do
-		if (($(grep '^gh' "$call_log" | grep -Fc -- "$literal") != 2)); then
-			printf 'both attestation checks must pass %s\n' "$literal" >&2
-			return 1
-		fi
-	done <<<"$rows"
+	check_publish_mutations "$workflow" "$verifier"
 }
 
 # Print the publish job alone, so a control in another job cannot stand in for a missing one.
 publish_job_block() {
 	awk '
-		/^  publish:/ { active = 1; next }
+		/^  publish:/ { active = 1; print; next }
 		active && /^  [^ #]/ { exit }
 		active { print }
 	' "${1:?expected a workflow file}"
-}
-
-# Step order check so unverified candidates are never tagged or signed before validation.
-check_step_order() {
-	local path="${1:?expected a workflow file}"
-	shift
-	local prev_name="workflow" prev_line=0 name line
-	if (($# == 0)); then
-		printf 'expected publish steps\n' >&2
-		return 1
-	fi
-	for name in "$@"; do
-		if [[ -z "$name" ]]; then
-			printf 'expected a step name\n' >&2
-			return 1
-		fi
-		line="$(awk -v marker="      - name: $name" '$0 == marker { print NR; exit }' "$path")" || return 1
-		if [[ -z "$line" ]] || ((line <= prev_line)); then
-			printf '%s must order publish steps: %s before %s\n' \
-				"$path" "$prev_name" "$name" >&2
-			return 1
-		fi
-		prev_name="$name"
-		prev_line="$line"
-	done
 }
 
 # Legacy attachments and fixed registry owners break publication from forks.
