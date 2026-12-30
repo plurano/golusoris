@@ -14,12 +14,78 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+const fakeGoHelper = "GOLUSORIS_BUMP_TEST_BINARY"
+
+// TestMain lets the test binary stand in for go and its stdout-holding descendant on every platform.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "hold-stdout" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
+	if strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "go" {
+		runFakeGo(os.Getenv(fakeGoHelper), os.Args[1:])
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// runFakeGo logs every invocation and leaves stdout open only after go get.
+func runFakeGo(exe string, args []string) {
+	log, err := os.OpenFile("calls.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		panic(err)
+	}
+	if _, err = fmt.Fprintln(log, strings.Join(args, " ")); err != nil {
+		panic(err)
+	}
+	if err = log.Close(); err != nil {
+		panic(err)
+	}
+	if len(args) == 0 || args[0] != "get" {
+		return
+	}
+
+	// Use the original image outside the fixture so Windows can remove the fake go after Kill.
+	holder, err := os.StartProcess(exe, []string{exe, "hold-stdout"}, &os.ProcAttr{
+		Dir:   filepath.Dir(exe),
+		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
+	})
+	if err != nil {
+		panic(err)
+	}
+	if err = os.WriteFile(strconv.Itoa(holder.Pid)+".pid", nil, 0o600); err != nil {
+		_ = holder.Kill()
+		panic(err)
+	}
+	if err = holder.Release(); err != nil {
+		panic(err)
+	}
+}
+
+// stopGoDescendants ends every recorded holder even if a regression runs go get twice.
+func stopGoDescendants(t *testing.T) {
+	t.Helper()
+	files, err := filepath.Glob("*.pid")
+	require.NoError(t, err)
+	require.NotEmpty(t, files)
+	for _, file := range files {
+		pid, parseErr := strconv.Atoi(strings.TrimSuffix(file, ".pid"))
+		require.NoError(t, parseErr)
+		holder, findErr := os.FindProcess(pid)
+		require.NoError(t, findErr)
+		require.NoError(t, holder.Kill())
+		require.NoError(t, holder.Release())
+	}
+}
 
 //nolint:paralleltest // Mutates environment and process working directory.
 func TestBump_positive(t *testing.T) {
@@ -87,6 +153,36 @@ func TestBump_negativeTidyFailure(t *testing.T) {
 	err := executeBump(t, "v0.2.0")
 	require.Error(t, err)
 	require.ErrorContains(t, err, "go mod tidy")
+}
+
+// TestBumpGetWaitDelay verifies that incomplete go get output stops bump before tidy.
+func TestBumpGetWaitDelay(t *testing.T) {
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	image, err := os.ReadFile(exe)
+	require.NoError(t, err)
+	binDir := t.TempDir()
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	fakeGo := filepath.Join(binDir, name)
+	require.NoError(t, os.WriteFile(fakeGo, image, 0o700))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(fakeGoHelper, exe)
+	t.Chdir(t.TempDir())
+	resolved, err := exec.LookPath("go")
+	require.NoError(t, err)
+	require.Equal(t, fakeGo, resolved)
+	t.Cleanup(func() { stopGoDescendants(t) })
+
+	err = executeBump(t, "v0.2.0")
+
+	require.ErrorIs(t, err, exec.ErrWaitDelay)
+	require.ErrorContains(t, err, "go get github.com/golusoris/golusoris@v0.2.0")
+	calls, err := os.ReadFile("calls.log")
+	require.NoError(t, err)
+	require.Equal(t, "get github.com/golusoris/golusoris@v0.2.0\n", string(calls))
 }
 
 func requireGoTool(t *testing.T) {

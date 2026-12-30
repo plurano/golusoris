@@ -44,6 +44,7 @@ func bumpGolusoris(cmd *cobra.Command, version string) error {
 
 	fmt.Printf("Running: go get %s\n", target)
 	out, err := runner.Run(ctx, scaffold.Command{Name: "go", Args: []string{"get", target}})
+	// Stop on exec.ErrWaitDelay too, since a descendant of go get may still be writing go.mod.
 	if err != nil {
 		return commandError("go get "+target, err, out)
 	}

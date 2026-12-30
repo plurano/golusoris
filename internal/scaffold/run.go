@@ -80,6 +80,8 @@ func NewRunner(ctx context.Context) (*Runner, error) {
 }
 
 // Run executes cmd under the sanitized environment, enforcing timeout and combined-output bounds.
+// Timeout or cancellation kills only the direct child. Descendants can outlive Run.
+// If the child exits 0 but a descendant holds output open past WaitDelay, Run returns incomplete output and wraps exec.ErrWaitDelay.
 func (r *Runner) Run(ctx context.Context, cmd Command) (string, error) {
 	if r == nil || len(r.localEnvVars) == 0 || r.env == nil {
 		return "", errors.New("scaffold: runner is not initialized")

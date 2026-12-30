@@ -73,9 +73,11 @@ func TestRunReturnsWhenGrandchildKeepsOutputOpen(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	name, args := helperCommand("orphan", 0, 0)
 	t.Cleanup(func() { killRecordedProcess(t, pidFile) })
+	started := time.Now()
 
 	_, err = runner.Run(t.Context(), Command{Name: name, Args: append(args, pidFile), OutputLimit: 128})
 
+	require.Less(t, time.Since(started), 15*time.Second)
 	require.ErrorIs(t, err, exec.ErrWaitDelay)
 	requireSingleScaffoldPrefix(t, err)
 }
@@ -243,6 +245,17 @@ func TestRunnerStripsLocalGitEnvAndKeepsIdentityAndSSH(t *testing.T) {
 	require.Equal(t, "ssh -o BatchMode=yes", childEnv["GIT_SSH_COMMAND"])
 }
 
+// TestRunLowerCaseGitDir verifies that only Windows treats git_dir as GIT_DIR.
+func TestRunLowerCaseGitDir(t *testing.T) {
+	t.Setenv("git_dir", "lower-case")
+	childEnv := runEnvWithoutDir(t)
+	if runtime.GOOS == "windows" {
+		assertVarsAbsent(t, childEnv, []string{"git_dir"})
+		return
+	}
+	require.Equal(t, "lower-case", childEnv["git_dir"])
+}
+
 // TestRunIsolatesChildGitFromParentGitDir verifies a child git operates in Command.Dir despite parent GIT_DIR.
 func TestRunIsolatesChildGitFromParentGitDir(t *testing.T) {
 	requireGitTool(t)
@@ -350,6 +363,26 @@ func TestRunSetsPWDForDir(t *testing.T) {
 		require.NoError(t, runErr)
 		require.Equal(t, dir, parseNullEnv(out)["PWD"], "Dir %q", given)
 	}
+}
+
+// TestRunPreservesPWDForEmptyDir verifies that an empty Dir leaves the parent's PWD untouched.
+func TestRunPreservesPWDForEmptyDir(t *testing.T) {
+	parentPWD := t.TempDir()
+	t.Setenv("PWD", parentPWD)
+	require.Equal(t, parentPWD, lookupEnvPlatform(runEnvWithoutDir(t), "PWD"))
+}
+
+// runEnvWithoutDir returns the child environment captured through a fresh runner with no Dir override.
+func runEnvWithoutDir(t *testing.T) map[string]string {
+	t.Helper()
+	requireGitTool(t)
+	runner, err := NewRunner(t.Context())
+	require.NoError(t, err)
+	name, args := helperCommand("env", 0, 0)
+
+	out, err := runner.Run(t.Context(), Command{Name: name, Args: args, OutputLimit: 1 << 20})
+	require.NoError(t, err)
+	return parseNullEnv(out)
 }
 
 // TestNewRunnerHonorsBootstrapDeadline verifies the bootstrap git lookup obeys caller context deadlines.
@@ -643,7 +676,7 @@ func runFakeGitBlock() {
 	os.Exit(0)
 }
 
-// installFakeGit links or copies the current test executable as git (or git.exe on Windows) in a temp PATH dir.
+// installFakeGit copies the test binary because some Windows file systems refuse to delete a link to a running image.
 func installFakeGit(t *testing.T) string {
 	t.Helper()
 	exePath, err := os.Executable()
@@ -654,15 +687,11 @@ func installFakeGit(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		name = "git.exe"
 	}
-	dstPath := filepath.Join(binDir, name)
-	if linkErr := os.Link(exePath, dstPath); linkErr == nil {
-		return binDir
-	}
-	copyFileExecutable(t, exePath, dstPath)
+	copyFileExecutable(t, exePath, filepath.Join(binDir, name))
 	return binDir
 }
 
-// copyFileExecutable copies an executable binary when cross-device hard-linking is unavailable.
+// copyFileExecutable creates a private executable copy for the test.
 func copyFileExecutable(t *testing.T, srcPath, dstPath string) {
 	t.Helper()
 	src, err := os.Open(srcPath)
