@@ -26,6 +26,9 @@ const helperBlockFor = time.Minute
 // helperDeadline leaves the helper time to write its start marker before the deadline fires.
 const helperDeadline = 10 * time.Second
 
+// blockingOutput is what the blocking helper prints before it sleeps.
+const blockingOutput = "blocking"
+
 const (
 	fakeGitModeEnv   = "GOLUSORIS_SCAFFOLD_FAKE_GIT_MODE"
 	fakeGitLogEnv    = "GOLUSORIS_SCAFFOLD_FAKE_GIT_LOG"
@@ -51,7 +54,7 @@ func TestRunTimesOutFromBackground(t *testing.T) {
 	marker, name, args := blockingHelper(t)
 	started := time.Now()
 
-	_, err = runner.Run(t.Context(), Command{
+	out, err := runner.Run(t.Context(), Command{
 		Name:        name,
 		Args:        args,
 		Timeout:     helperDeadline,
@@ -59,6 +62,7 @@ func TestRunTimesOutFromBackground(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Equal(t, blockingOutput, out, "output written before the deadline must be returned")
 	requireSingleScaffoldPrefix(t, err)
 	require.Less(t, time.Since(started), helperBlockFor/2)
 	require.FileExists(t, marker, "helper must start before the deadline")
@@ -195,10 +199,11 @@ func TestRunRefusesInvalidLimitsAndCommands(t *testing.T) {
 	require.ErrorContains(t, err, "command name is empty")
 	requireSingleScaffoldPrefix(t, err)
 
-	var uninitialized Runner
-	_, err = uninitialized.Run(t.Context(), Command{Name: name, Args: args})
-	require.ErrorContains(t, err, "not initialized")
-	requireSingleScaffoldPrefix(t, err)
+	for _, uninitialized := range []*Runner{nil, {}} {
+		_, err = uninitialized.Run(t.Context(), Command{Name: name, Args: args})
+		require.ErrorContains(t, err, "not initialized")
+		requireSingleScaffoldPrefix(t, err)
+	}
 
 	okName, okArgs := helperCommand("output", 16, 0)
 	out, err := runner.Run(t.Context(), Command{Name: okName, Args: okArgs})
@@ -261,6 +266,8 @@ func TestRunIsolatesChildGitFromParentGitDir(t *testing.T) {
 	requireGitTool(t)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// Run joins stderr into the output, so a developer's GIT_TRACE would end up in the path below.
+	t.Setenv("GIT_TRACE", "0")
 
 	otherRepo := makeTempSubdir(t, "other")
 	ownRepo := makeTempSubdir(t, "own")
@@ -565,6 +572,7 @@ func helperTrailingArgs(all []string) ([]string, bool) {
 
 // runBlockingMode signals readiness via an optional marker file and sleeps until killed by deadline.
 func runBlockingMode(args []string) {
+	_, _ = fmt.Fprint(os.Stdout, blockingOutput)
 	if len(args) > 3 {
 		if err := os.WriteFile(args[3], nil, 0o600); err != nil {
 			panic(err)
