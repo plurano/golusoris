@@ -20,9 +20,14 @@ MAX_HOOK_ENTRIES = 64
 HOOK_COMMAND_PATTERN = re.compile(
     r'^(?:python3 )?"\$CLAUDE_PROJECT_DIR"/(?P<rel>[^"\'\s]+)$'
 )
-# The engine writes this row with a bare program name; a client without praetorctl runs on.
+# Only engine-managed hooks may use a bare program name.
 ENGINE_HOOKS = frozenset(
-    {("PreToolUse", "^AskUserQuestion$", "praetorctl hook claude pre-tool")}
+    {
+        ("PreToolUse", "^AskUserQuestion$", "praetorctl hook claude pre-tool"),
+        ("PreCompact", "", "praetorctl hook claude pre-compact"),
+        ("PostCompact", "", "praetorctl hook claude post-compact"),
+        ("SessionStart", "compact", "praetorctl hook claude compact-restore"),
+    }
 )
 # Dropping or rewording one of these rows in the settings switches a guard off.
 REQUIRED_GUARDS = frozenset(
@@ -190,10 +195,13 @@ def missing_guards(data: dict) -> set[tuple[str, str, str]]:
     return set(REQUIRED_GUARDS.difference(entries))
 
 
-def planted_settings(command: str, matcher: str = "Bash") -> dict:
+def planted_settings(
+    command: str, matcher: str = "Bash", event_name: str = "PreToolUse"
+) -> dict:
+    """Build settings with one command under the specified event and matcher."""
     return {
         "hooks": {
-            "PreToolUse": [
+            event_name: [
                 {
                     "matcher": matcher,
                     "hooks": [{"type": "command", "command": command}],
@@ -315,7 +323,7 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 argv = (tmp_path / "argv").read_text(encoding="utf-8").split("\n")
-                self.assertEqual(argv, ["hook", "claude", "pre-tool", ""])
+                self.assertEqual(argv, [*command.split()[1:], ""])
                 stdin = (tmp_path / "stdin").read_text(encoding="utf-8")
                 self.assertEqual(stdin, payload)
 
@@ -349,6 +357,20 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
         moved = planted_settings(command, matcher)
         moved["hooks"]["PostToolUse"] = moved["hooks"].pop("PreToolUse")
         self.assertEqual(len(check_settings(moved, REPO_ROOT)), 1)
+
+    def test_checker_refuses_compact_hook_variants(self) -> None:
+        """Compaction hooks require the exact event, matcher and command."""
+        refused = (
+            ("PostCompact", "", "praetorctl hook claude pre-compact"),
+            ("PostCompact", "", "praetorctl hook claude post-compact; true"),
+            ("SessionStart", "startup", "praetorctl hook claude compact-restore"),
+            ("PreCompact", "manual", "praetorctl hook claude pre-compact"),
+        )
+        for event_name, matcher, command in refused:
+            with self.subTest(event=event_name, matcher=matcher, command=command):
+                settings = planted_settings(command, matcher, event_name)
+                problems = check_settings(settings, REPO_ROOT)
+                self.assertEqual(len(problems), 1, problems)
 
     def test_checker_refuses_planted_commands(self) -> None:
         problems = check_settings(
