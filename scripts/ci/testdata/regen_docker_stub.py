@@ -22,7 +22,9 @@ MAX_VERSIONS = 64
 MAX_REQUIRES = 64
 CUTOFF_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 RUN_VALUE_OPTIONS = frozenset({"--user", "--env", "--mount", "--workdir"})
-COMPILE_FLAGS = frozenset({"--quiet", "--generate-hashes", "--no-emit-index-url"})
+COMPILE_FLAGS = frozenset(
+    {"--quiet", "--generate-hashes", "--no-emit-index-url", "--universal"}
+)
 COMPILE_VALUE_OPTIONS = frozenset(
     {
         "--exclude-newer",
@@ -54,6 +56,7 @@ class CompileRequest(NamedTuple):
     cutoff: str
     exclude_pkg: str
     python_version: str
+    universal: bool
     output_file: str
     input_file: str
 
@@ -125,6 +128,8 @@ def consume_compile_option(
     """Record one uv pip compile flag and return the next index, or refuse it."""
     arg = tail[idx]
     if arg in COMPILE_FLAGS:
+        if arg == "--universal":
+            options[arg] = "1"
         return idx + 1
     if arg in COMPILE_VALUE_OPTIONS and idx + 1 < len(tail):
         options[arg] = tail[idx + 1]
@@ -154,6 +159,7 @@ def parse_compile_segment(mount: str, tail: list[str]) -> CompileRequest:
         cutoff=options["--exclude-newer"],
         exclude_pkg=options["--exclude-newer-package"],
         python_version=options["--python-version"],
+        universal="--universal" in options,
         output_file=options["--output-file"],
         input_file=inputs[0],
     )
@@ -161,28 +167,30 @@ def parse_compile_segment(mount: str, tail: list[str]) -> CompileRequest:
 
 def parse_index_versions(
     versions: object,
-) -> list[tuple[str, datetime, list[str]]]:
-    """Return parsed version-upload-dependency tuples or refuse bad entries."""
+) -> list[tuple[str, datetime, list[str], str]]:
+    """Return parsed version-upload-dependency-marker tuples or refuse bad entries."""
     if not isinstance(versions, list) or len(versions) > MAX_VERSIONS:
         raise StubError("invalid version list in REGEN_STUB_INDEX", 2)
-    parsed: list[tuple[str, datetime, list[str]]] = []
+    parsed: list[tuple[str, datetime, list[str], str]] = []
     for i in range(min(len(versions), MAX_VERSIONS)):
         entry = versions[i]
         if (
             not isinstance(entry, list)
-            or len(entry) != 3
+            or len(entry) not in (3, 4)
             or not isinstance(entry[2], list)
+            or (len(entry) == 4 and (not isinstance(entry[3], str) or not entry[3]))
         ):
             raise StubError("invalid version tuple in REGEN_STUB_INDEX", 2)
         reqs = [
             normalize_name(str(entry[2][j]))
             for j in range(min(len(entry[2]), MAX_REQUIRES))
         ]
-        parsed.append((str(entry[0]), parse_timestamp(str(entry[1])), reqs))
+        marker = entry[3] if len(entry) == 4 else ""
+        parsed.append((str(entry[0]), parse_timestamp(str(entry[1])), reqs, marker))
     return parsed
 
 
-def load_index() -> dict[str, list[tuple[str, datetime, list[str]]]]:
+def load_index() -> dict[str, list[tuple[str, datetime, list[str], str]]]:
     """Return the stub package index from REGEN_STUB_INDEX or refuse bad JSON."""
     index_file = os.environ.get("REGEN_STUB_INDEX", "")
     if not index_file:
@@ -193,7 +201,7 @@ def load_index() -> dict[str, list[tuple[str, datetime, list[str]]]]:
         raise StubError(f"could not read REGEN_STUB_INDEX: {error}", 2) from error
     if not isinstance(raw, dict) or len(raw) > MAX_PACKAGES:
         raise StubError("REGEN_STUB_INDEX must be a JSON object", 2)
-    index: dict[str, list[tuple[str, datetime, list[str]]]] = {}
+    index: dict[str, list[tuple[str, datetime, list[str], str]]] = {}
     items = list(raw.items())
     for i in range(min(len(items), MAX_PACKAGES)):
         pkg_name, versions = items[i]
@@ -233,27 +241,27 @@ def find_direct_entry(
     name: str,
     version: str,
     cutoff: datetime,
-    entries: list[tuple[str, datetime, list[str]]],
-) -> list[str]:
-    """Return dependencies of a pinned release at or before cutoff, or refuse."""
+    entries: list[tuple[str, datetime, list[str], str]],
+) -> tuple[list[str], str]:
+    """Return dependencies and marker of a pinned release at or before cutoff."""
     for i in range(min(len(entries), MAX_VERSIONS)):
-        ver, uploaded, reqs = entries[i]
+        ver, uploaded, reqs, marker = entries[i]
         if ver == version and uploaded <= cutoff:
-            return reqs
+            return reqs, marker
     raise StubError(f"{name} was filtered by exclude-newer", 1)
 
 
 def pick_transitive_version(
     name: str,
     cutoff: datetime,
-    entries: list[tuple[str, datetime, list[str]]],
-) -> str:
-    """Return the last version uploaded at or before cutoff, or refuse."""
-    chosen: str | None = None
+    entries: list[tuple[str, datetime, list[str], str]],
+) -> tuple[str, str]:
+    """Return the last version and marker uploaded at or before cutoff, or refuse."""
+    chosen: tuple[str, str] | None = None
     for i in range(min(len(entries), MAX_VERSIONS)):
-        ver, uploaded, _reqs = entries[i]
+        ver, uploaded, _reqs, marker = entries[i]
         if uploaded <= cutoff:
-            chosen = ver
+            chosen = (ver, marker)
     if chosen is None:
         raise StubError(f"{name} was filtered by exclude-newer", 1)
     return chosen
@@ -262,18 +270,19 @@ def pick_transitive_version(
 def resolve_packages(
     direct: list[tuple[str, str]],
     cutoff: datetime,
-    index: dict[str, list[tuple[str, datetime, list[str]]]],
-) -> dict[str, str]:
-    """Return resolved direct and first-hop transitive package versions."""
-    resolved = dict(direct)
+    index: dict[str, list[tuple[str, datetime, list[str], str]]],
+) -> dict[str, tuple[str, str]]:
+    """Return resolved direct and first-hop transitive package versions and markers."""
+    resolved: dict[str, tuple[str, str]] = {}
     transitive: dict[str, None] = {}
     for i in range(min(len(direct), MAX_LINES)):
         name, version = direct[i]
-        reqs = find_direct_entry(name, version, cutoff, index.get(name, []))
+        reqs, marker = find_direct_entry(name, version, cutoff, index.get(name, []))
+        resolved[name] = (version, marker)
         for j in range(min(len(reqs), MAX_REQUIRES)):
             if reqs[j] not in resolved:
                 transitive[reqs[j]] = None
-    trans_names = list(transitive.keys())
+    trans_names = [name for name in transitive if name not in resolved]
     for i in range(min(len(trans_names), MAX_PACKAGES)):
         req_name = trans_names[i]
         resolved[req_name] = pick_transitive_version(
@@ -282,29 +291,41 @@ def resolve_packages(
     return resolved
 
 
-def format_locked_package(name: str, version: str, *, is_direct: bool) -> str:
+def format_locked_package(
+    name: str, version: str, *, is_direct: bool, marker: str = ""
+) -> str:
     """Return a uv-formatted locked requirement stanza with a sha256 hash."""
     pin = f"{name}=={version}"
+    suffix = f" ; {marker}" if marker else ""
     digest = hashlib.sha256(pin.encode("utf-8")).hexdigest()
     via = "    # via -r requirements.in\n" if is_direct else ""
-    return f"{pin} \\\n    --hash=sha256:{digest}\n{via}"
+    return f"{pin}{suffix} \\\n    --hash=sha256:{digest}\n{via}"
 
 
 def write_lock_output(
-    req: CompileRequest, resolved: dict[str, str], direct_names: set[str]
+    req: CompileRequest,
+    resolved: dict[str, tuple[str, str]],
+    direct_names: set[str],
 ) -> None:
     """Write the compiled lockfile header and hashed pins to the output path."""
     out_path = safe_src_child(req.src_dir, req.output_file)
+    universal_flag = " --universal" if req.universal else ""
     header = (
         "# This file was autogenerated by uv via the following command:\n"
         "#    uv pip compile --generate-hashes --no-emit-index-url "
         f"--exclude-newer {req.cutoff} "
         f"--exclude-newer-package {req.exclude_pkg} "
-        f"--python-version {req.python_version} "
+        f"--python-version {req.python_version}"
+        f"{universal_flag} "
         f"--output-file {req.output_file} {req.input_file}\n"
     )
     body = "".join(
-        format_locked_package(name, resolved[name], is_direct=name in direct_names)
+        format_locked_package(
+            name,
+            resolved[name][0],
+            is_direct=name in direct_names,
+            marker=resolved[name][1] if req.universal else "",
+        )
         for name in sorted(resolved)[:MAX_PACKAGES]
     )
     out_path.write_text(header + body, encoding="utf-8")

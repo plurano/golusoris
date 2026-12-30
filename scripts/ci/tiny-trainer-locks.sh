@@ -11,21 +11,26 @@ UV_DIGEST=sha256:1c97a153d9c2308c89ca4fb19766483db3256a86313806fed99b1c59a9767b6
 UV_IMAGE="ghcr.io/astral-sh/uv:${UV_VERSION}@${UV_DIGEST}"
 # renovate: datasource=pypi depName=pip-audit
 PIP_AUDIT_VERSION=2.10.1
-MAX_LOCK_TARGETS=3
-MAX_LOCK_CONTEXTS=4
+MAX_LOCK_TARGETS=4
+MAX_LOCK_CONTEXTS=5
 MAX_DOCKERFILE_LINES=256
 AUDIT_PYTHON_VERSION=3.11.16
+COPIER_LOCK_TARGET=internal/scaffold/copier
+COPIER_PYTHON_VERSION=3.11
 # Per-context upload cutoffs keep --check reproducible; scripts/ci/regenerate.py moves one
 # to the regen time minus the Renovate minimumReleaseAge when Renovate changes that context's pins.
 GEMMA_LOCK_EXCLUDE_NEWER=2026-12-14T17:37:50Z
 LITERT_LOCK_EXCLUDE_NEWER=2026-12-14T08:00:55Z
 SIDECAR_LOCK_EXCLUDE_NEWER=2026-10-17T00:00:00Z
+COPIER_LOCK_EXCLUDE_NEWER=2026-12-27T15:25:02Z
 AUDIT_LOCK_EXCLUDE_NEWER=2026-12-03T07:13:06Z
-LOCK_TARGETS=(ai/tiny/trainers/gemma ai/tiny/trainers/litert ai/tiny/serve/tflite/sidecar)
-LOCK_CUTOFF_NAMES=(GEMMA_LOCK_EXCLUDE_NEWER LITERT_LOCK_EXCLUDE_NEWER SIDECAR_LOCK_EXCLUDE_NEWER)
+LOCK_TARGETS=(ai/tiny/trainers/gemma ai/tiny/trainers/litert ai/tiny/serve/tflite/sidecar "$COPIER_LOCK_TARGET")
+LOCK_CUTOFF_NAMES=(GEMMA_LOCK_EXCLUDE_NEWER LITERT_LOCK_EXCLUDE_NEWER SIDECAR_LOCK_EXCLUDE_NEWER COPIER_LOCK_EXCLUDE_NEWER)
 # certifi below 2026.10.19 trusts compromised emSign roots (PYSEC-2026-4320); only certifi moves past a lock's cutoff.
 LOCK_CERTIFI_EXCLUDE_NEWER=certifi=2026-10-21T00:00:00Z
 tiny_trainer_lock_tmp=
+process_locks_versions=()
+process_locks_cutoffs=()
 
 cleanup_lock_tmp() {
 	if [[ -n "$tiny_trainer_lock_tmp" ]]; then
@@ -33,17 +38,16 @@ cleanup_lock_tmp() {
 	fi
 }
 
-# Compile a hashed requirements.lock with uv in the pinned UV_IMAGE container from $1 (requirements.in source)
-# for $2 (Python version) in $3 (work directory) at $4 (--exclude-newer cutoff), moving only certifi past the cutoff.
+# Compile a hashed requirements.lock in UV_IMAGE so every host resolves identical pins and hashes.
 compile_lock() {
-	local source="$1"
-	local python_version="$2"
-	local work="$3"
-	local cutoff="$4"
-	mkdir -p "$work"
-	install -m 0644 "$source" "$work/requirements.in"
+	local source="$1" python_version="$2" work="$3" cutoff="$4" uid gid
+	shift 4
+	uid="$(id -u)" || return 1
+	gid="$(id -g)" || return 1
+	mkdir -p "$work" || return 1
+	install -m 0644 "$source" "$work/requirements.in" || return 1
 	docker run --rm \
-		--user "$(id -u):$(id -g)" \
+		--user "$uid:$gid" \
 		--env HOME=/src \
 		--env UV_CACHE_DIR=/src/.uv-cache \
 		--env UV_PYTHON_INSTALL_DIR=/src/.uv-python \
@@ -51,28 +55,38 @@ compile_lock() {
 		--workdir /src \
 		"$UV_IMAGE" uv pip compile --quiet --generate-hashes --no-emit-index-url \
 		--exclude-newer "$cutoff" --exclude-newer-package "$LOCK_CERTIFI_EXCLUDE_NEWER" \
-		--python-version "$python_version" --output-file requirements.lock requirements.in
+		--python-version "$python_version" "$@" --output-file requirements.lock requirements.in
 }
 
+# Compile one target lock, adding --universal for the cross-platform copier host tool.
+compile_target_lock() {
+	local root="$1" target="$2" python_version="$3" work="$4" cutoff="$5"
+	if [[ "$target" == "$COPIER_LOCK_TARGET" ]]; then
+		compile_lock "$root/$target/requirements.in" "$python_version" "$work" "$cutoff" --universal
+		return
+	fi
+	compile_lock "$root/$target/requirements.in" "$python_version" "$work" "$cutoff"
+}
+
+# Chain header writes and lock copy so any read or write failure propagates under || callers.
 add_spdx_header() {
 	local generated="$1"
 	local destination="$2"
 	{
-		printf '%s\n' '# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>'
-		printf '# %s-%s: %s\n' SPDX License-Identifier EUPL-1.2
-		printf '%s\n' '#'
-		cat "$generated"
+		printf '%s\n' '# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>' &&
+			printf '# %s-%s: %s\n' SPDX License-Identifier EUPL-1.2 &&
+			printf '%s\n' '#' &&
+			cat "$generated"
 	} >"$destination"
 }
 
+# Install or compare a completed SPDX-prefixed candidate.
 materialize_lock() {
 	local mode="$1"
-	local generated="$2"
+	local candidate="$2"
 	local committed="$3"
-	local candidate="${generated%.lock}.with-spdx.lock"
-	add_spdx_header "$generated" "$candidate"
 	if [[ "$mode" == --write ]]; then
-		install -m 0644 "$candidate" "$committed"
+		install -m 0644 "$candidate" "$committed" || return 1
 	elif ! cmp -s "$candidate" "$committed"; then
 		# diff exits 1 for the difference cmp found and 2 when the committed lock is unreadable;
 		# both outcomes mean the lock is stale, so the diff only informs the report below.
@@ -160,6 +174,7 @@ audit_locks() {
 	esac
 }
 
+# Pin lock resolution to the exact three-part Python version declared in the image Dockerfile.
 extract_dockerfile_python_version() {
 	local path="$1"
 	local dockerfile="$path"
@@ -181,7 +196,7 @@ extract_dockerfile_python_version() {
 		if [[ "$line" =~ ^[[:space:]]*ARG[[:space:]]+PYTHON_IMAGE= ]]; then
 			matches+=("$line")
 		fi
-	done <"$dockerfile"
+	done <"$dockerfile" || return 1
 
 	if ((${#matches[@]} == 0)); then
 		printf '%s: missing ARG PYTHON_IMAGE= directive\n' "$dockerfile" >&2
@@ -266,52 +281,86 @@ main() {
 	process_locks "$mode" "$root" "$failure" "$scope"
 }
 
-# Validate the target list and Dockerfiles before running the selected mode.
-# A scoped audit reads no Dockerfile, so another image's cannot block it.
+# Use the ADR minimum Python version for copier, which builds no container image.
+target_python_version() {
+	local root="$1" target="$2"
+	if [[ "$target" == "$COPIER_LOCK_TARGET" ]]; then
+		printf '%s\n' "$COPIER_PYTHON_VERSION"
+		return
+	fi
+	extract_dockerfile_python_version "$root/$target/Dockerfile"
+}
+
+# Resolve every target Python version before compiling or running an unscoped audit.
+collect_target_versions() {
+	local root="$1" failure="$2" target version
+	process_locks_versions=()
+	for target in "${LOCK_TARGETS[@]}"; do
+		version="$(target_python_version "$root" "$target")" || return "$failure"
+		process_locks_versions+=("$version")
+	done
+}
+
+# Require equal target, version, and cutoff counts so no context is silently skipped.
+validate_lock_authority() {
+	local failure="$1" name
+	process_locks_cutoffs=()
+	: "$GEMMA_LOCK_EXCLUDE_NEWER" "$LITERT_LOCK_EXCLUDE_NEWER" "$SIDECAR_LOCK_EXCLUDE_NEWER" "$COPIER_LOCK_EXCLUDE_NEWER"
+	for name in "${LOCK_CUTOFF_NAMES[@]}"; do
+		process_locks_cutoffs+=("${!name}")
+	done
+	if ((${#LOCK_TARGETS[@]} == MAX_LOCK_TARGETS && ${#process_locks_versions[@]} == MAX_LOCK_TARGETS && ${#process_locks_cutoffs[@]} == MAX_LOCK_TARGETS)); then
+		return 0
+	fi
+	printf 'lock authority must contain exactly %d target entries\n' "$MAX_LOCK_TARGETS" >&2
+	return "$failure"
+}
+
+# Finish every candidate before a late compile or header failure can leave a partial update.
+compile_all_locks() {
+	local mode="$1" root="$2" failure="$3" index target work
+	local -a work_dirs=() destinations=()
+	for index in "${!LOCK_TARGETS[@]}"; do
+		target="${LOCK_TARGETS[$index]}"
+		work="$tiny_trainer_lock_tmp/target-$index"
+		compile_target_lock "$root" "$target" "${process_locks_versions[$index]}" \
+			"$work" "${process_locks_cutoffs[$index]}" || return "$failure"
+		work_dirs+=("$work")
+		destinations+=("$root/$target/requirements.lock")
+	done
+	printf 'pip-audit==%s\n' "$PIP_AUDIT_VERSION" >"$tiny_trainer_lock_tmp/pip-audit.in" || return "$failure"
+	work="$tiny_trainer_lock_tmp/pip-audit"
+	compile_lock "$tiny_trainer_lock_tmp/pip-audit.in" "$AUDIT_PYTHON_VERSION" "$work" \
+		"$AUDIT_LOCK_EXCLUDE_NEWER" || return "$failure"
+	work_dirs+=("$work")
+	destinations+=("$root/scripts/ci/tiny-trainer-pip-audit.lock")
+
+	for work in "${work_dirs[@]}"; do
+		add_spdx_header "$work/requirements.lock" "$work/requirements.with-spdx.lock" || return "$failure"
+	done
+	for index in "${!work_dirs[@]}"; do
+		materialize_lock "$mode" "${work_dirs[$index]}/requirements.with-spdx.lock" \
+			"${destinations[$index]}" || return "$failure"
+	done
+	printf 'tiny trainer locks: %s (%d contexts)\n' "${mode#--}" "$MAX_LOCK_CONTEXTS" || return "$failure"
+}
+
+# Validate targets and Dockerfiles before running --check, --write, or --audit.
 process_locks() {
 	local mode="$1" root="$2" failure="$3" scope="$4"
-	local index target python_version cutoff work version name
-	local -a targets=("${LOCK_TARGETS[@]}")
-	local -a versions=()
 	if [[ -n "$scope" ]]; then
 		audit_locks "$root" "$scope" || return $?
 		printf 'tiny trainer locks: audit (%s and pip-audit)\n' "$scope" || return 3
 		return 0
 	fi
-	for target in "${targets[@]}"; do
-		version="$(extract_dockerfile_python_version "$root/$target/Dockerfile")" || return "$failure"
-		versions+=("$version")
-	done
-	local -a cutoffs=()
-	: "$GEMMA_LOCK_EXCLUDE_NEWER" "$LITERT_LOCK_EXCLUDE_NEWER" "$SIDECAR_LOCK_EXCLUDE_NEWER"
-	for name in "${LOCK_CUTOFF_NAMES[@]}"; do
-		cutoffs+=("${!name}")
-	done
-	if ((${#targets[@]} != MAX_LOCK_TARGETS || ${#versions[@]} != MAX_LOCK_TARGETS || ${#cutoffs[@]} != MAX_LOCK_TARGETS)); then
-		printf 'lock authority must contain exactly %d target entries\n' "$MAX_LOCK_TARGETS" >&2
-		return "$failure"
-	fi
+	collect_target_versions "$root" "$failure" || return "$failure"
+	validate_lock_authority "$failure" || return "$failure"
 	if [[ "$mode" == --audit ]]; then
 		audit_locks "$root" || return $?
 		printf 'tiny trainer locks: audit (%d contexts)\n' "$MAX_LOCK_CONTEXTS" || return 3
 		return 0
 	fi
-	for index in "${!targets[@]}"; do
-		target="${targets[$index]}"
-		python_version="${versions[$index]}"
-		cutoff="${cutoffs[$index]}"
-		work="$tiny_trainer_lock_tmp/target-$index"
-		compile_lock "$root/$target/requirements.in" "$python_version" "$work" "$cutoff"
-		materialize_lock "$mode" "$work/requirements.lock" \
-			"$root/$target/requirements.lock"
-	done
-	printf 'pip-audit==%s\n' "$PIP_AUDIT_VERSION" >"$tiny_trainer_lock_tmp/pip-audit.in"
-	work="$tiny_trainer_lock_tmp/pip-audit"
-	compile_lock "$tiny_trainer_lock_tmp/pip-audit.in" "$AUDIT_PYTHON_VERSION" "$work" \
-		"$AUDIT_LOCK_EXCLUDE_NEWER"
-	materialize_lock "$mode" "$work/requirements.lock" \
-		"$root/scripts/ci/tiny-trainer-pip-audit.lock"
-	printf 'tiny trainer locks: %s (%d contexts)\n' "${mode#--}" "$MAX_LOCK_CONTEXTS"
+	compile_all_locks "$mode" "$root" "$failure"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
