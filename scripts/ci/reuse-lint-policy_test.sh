@@ -44,19 +44,21 @@ fake="$suite_root/docker"
 cat >"$fake" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\n' "$*" >"${FAKE_LOG:?}"
+printf '%s\n' "$@" >"${FAKE_LOG:?}"
 printf 'call\n' >>"$FAKE_LOG.calls"
 if [[ "${FAKE_FAIL:-false}" == true ]]; then
 	printf 'synthetic REUSE failure\n' >&2
 	exit 9
 fi
-while [[ $# -gt 0 && "$1" != --mount ]]; do shift; done
-data="$(python3 - "$2" <<'PY'
+data="$(python3 - "$@" <<'PY'
 import csv
 import io
+import os
 import sys
+from itertools import zip_longest
 
-mount = sys.argv[1]
+args = sys.argv[1:]
+mount = args[args.index("--mount") + 1]
 fields = next(csv.reader([mount], strict=True))
 if (len(fields) != 4 or fields[0] != "type=bind" or not fields[1].startswith("src=")
 	or fields[2:] != ["dst=/data", "readonly"]):
@@ -66,6 +68,17 @@ encoded = io.StringIO()
 csv.writer(encoded, lineterminator="").writerow(fields)
 if encoded.getvalue() != mount:
 	raise SystemExit(f"incorrect mount quoting: {mount}")
+expected = [
+	"run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
+	"--security-opt", "no-new-privileges", "-u", f"{os.geteuid()}:{os.getegid()}",
+	"--tmpfs", "/tmp:rw,noexec,nosuid,size=32m", "--mount", encoded.getvalue(),
+	"-w", "/data",
+	"fsfe/reuse:6.2.0@sha256:85462a75c0f8efda09ddd190b92816b70e7662577c8427429e11e1b9f25a992e",
+	"lint",
+]
+for index, (want, got) in enumerate(zip_longest(expected, args)):
+	if want != got:
+		raise SystemExit(f"REUSE argument {index}: expected {want!r}, got {got!r}")
 print(fields[1][4:])
 PY
 )"
@@ -82,7 +95,19 @@ if [[ -n "${STAGE_PARENT:-}" ]]; then
 fi
 printf '%s\n' "$data" >"$FAKE_LOG.mount"
 if [[ "${CHECK_SOURCES:-false}" == true ]]; then
-	[[ -L "$data/src/dangling" && -f "$data/src/covered file.txt" && -f "$data/LICENSES/MIT.txt" ]]
+	# Bash 3.2 ignores set -e for a failed [[ ... ]] test.
+	if [[ ! -L "$data/src/dangling" || ! -f "$data/src/covered file.txt" || ! -f "$data/LICENSES/MIT.txt" ]]; then
+		printf 'missing staged source\n' >&2
+		exit 1
+	fi
+	if [[ -e "$data/nested" || -e "$data/submodule" ]]; then
+		printf 'skipped directory reached the staged copy\n' >&2
+		exit 1
+	fi
+	if [[ -n "${SWAP_PATH:-}" && ( ! -d "$data/swap" || -e "$data/swap/ignored.txt" ) ]]; then
+		printf 'expected staged directory without swap/ignored.txt\n' >&2
+		exit 1
+	fi
 	for file in "$data"/src/*.txt; do
 		if ! grep -Fq 'SPDX-License-''Identifier:' "$file"; then
 			printf 'missing licence: %s\n' "${file##*/}" >&2
@@ -108,16 +133,6 @@ check_direct() {
 }
 
 check_direct "$fixture"
-for required in \
-	'--network none' \
-	'--read-only' \
-	'fsfe/reuse:6.2.0@sha256:85462a75c0f8efda09ddd190b92816b70e7662577c8427429e11e1b9f25a992e' \
-	'lint'; do
-	if ! grep -Fq -- "$required" "$fake_log"; then
-		printf 'REUSE container contract lacks: %s\n' "$required" >&2
-		exit 1
-	fi
-done
 
 FAKE_FAIL=true expect_failure 9 'synthetic REUSE failure' "${lint[@]}" "$fixture"
 expect_failure 2 'usage:' "${lint[@]}"
@@ -126,11 +141,12 @@ expect_failure 2 'usage:' bash "$repo_root/scripts/ci/reuse-lint.sh" --unknown
 expect_failure 3 'nonexistent' "${lint[@]}" "$suite_root/nonexistent"
 DOCKER_BIN="$suite_root/no-docker" expect_failure 3 'Docker is required' "${lint[@]}" "$fixture"
 DOCKER_BIN="$suite_root" expect_failure 3 'Docker is required' "${lint[@]}" "$fixture"
+DOCKER_BIN="$fixture/REUSE.toml" expect_failure 3 'Docker is required' "${lint[@]}" "$fixture"
 
 scratch="$suite_root/scratch"
 mkdir -p "$scratch/scripts/ci" "$scratch/tools"
 cp "$repo_root/scripts/ci/reuse-lint.sh" "$scratch/scripts/ci/"
-expect_failure 3 'tool-versions.env' bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+expect_failure 3 "REUSE lint cannot read $scratch/tools/tool-versions.env" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 for pin in REUSE_VERSION REUSE_IMAGE_DIGEST; do
 	printf 'REUSE_VERSION=test\nREUSE_IMAGE_DIGEST=test\n%s=\n' "$pin" >"$scratch/tools/tool-versions.env"
 	expect_failure 3 'image version and digest' bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
@@ -170,6 +186,19 @@ ln -s absent "$primary/src/dangling"
 git -C "$primary" add .
 git -C "$primary" -c user.name=policy -c user.email=policy@example.invalid commit -q -m fixture
 git -C "$primary" worktree add -q --detach "$linked"
+
+cp "$repo_root/tools/tool-versions.env" "$scratch/tools/"
+cat >>"$scratch/tools/tool-versions.env" <<'EOF'
+# Fail one list write before later successful writes can mask its status.
+printf() {
+	if [[ "${2:-}" == REUSE.toml ]]; then return 7; fi
+	builtin printf "$@"
+}
+EOF
+expect_failure 3 'failed to list' bash "$scratch/scripts/ci/reuse-lint.sh" --root "$linked"
+bad_root="$suite_root/"$'bad\nroot'
+mv "$scratch" "$bad_root"
+expect_failure 3 'line break' bash "$bad_root/scripts/ci/reuse-lint.sh" --root "$fixture"
 
 export CHECK_SOURCES=true
 printf 'unlicensed\n' >"$linked/src/ignored.txt"
@@ -233,9 +262,15 @@ rm "$suite_root/bin/id"
 # A conflicted file has several index entries; bsdtar refuses a hard-linked file named twice.
 cat >"$suite_root/bin/tar" <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
 if [[ "$1" == -cf ]]; then
 	last="${*: -1}"
-	if [[ -n "$(tr '\0\n' '\n ' <"$last" | sort | uniq -d)" ]]; then exit 1; fi
+	duplicates="$(tr '\0\n' '\n ' <"$last" | sort | uniq -d)"
+	if [[ -n "$duplicates" ]]; then exit 1; fi
+	# A listed file can become a directory before tar reads it.
+	rm "$SWAP_PATH"
+	mkdir "$SWAP_PATH"
+	: >"$SWAP_PATH/ignored.txt"
 fi
 exec "$REAL_TAR" "$@"
 EOF
@@ -243,7 +278,8 @@ chmod +x "$suite_root/bin/tar"
 blob="$(git -C "$linked" rev-parse 'HEAD:src/covered file.txt')"
 git -C "$linked" rm -q --cached 'src/covered file.txt'
 printf '100644 %s %s\tsrc/covered file.txt\n' "$blob" 2 "$blob" 3 | git -C "$linked" update-index --index-info
-REAL_TAR="$(command -v tar)" PATH="$suite_root/bin:$PATH" "${lint[@]}" "$linked"
+: >"$linked/swap"
+SWAP_PATH="$linked/swap" REAL_TAR="$(command -v tar)" PATH="$suite_root/bin:$PATH" "${lint[@]}" "$linked"
 
 printf '#!/usr/bin/env bash\nexit 1\n' >"$suite_root/bin/tar"
 chmod +x "$suite_root/bin/tar"
@@ -264,6 +300,25 @@ REAL_GIT="$(command -v git)" PATH="$suite_root/bin:$PATH" \
 REAL_GIT=false PATH="$suite_root/bin:$PATH" \
 	expect_failure 3 'failed to read the Git worktree' "${lint[@]}" "$linked"
 
+# Only the two Git directory entries should warn, even with a deleted file and an in-tree stage.
+git init -q "$linked/nested"
+: >"$linked/nested/child"
+head="$(git -C "$linked" rev-parse HEAD)"
+git -C "$linked" update-index --add --cacheinfo "160000,$head,submodule"
+mkdir "$linked/submodule"
+: >"$linked/submodule/child"
+TMPDIR="$linked" "${lint[@]}" "$linked" 2>"$suite_root/skips" || {
+	cat "$suite_root/skips" >&2
+	exit 1
+}
+sort "$suite_root/skips" >"$suite_root/sorted"
+diff -u - "$suite_root/sorted" <<'EOF'
+REUSE lint skipped directory: nested
+REUSE lint skipped directory: submodule
+EOF
+rm "$linked/src/dangling"
+expect_failure 1 'missing staged source' "${lint[@]}" "$linked"
+
 # Keep the required metadata on disk while leaving the Git file list empty.
 empty="$suite_root/empty tree"
 git -C "$primary" worktree add -q --detach "$empty"
@@ -275,7 +330,7 @@ TMPDIR="$empty" expect_failure 3 'no files to scan' "${lint[@]}" "$empty"
 # A checkout with its own .git folder is mounted as it is: a runner's container engine may not see TMPDIR.
 check_direct "$primary"
 
-if [[ "$(wc -l <"$fake_log.calls")" -ne 16 ]]; then
+if [[ "$(wc -l <"$fake_log.calls")" -ne 18 ]]; then
 	printf 'expected one container call per scan and none on setup errors\n' >&2
 	exit 1
 fi

@@ -36,8 +36,14 @@ elif [[ $# -ne 0 ]]; then
 fi
 readonly repo_root scan_root
 
+# Bash 3.2 can exit under set -e before a failed dot command reaches its guard.
+versions="$repo_root/tools/tool-versions.env"
+if [[ ! -f "$versions" || ! -r "$versions" ]]; then
+	printf 'REUSE lint cannot read %s\n' "$versions" >&2
+	exit 3
+fi
 # shellcheck source=/dev/null
-. "$repo_root/tools/tool-versions.env" || exit 3
+. "$versions" || exit 3
 if [[ -z "${REUSE_VERSION:-}" || -z "${REUSE_IMAGE_DIGEST:-}" ]]; then
 	printf 'REUSE lint requires an image version and digest\n' >&2
 	exit 3
@@ -74,6 +80,8 @@ if [[ -f "$scan_root/.git" ]]; then
 			fi
 			if [[ -L "$scan_root/$path" || -f "$scan_root/$path" ]]; then
 				printf '%s\0' "$path" || exit 3
+			elif [[ -d "$scan_root/$path" ]]; then
+				printf 'REUSE lint skipped directory: %q\n' "${path%/}" >&2
 			fi
 		done >"$stage/files"; then
 		printf 'REUSE lint failed to list files in %s\n' "$scan_root" >&2
