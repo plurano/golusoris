@@ -25,7 +25,7 @@ check_actionlint() {
 		return 1
 	fi
 	local actual_actionlint_version
-	actual_actionlint_version="$("$actionlint_bin" -version | awk 'NR == 1 { print $1; exit }')"
+	actual_actionlint_version="$("$actionlint_bin" -version | awk 'NR == 1 { print $1; exit }')" || return
 	if [[ "$actual_actionlint_version" != "$ACTIONLINT_VERSION" ]]; then
 		printf 'actionlint version is %s, want %s\n' \
 			"${actual_actionlint_version:-unknown}" "$ACTIONLINT_VERSION" >&2
@@ -42,7 +42,7 @@ check_shellcheck() {
 		return 1
 	fi
 	local actual_shellcheck_version
-	actual_shellcheck_version="$("$shellcheck_bin" --version | awk '$1 == "version:" { print $2; exit }')"
+	actual_shellcheck_version="$("$shellcheck_bin" --version | awk '$1 == "version:" { print $2; exit }')" || return
 	if [[ "$actual_shellcheck_version" != "$SHELLCHECK_VERSION" ]]; then
 		printf 'actionlint ShellCheck version is %s, want %s\n' \
 			"${actual_shellcheck_version:-unknown}" "$SHELLCHECK_VERSION" >&2
@@ -76,8 +76,12 @@ require_actionlint() {
 		return 1
 	fi
 
+	# A conditional source would suppress errexit inside the pin file.
+	local pin_status
 	# shellcheck source=/dev/null
-	. "$tree_root/tools/tool-versions.env" || return
+	. "$tree_root/tools/tool-versions.env"
+	pin_status=$?
+	((pin_status == 0)) || return "$pin_status"
 	actionlint_bin="$(locate_tool "${ACTIONLINT_BIN:-}" actionlint)"
 	check_actionlint "$actionlint_bin" || return
 	shellcheck_bin="$(locate_tool "${SHELLCHECK_BIN:-}" shellcheck)"
