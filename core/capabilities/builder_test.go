@@ -385,6 +385,12 @@ func TestBuilderSelectExpandsRequirements(t *testing.T) {
 			[]string{"a", "b", "c", "d"},
 		},
 		{
+			"provider by its second capability",
+			entry("a", "a.cap, x.cap", "") + entry("b", "b.cap", "x.cap"),
+			[]string{"b"},
+			[]string{"a", "b"},
+		},
+		{
 			"every provider of a required key",
 			entry("a", "x.cap", "") + entry("b", "x.cap", "") + entry("c", "c.cap", "x.cap"),
 			[]string{"c"},

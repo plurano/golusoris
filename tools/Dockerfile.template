@@ -2,7 +2,7 @@
 # Apps copy + adjust the `cmd` path. For media-heavy apps see Dockerfile.media.template.
 
 # ---- Build stage ----
-FROM cgr.dev/chainguard/go:latest@sha256:2ba57c427ac6635ac4f47ac546fd8d9277432bec159a93adce288a594b16269b AS builder
+FROM cgr.dev/chainguard/go:latest@sha256:79e9738562ed42f59da25f5353e589704aa09c28388a3d24a3e671436d45ce8e AS builder
 
 WORKDIR /src
 
