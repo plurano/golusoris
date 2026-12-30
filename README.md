@@ -576,7 +576,7 @@ golusoris is Go, the programming language, plus lusoris, the name of the maintai
 Automated build, lint, security and test gates check pull requests, and the full set runs on every push to `main`. Read [docs/principles.md](docs/principles.md) for the coding standards and [AGENTS.md](AGENTS.md) for the repository rules and local verification commands.
 
 <!-- praetor:readme-governance:start -->
-![HISS Adopted][praetor-hiss-badge]
+[![HISS Adopted][praetor-hiss-badge]][praetor-hiss-agents]
 [![Documentation Governance][praetor-docs-badge]][praetor-docs-runs]
 
 Praetor manages this repository's declared governance policy. This managed
@@ -598,6 +598,7 @@ private scratch-link policy.
 0 recorded infractions; audit forbids growth.
 
 [praetor-hiss-badge]: https://img.shields.io/badge/Standards-HISS%20Adopted-blue
+[praetor-hiss-agents]: https://github.com/plurano/golusoris/blob/HEAD/AGENTS.md
 [praetor-docs-badge]: https://github.com/plurano/golusoris/actions/workflows/praetor-docs.yml/badge.svg
 [praetor-docs-runs]: https://github.com/plurano/golusoris/actions/workflows/praetor-docs.yml
 <!-- praetor:readme-governance:end -->
