@@ -511,36 +511,103 @@ def test_trainer_frontend_pins(paths: tuple[str, ...]) -> bool:
     return True
 
 
-def tiny_uv_install_valid(content: str) -> bool:
-    """Accept one RUN per image: the locked uv install followed by known setup commands."""
+TINY_LOCKED_INSTALL = re.escape(
+    "RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv "
+    "python -m venv --without-pip /opt/venv && "
+    "UV_HTTP_RETRIES=5 UV_HTTP_TIMEOUT=60 UV_PYTHON_DOWNLOADS=never "
+    "uv pip install --python /opt/venv/bin/python --no-cache "
+    "--require-hashes --link-mode copy --compile-bytecode -r /tmp/requirements.lock"
+)
+TINY_SETUP_COMMAND = (
+    r"(?:/usr/local/bin/python -m pip uninstall --yes pip setuptools wheel"
+    r"|(?:rm|groupadd|useradd|mkdir|chown) [\w./: -]+)"
+)
+# Each entry is one instruction in file order with the least and most times it may occur.
+TINY_DOCKERFILE_SHAPES = (
+    (r'ARG PYTHON_IMAGE="python:[\w.-]+@sha256:[a-f0-9]{64}"', 1, 1),
+    (r"FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+@sha256:[a-f0-9]{64} AS uv", 1, 1),
+    (r"FROM \$\{PYTHON_IMAGE\}", 1, 1),
+    (r'ARG VCS_REF="unknown"', 1, 1),
+    (r"LABEL .+", 1, 1),
+    (r"ENV(?: (?:HOME|PATH|PYTHONDONTWRITEBYTECODE|PYTHONPATH|PYTHONUNBUFFERED)=\S+)+", 1, 1),
+    (r"COPY requirements\.lock /tmp/requirements\.lock", 1, 1),
+    (rf"{TINY_LOCKED_INSTALL}(?: && {TINY_SETUP_COMMAND})+", 1, 1),
+    (r"COPY (?:--from=common )?(?:\w+\.py )+/opt/golusoris/[\w/]+/", 1, 9),
+    (r"USER 65532:65532", 1, 1),
+    (r"WORKDIR [\w/]+", 1, 1),
+    (r"EXPOSE \d+", 0, 1),
+    (r'ENTRYPOINT \["python", "-m", "[\w.]+"\]', 1, 1),
+)
+
+
+def tiny_dockerfile_problem(content: str) -> str:
+    """Return the first instruction outside the ordered allow-list, or an empty string."""
+    if re.search(r"(?im)^\s*#\s*escape\s*=", content):
+        return "# escape directive"
     source = "\n".join(line for line in content.splitlines() if not line.lstrip().startswith("#"))
     lines = [" ".join(line.split()) for line in source.replace("\\\n", " ").splitlines()]
     lines = [line for line in lines if line]
-    known = {"ARG", "FROM", "LABEL", "ENV", "COPY", "RUN", "USER", "WORKDIR", "EXPOSE", "ENTRYPOINT"}
-    # Refusing unknown instructions also refuses ADD, ONBUILD and heredoc bodies.
-    if any(line.split()[0] not in known for line in lines):
-        return False
-    stages = [line for line in lines if line.startswith("FROM ")]
-    uv_stage = r"FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+@sha256:[a-f0-9]{64} AS uv"
-    if len(stages) != 2 or not re.fullmatch(uv_stage, stages[0]) or stages[1] != "FROM ${PYTHON_IMAGE}":
-        return False
-    if any(re.match(r"(?:ENV|ARG) (?:.* )?(?:UV|PIP)_|COPY .*--from=(?!common )", line) for line in lines):
-        return False
-    runs = [line for line in lines if line.startswith("RUN ")]
-    install = (
-        "RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv "
-        "python -m venv --without-pip /opt/venv && "
-        "UV_HTTP_RETRIES=5 UV_HTTP_TIMEOUT=60 UV_PYTHON_DOWNLOADS=never "
-        "uv pip install --python /opt/venv/bin/python --no-cache "
-        "--require-hashes --link-mode copy --compile-bytecode -r /tmp/requirements.lock && "
-    )
-    if len(runs) != 1 or not runs[0].startswith(install):
-        return False
-    setup = (
-        r"/usr/local/bin/python -m pip uninstall --yes pip setuptools wheel"
-        r"|(?:rm|groupadd|useradd|mkdir|chown) [\w./: -]+"
-    )
-    return all(re.fullmatch(setup, command) for command in runs[0][len(install) :].split(" && "))
+    for shape, least, most in TINY_DOCKERFILE_SHAPES:
+        taken = 0
+        while taken < most and lines and re.fullmatch(shape, lines[0]):
+            lines.pop(0)
+            taken += 1
+        if taken < least:
+            return lines[0] if lines else f"end of file, expected {shape}"
+    return lines[0] if lines else ""
+
+
+def tiny_dockerfile_mutations(content: str) -> dict[str, str]:
+    """Return broken variants of a valid tiny image Dockerfile, keyed by what is wrong."""
+    lock = "COPY requirements.lock /tmp/requirements.lock"
+    replaced = {
+        f"install in place of {found[0].split()[0]} at {found.start()}": content[: found.start()]
+        + "RUN pip install extra"
+        + content[found.end() :]
+        for found in re.finditer(r"(?m)^[A-Z]+ (?:.*\\\n)*.*$", content)
+    }
+    return replaced | {
+        "plain pip": content.replace("uv pip install", "python -m pip install"),
+        "extra pip": content + "\nRUN pip install extra\n",
+        "exec pip": content + '\nRUN ["python", "-m", "pip", "install", "extra"]\n',
+        "pip option": content + "\nRUN python -m pip --no-cache-dir install extra\n",
+        "uv sync": content + "\nRUN uv pip sync --python /opt/venv/bin/python /tmp/x\n",
+        "uv tool": content + "\nRUN uv tool install extra\n",
+        "lowercase run": content + "\nrun pip install extra\n",
+        "heredoc": content + "\nRUN <<EOF\npip install extra\nEOF\n",
+        "comment in run": content + "\nRUN true \\\n# note\n && pip install extra\n",
+        "same run": content.replace("&& rm /tmp", "&& pip install extra && rm /tmp"),
+        "same run, other joiner": content.replace("&& rm /tmp", "&& rm /tmp/x; pip install extra && rm /tmp"),
+        "kept uv": content + "\nCOPY --from=uv /uv /usr/local/bin/uv\n",
+        "uv setting": content.replace("ENV HOME=", "ENV UV_NO_VERIFY_HASHES=1 HOME="),
+        "third stage": content + "\nFROM ${PYTHON_IMAGE}\n",
+        "no digest": re.sub(r"@sha256:[a-f0-9]{64} AS uv", " AS uv", content),
+        "no mount": content.replace("--mount=from=uv", "--mount=from=other"),
+        "seed pip": content.replace("--without-pip", ""),
+        "wrong interpreter": content.replace("--python /opt/venv/bin/python", "--python python"),
+        "cache": content.replace("--no-cache", ""),
+        "no hashes": content.replace("--require-hashes", ""),
+        "link mode": content.replace("--link-mode copy", "--link-mode symlink"),
+        "no bytecode": content.replace("--compile-bytecode", ""),
+        "wrong lock": content.replace("-r /tmp/requirements.lock", "-r /tmp/other.lock"),
+        "no retries": content.replace("UV_HTTP_RETRIES=5", ""),
+        "no timeout": content.replace("UV_HTTP_TIMEOUT=60", ""),
+        "Python download": content.replace("UV_PYTHON_DOWNLOADS=never", ""),
+        "other lock": content.replace("COPY requirements.lock", "COPY extra.lock"),
+        "unlocked input": content.replace("COPY requirements.lock", "COPY requirements.in"),
+        "second lock": content.replace(lock, lock + "\nCOPY extra.lock /tmp/requirements.lock"),
+        "no lock": content.replace(lock + "\n", ""),
+        "copied packages": content.replace("\nUSER ", "\nCOPY vendor/ /opt/venv/lib/\nUSER "),
+        "copied common packages": content.replace("\nUSER ", "\nCOPY --from=common v/ /opt/venv/lib/\nUSER "),
+        "path escape": content.replace("\nUSER ", "\nCOPY a.py /opt/golusoris/../venv/\nUSER "),
+        "install at start": re.sub(r"ENTRYPOINT .*", 'ENTRYPOINT ["sh", "-c", "pip install extra"]', content),
+        "command": content + '\nCMD ["pip", "install", "extra"]\n',
+        "shell": content.replace("\nCOPY requirements", '\nSHELL ["/tmp/sh", "-c"]\nCOPY requirements'),
+        "base without digest": re.sub(r"(ARG PYTHON_IMAGE=.*)@sha256:[a-f0-9]{64}", r"\1", content),
+        "other base": content.replace('PYTHON_IMAGE="python:', 'PYTHON_IMAGE="example.org/python:'),
+        "quoted uv setting": content.replace("ENV HOME=", 'ENV "UV_INDEX_URL"=https://example.org HOME='),
+        "escape directive": "# escape=`\n" + content,
+    }
 
 
 def test_tiny_uv_installs(config: dict[str, object]) -> bool:
@@ -553,39 +620,11 @@ def test_tiny_uv_installs(config: dict[str, object]) -> bool:
         return False
     for relative in TINY_DOCKERFILES:
         content = (ROOT / relative).read_text(encoding="utf-8")
-        if not tiny_uv_install_valid(content):
-            print(f"{relative}: expected digest-pinned uv and one retrying hash-locked install", file=sys.stderr)
+        if problem := tiny_dockerfile_problem(content):
+            print(f"{relative}: not in the allowed Dockerfile form: {problem}", file=sys.stderr)
             return False
-        mutations = {
-            "plain pip": content.replace("uv pip install", "python -m pip install"),
-            "extra pip": content + "\nRUN pip install extra\n",
-            "exec pip": content + '\nRUN ["python", "-m", "pip", "install", "extra"]\n',
-            "pip option": content + "\nRUN python -m pip --no-cache-dir install extra\n",
-            "uv sync": content + "\nRUN uv pip sync --python /opt/venv/bin/python /tmp/x\n",
-            "uv tool": content + "\nRUN uv tool install extra\n",
-            "lowercase run": content + "\nrun pip install extra\n",
-            "heredoc": content + "\nRUN <<EOF\npip install extra\nEOF\n",
-            "comment in run": content + "\nRUN true \\\n# note\n && pip install extra\n",
-            "same run": content.replace("&& rm /tmp", "&& pip install extra && rm /tmp"),
-            "same run, other joiner": content.replace("&& rm /tmp", "&& rm /tmp/x; pip install extra && rm /tmp"),
-            "kept uv": content + "\nCOPY --from=uv /uv /usr/local/bin/uv\n",
-            "uv setting": content.replace("ENV HOME=", "ENV UV_NO_VERIFY_HASHES=1 HOME="),
-            "third stage": content + "\nFROM ${PYTHON_IMAGE}\n",
-            "no digest": re.sub(r"@sha256:[a-f0-9]{64} AS uv", " AS uv", content),
-            "no mount": content.replace("--mount=from=uv", "--mount=from=other"),
-            "seed pip": content.replace("--without-pip", ""),
-            "wrong interpreter": content.replace("--python /opt/venv/bin/python", "--python python"),
-            "cache": content.replace("--no-cache", ""),
-            "no hashes": content.replace("--require-hashes", ""),
-            "link mode": content.replace("--link-mode copy", "--link-mode symlink"),
-            "no bytecode": content.replace("--compile-bytecode", ""),
-            "wrong lock": content.replace("-r /tmp/requirements.lock", "-r /tmp/other.lock"),
-            "no retries": content.replace("UV_HTTP_RETRIES=5", ""),
-            "no timeout": content.replace("UV_HTTP_TIMEOUT=60", ""),
-            "Python download": content.replace("UV_PYTHON_DOWNLOADS=never", ""),
-        }
-        for name, mutated in mutations.items():
-            if mutated == content or tiny_uv_install_valid(mutated):
+        for name, mutated in tiny_dockerfile_mutations(content).items():
+            if mutated == content or not tiny_dockerfile_problem(mutated):
                 print(f"{relative}: accepted uv negative control {name}", file=sys.stderr)
                 return False
     return True
