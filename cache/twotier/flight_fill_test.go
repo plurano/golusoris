@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -18,9 +19,6 @@ import (
 
 // flightFillSignalTimeout bounds setup and teardown waits so a broken gate fails fast instead of hanging.
 const flightFillSignalTimeout = 5 * time.Second
-
-// flightFillRedWindow bounds how long the red proof waits for Get B before opening Get A's decode gate.
-const flightFillRedWindow = 2 * time.Second
 
 var (
 	decodeGateSeq        atomic.Int64
@@ -92,13 +90,16 @@ type asyncGetResult[V any] struct {
 	err   error
 }
 
-// startAsyncGet launches view.Get in a background goroutine and reports its outcome on a buffered channel.
+// startAsyncGet waits for the goroutine to reach Get so synctest.Wait cannot mistake a startup delay for a blocked Get.
 func startAsyncGet[V any](ctx context.Context, view *Typed[V], key string, loader Loader[V]) <-chan asyncGetResult[V] {
+	started := make(chan struct{})
 	done := make(chan asyncGetResult[V], 1)
 	go func() {
+		close(started)
 		value, err := view.Get(ctx, key, loader)
 		done <- asyncGetResult[V]{value: value, err: err}
 	}()
+	<-started
 	return done
 }
 
@@ -125,34 +126,23 @@ func awaitAsyncGet[V any](t *testing.T, done <-chan asyncGetResult[V], label str
 	}
 }
 
-// waitLoaderOrReturn waits up to flightFillRedWindow for Get B to invoke its loader or return early before opening Get A's gate.
-func waitLoaderOrReturn[V any](loaderCalled <-chan struct{}, done <-chan asyncGetResult[V]) (asyncGetResult[V], bool) {
-	select {
-	case <-loaderCalled:
-		var zero asyncGetResult[V]
-		return zero, false
-	case out := <-done:
-		return out, true
-	case <-time.After(flightFillRedWindow):
-		var zero asyncGetResult[V]
-		return zero, false
-	}
-}
-
-// TestFlightFill_NoSecondLoadAfterFlightEnds proves L1 is filled inside the flight before waiters are released:
-// Get B joins during the flight (or hits L1 if scheduled after release; the 2s window only bounds the red proof),
-// and Get C starting after the flight ends is served from L1 instead of missing into L2 or the loader.
+// TestFlightFill_NoSecondLoadAfterFlightEnds verifies that the flight fills L1 before releasing waiters.
 func TestFlightFill_NoSecondLoadAfterFlightEnds(t *testing.T) {
 	t.Parallel()
 	for mode, build := range typedViewModes() {
 		t.Run(mode, func(subtest *testing.T) {
 			subtest.Parallel()
-			runFlightFillNoSecondLoad(subtest, build(subtest))
+			synctest.Test(subtest, func(bubble *testing.T) {
+				tt := build(bubble)
+				// The expiry worker of L1 outlives the test, and synctest refuses to end a bubble with a live goroutine.
+				bubble.Cleanup(func() { require.True(bubble, tt.l1.StopAllGoroutines()) })
+				runFlightFillNoSecondLoad(bubble, tt)
+			})
 		})
 	}
 }
 
-// runFlightFillNoSecondLoad parks Get A in its first JSON decode so Get B joins during the flight, then checks Get C after the flight is served from L1.
+// runFlightFillNoSecondLoad checks that Get B shares Get A's flight and Get C hits L1 after the flight ends.
 func runFlightFillNoSecondLoad(t *testing.T, tt *TwoTier) {
 	t.Helper()
 	ctx := t.Context()
@@ -166,21 +156,17 @@ func runFlightFillNoSecondLoad(t *testing.T, tt *TwoTier) {
 	awaitFlightFillSignal(t, gate.entered, "cache/twotier: Get A never entered first decode")
 
 	var bLoads atomic.Int32
-	bLoaderCalled := make(chan struct{}, 1)
 	doneB := startAsyncGet(ctx, view, "k", func(context.Context) (gatedDecodeValue, error) {
-		if bLoads.Add(1) == 1 {
-			bLoaderCalled <- struct{}{}
-		}
+		bLoads.Add(1)
 		return gatedDecodeValue{}, errUnexpectedLoad
 	})
 
-	outB, bReturned := waitLoaderOrReturn(bLoaderCalled, doneB)
+	// Keep Get A in its first decode until Get B is blocked on the flight or has returned.
+	synctest.Wait()
 	openGate()
 
 	outA := awaitAsyncGet(t, doneA, "Get A")
-	if !bReturned {
-		outB = awaitAsyncGet(t, doneB, "Get B")
-	}
+	outB := awaitAsyncGet(t, doneB, "Get B")
 
 	require.Zero(t, bLoads.Load(), "Get B must not run its loader")
 	require.NoError(t, outA.err)
