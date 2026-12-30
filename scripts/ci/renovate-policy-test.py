@@ -1457,12 +1457,22 @@ def test_core_indirect_rule(config: dict[str, object], core_gomod: str) -> bool:
 PRESET = "github>plurano/horistes"
 # The preset holds minimumReleaseAge "3 days" and switches github-runner proposals off.
 MINIMUM_RELEASE_AGE = "3 days"
+ENGINE_RULE_DESCRIPTION = "praetor-managed engine: updates arrive in one coordinated adoption pull request"
 
 
 def extends_preset(config: dict[str, object]) -> bool:
     """Require the family preset in extends."""
     extends = config.get("extends")
     return isinstance(extends, list) and PRESET in extends
+
+
+def disabled_engine_age(rule: dict[str, object]) -> bool:
+    """Allow the linter-required age only on the disabled adoption rule."""
+    return (
+        rule.get("enabled") is False
+        and rule.get("description") == ENGINE_RULE_DESCRIPTION
+        and rule.get("minimumReleaseAge") == "7 days"
+    )
 
 
 def minimum_age_valid(config: dict[str, object]) -> bool:
@@ -1476,7 +1486,11 @@ def minimum_age_valid(config: dict[str, object]) -> bool:
     rules = config.get("packageRules")
     if not isinstance(rules, list):
         return False
-    return not any(isinstance(rule, dict) and "minimumReleaseAge" in rule for rule in rules)
+    return all(
+        disabled_engine_age(rule)
+        for rule in rules
+        if isinstance(rule, dict) and "minimumReleaseAge" in rule
+    )
 
 
 def without_preset(config: dict[str, object]) -> dict[str, object]:
@@ -1494,12 +1508,24 @@ def minimum_age_mutants(config: dict[str, object]) -> dict[str, dict[str, object
     unfiltered["internalChecksFilter"] = "none"
     overridden = json.loads(json.dumps(config))
     overridden["packageRules"].append({"matchManagers": ["gomod"], "minimumReleaseAge": "0 days"})
-    return {
+    engine = {"description": ENGINE_RULE_DESCRIPTION, "minimumReleaseAge": "7 days"}
+    disabled = {**engine, "enabled": False}
+    variants = {
+        "engine rule enabled": {**engine, "enabled": True},
+        "engine rule missing enabled": engine,
+        "engine rule with numeric enabled": {**engine, "enabled": 0},
+        "engine age changed": {**disabled, "minimumReleaseAge": "0 days"},
+        "other disabled rule": {**disabled, "description": ENGINE_RULE_DESCRIPTION + " extra"},
+    }
+    mutants = {
         "preset removed": without_preset(config),
         "age shortened": shortened,
         "pending versions not filtered": unfiltered,
         "package rule overrides the age": overridden,
     }
+    for label, rule in variants.items():
+        mutants[label] = {**config, "packageRules": [*config["packageRules"], rule]}
+    return mutants
 
 
 def test_minimum_age(config: dict[str, object]) -> bool:
@@ -1507,15 +1533,16 @@ def test_minimum_age(config: dict[str, object]) -> bool:
     if not minimum_age_valid(config):
         print(
             f"renovate.json must extend {PRESET} (3-day release age), keep the strict filter "
-            "and override the age nowhere",
+            "and allow a package age only on the disabled 7-day engine rule",
             file=sys.stderr,
         )
         return False
-    for label, mutated in minimum_age_mutants(config).items():
-        if minimum_age_valid(mutated):
-            print(f"minimum release age negative control was accepted: {label}", file=sys.stderr)
-            return False
-    return True
+    accepted = [
+        label for label, mutated in minimum_age_mutants(config).items() if minimum_age_valid(mutated)
+    ]
+    for label in accepted:
+        print(f"minimum release age negative control was accepted: {label}", file=sys.stderr)
+    return not accepted
 
 
 def runner_rules_off(config: dict[str, object]) -> bool:
