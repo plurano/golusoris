@@ -98,16 +98,21 @@ require_literal() {
 	done
 }
 
+# Stop at any following step, including an unnamed run or uses entry.
+policy_step_block() {
+	awk -v marker="      - name: $2" '
+		$0 == marker { active = 1; next }
+		active && /^      -[[:space:]]/ { exit }
+		active { print }
+	' "$1"
+}
+
 # Unconditional step guard so validation and signing cannot be skipped on new or resumed runs.
 require_unconditional_step() {
 	local path="$1"
 	local step="$2"
 	local block
-	block="$(awk -v marker="      - name: $step" '
-		$0 == marker { active = 1; next }
-		active && /^      -[[:space:]]/ { exit }
-		active { print }
-	' "$path")"
+	block="$(policy_step_block "$path" "$step")" || return 1
 	if [[ -z "$block" ]] || grep -Eq '^        (if|continue-on-error)[[:space:]]*:' <<<"$block"; then
 		printf '%s must run %s on new and resumed publication\n' "$path" "$step" >&2
 		return 1

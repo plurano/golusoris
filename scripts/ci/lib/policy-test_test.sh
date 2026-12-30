@@ -160,7 +160,7 @@ for check in check_publish_policy check_publish_literals check_publish_release p
 	expect_failure_matching 'expected a workflow file' "$check" ''
 done
 expect_failure_matching 'expected a call log' check_attestation_calls ''
-expect_failure_matching 'expected a verifier' check_attestation_mutations ''
+expect_failure_matching 'expected a verifier' mutate_attestation ''
 expect_failure_matching 'expected a deprecated command' check_publish_exclusions "$steps" ''
 expect_failure_matching 'expected a nonempty workflow' check_publish_exclusions /dev/null deprecated
 expect_failure_matching 'expected a nonempty workflow' check_publish_exclusions "$suite_root" deprecated
@@ -176,5 +176,7 @@ printf '%s\n' '      - name: First' '        run: verify' \
 	'      - name: Last' '        continue-on-error: true' '        run: report' >"$steps"
 require_unconditional_step "$steps" First
 expect_failure_msg 'must run Last on new and resumed publication' require_unconditional_step "$steps" Last
+
+expect_failure_msg 'must run Missing on new and resumed publication' require_unconditional_step "$steps" Missing
 
 printf 'policy-test library tests passed\n'

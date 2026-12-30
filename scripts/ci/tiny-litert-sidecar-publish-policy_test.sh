@@ -19,7 +19,7 @@ policy_suite_init "tiny-litert-sidecar-publish-policy"
 check_smoke_skips_build() {
 	local path="$1"
 	local candidate_step
-	if ! { candidate_step="$(grep -A 10 'name: Smoke exact publish candidate' "$path")" && grep -Fq 'SIDECAR_SKIP_BUILD: '"'1'" <<<"$candidate_step"; }; then
+	if ! { candidate_step="$(grep -A 10 "name: $smoke_step" "$path")" && grep -Fq 'SIDECAR_SKIP_BUILD: '"'1'" <<<"$candidate_step"; }; then
 		printf '%s must set SIDECAR_SKIP_BUILD=1 when smoking publish candidate\n' "$path" >&2
 		return 1
 	fi
@@ -41,31 +41,14 @@ check_contracts_pillow() {
 # Refuse a sidecar workflow that drops, reorders or conditions an audit, verification or signing step.
 check_workflow() {
 	local path="$1"
-	check_publish_literals "$path" || return 1
-	check_publish_release "$path" tiny-litert-sidecar-publish \
-		TINY_LITERT_SIDECAR_PUBLISH_ENABLED tiny-litert-sidecar- || return 1
-	check_publish_exclusions "$path" 'cosign attach sbom' || return 1
-	check_publish_job_shape "$path" || return 1
+	check_publish_workflow "$path" || return 1
 	check_contracts_pillow "$path" || return 1
-	check_smoke_skips_build "$path" || return 1
-	check_manifest_identity "$path" 'tiny-litert-sidecar-image.yml tiny-litert-sidecar-'
+	check_smoke_skips_build "$path"
 }
 
-workflow="$repo_root/.github/workflows/tiny-litert-sidecar-image.yml"
-image="ghcr.io/plurano/tiny-litert-sidecar@sha256:$(printf 'a%.0s' {1..64})"
-source_sha="$(printf 'b%.0s' {1..40})"
-source_ref='refs/tags/tiny-litert-sidecar-v1.2.3'
-call_log="$suite_root/calls"
-check_publish_policy "$workflow" "$image" "$source_sha" "$source_ref" tiny-litert-sidecar-image.yml tiny-litert-sidecar-
-
-expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
-	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" plurano/golusoris "$source_sha" refs/tags/tiny-trainers-v1.2.3 \
-	tiny-litert-sidecar-image.yml tiny-litert-sidecar-
-expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
-	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" plurano/golusoris "$source_sha" "$source_ref" \
-	tiny-litert-sidecar-image.yml untrusted-prefix-
+publish_fixture tiny-litert-sidecar-image.yml tiny-litert-sidecar- \
+	tiny-litert-sidecar-publish TINY_LITERT_SIDECAR_PUBLISH_ENABLED tiny-litert-sidecar refs/tags/tiny-trainers-v1.2.3
+run_publish_suite
 
 # Planted negatives on mutated workflow copies
 without_pillow="$suite_root/without-pillow.yml"
@@ -82,15 +65,9 @@ for key in 'if: false' 'continue-on-error: true'; do
 	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
 done
 
-conditional_sign="$suite_root/conditional-sign.yml"
-awk '{ print } /name: Sign image digest/ { print "        if: always()" }' "$workflow" >"$conditional_sign"
-expect_failure check_workflow "$conditional_sign"
-
-check_publish_mutations "$workflow"
-
-without_smoke="$suite_root/without-smoke.yml"
-awk '/name: Smoke exact publish candidate/ { skip = NR + 4 } NR > skip' "$workflow" >"$without_smoke"
-expect_failure check_workflow "$without_smoke"
+without_skip="$suite_root/without-skip.yml"
+sed '/SIDECAR_SKIP_BUILD:/d' "$workflow" >"$without_skip"
+expect_failure_msg 'must set SIDECAR_SKIP_BUILD=1' check_workflow "$without_skip"
 
 with_hardcoded_repo="$suite_root/with-hardcoded-repo.yml"
 # shellcheck disable=SC2016 # The planted line keeps $GITHUB_ENV literal.
