@@ -18,6 +18,7 @@ import tempfile
 import unittest
 import unittest.mock
 import urllib.error
+from collections.abc import Callable
 from email.message import Message
 from pathlib import Path
 
@@ -281,13 +282,14 @@ class DownloadRetryTests(unittest.TestCase):
 class CompleteBodyDownloadTests(unittest.TestCase):
     """Verify real HTTPResponse Content-Length truncation handling across all three callers."""
 
-    def _run_sha256(
+    def _run_regenerate_fetch[T](
         self,
+        limit_attr: str,
+        limit: int,
         steps: list[http.client.HTTPResponse | Exception],
-        *,
-        limit: int = regenerate.MAX_DIGEST_BYTES,
-    ) -> tuple[int, list[float], str, str | Exception]:
-        """Run regenerate.fetch_sha256 with scripted responses and capture calls and sleeps."""
+        fetch: Callable[[], T],
+    ) -> tuple[int, list[float], str, T | Exception]:
+        """Capture opens, sleeps, stderr and the outcome of a scripted regenerate fetch."""
         opener = unittest.mock.Mock()
         opener.open.side_effect = list(steps)
         sleeps: list[float] = []
@@ -297,14 +299,25 @@ class CompleteBodyDownloadTests(unittest.TestCase):
                 regenerate, "_https_opener", return_value=opener
             ),
             unittest.mock.patch.object(regenerate, "SLEEP", side_effect=sleeps.append),
-            unittest.mock.patch.object(regenerate, "MAX_DIGEST_BYTES", limit),
+            unittest.mock.patch.object(regenerate, limit_attr, limit),
             contextlib.redirect_stderr(stderr_buf),
         ):
             try:
-                outcome: str | Exception = regenerate.fetch_sha256(ASSET_URL)
+                outcome: T | Exception = fetch()
             except Exception as error:
                 outcome = error
         return opener.open.call_count, sleeps, stderr_buf.getvalue(), outcome
+
+    def _run_sha256(
+        self,
+        steps: list[http.client.HTTPResponse | Exception],
+        *,
+        limit: int = regenerate.MAX_DIGEST_BYTES,
+    ) -> tuple[int, list[float], str, str | Exception]:
+        """Run regenerate.fetch_sha256 with scripted responses and capture calls and sleeps."""
+        return self._run_regenerate_fetch(
+            "MAX_DIGEST_BYTES", limit, steps, lambda: regenerate.fetch_sha256(ASSET_URL)
+        )
 
     def _run_preset(
         self,
@@ -313,23 +326,9 @@ class CompleteBodyDownloadTests(unittest.TestCase):
         limit: int = regenerate.MAX_PRESET_BYTES,
     ) -> tuple[int, list[float], str, bytes | Exception]:
         """Run regenerate.fetch_preset with scripted responses and capture calls and sleeps."""
-        opener = unittest.mock.Mock()
-        opener.open.side_effect = list(steps)
-        sleeps: list[float] = []
-        stderr_buf = io.StringIO()
-        with (
-            unittest.mock.patch.object(
-                regenerate, "_https_opener", return_value=opener
-            ),
-            unittest.mock.patch.object(regenerate, "SLEEP", side_effect=sleeps.append),
-            unittest.mock.patch.object(regenerate, "MAX_PRESET_BYTES", limit),
-            contextlib.redirect_stderr(stderr_buf),
-        ):
-            try:
-                outcome: bytes | Exception = regenerate.fetch_preset(PRESET_TEST_URL)
-            except Exception as error:
-                outcome = error
-        return opener.open.call_count, sleeps, stderr_buf.getvalue(), outcome
+        return self._run_regenerate_fetch(
+            "MAX_PRESET_BYTES", limit, steps, lambda: regenerate.fetch_preset(PRESET_TEST_URL)
+        )
 
     def _run_pact(
         self,
