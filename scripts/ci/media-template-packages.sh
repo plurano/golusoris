@@ -34,6 +34,9 @@ stage_packages() {
 			next
 		}
 		/(^|[^[:alnum:]_])apk([^[:alnum:]_]|$)/ { reject("unsupported apk instruction") }
+		!continued && tolower($0) ~ /^[[:space:]]*from([[:space:]]|$)/ && !/^FROM +[^[:space:]-]/ {
+			reject("unsupported FROM instruction")
+		}
 		!continued && /^FROM / {
 			if (image != "") print image packages
 			image = $2

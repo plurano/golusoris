@@ -106,6 +106,31 @@ reject "flags only" 'RUN apk add --no-cache' 'empty apk list'
 reject "unfinished list" "RUN apk add one=1 \\" 'unfinished apk list'
 reject "continued command" $'RUN echo \\\nRUN apk add missed=1' 'unsupported apk' 4
 
+reject "exec form" 'RUN ["apk", "add", "missed=1"]' 'unsupported apk'
+reject "lower-case from" $'from base:2\nRUN apk add missed=1' 'unsupported FROM'
+reject "tab after FROM" $'FROM\tbase:2\nRUN apk add missed=1' 'unsupported FROM'
+reject "indented FROM" $' FROM base:2\nRUN apk add missed=1' 'unsupported FROM'
+reject "flag before the image" $'FROM --platform=linux/arm64 base:2\nRUN apk add missed=1' 'unsupported FROM'
+reject "FROM without image" 'FROM ' 'unsupported FROM'
+
+check "continued line that starts with FROM, spaces after a backslash" 0 1 <<T
+FROM base:1
+RUN echo apkindex \\$(printf '  ')
+FROM here \\
+from there
+RUN apk add --repository=https://example.test/os@1 one=1 \\$(printf '  ')
+    two=2
+T
+diff -u - "$STUB_LOG" <<'T'
+run --rm --platform linux/amd64 --user 0 --entrypoint apk base:1 add --no-cache --simulate one=1 two=2
+T
+
+if bash "$here/media-template-packages.sh" linux/amd64 >"$work/out" 2>&1; then
+	printf 'media-template-packages_test: a missing argument was accepted\n' >&2
+	exit 1
+fi
+grep -Fq 'usage: media-template-packages.sh' "$work/out"
+
 check "apk before first stage" 1 0 <<'T'
 RUN apk add missed=1
 FROM base:1
