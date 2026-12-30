@@ -10,9 +10,7 @@ readonly repo_root
 
 # shellcheck source=scripts/ci/lib/policy-test.sh
 . "$repo_root/scripts/ci/lib/policy-test.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-actionlint-policy.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+policy_suite_init "golusoris-actionlint-policy"
 
 new_repo() {
 	local name="$1"

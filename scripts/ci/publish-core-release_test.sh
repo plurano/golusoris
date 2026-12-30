@@ -8,9 +8,9 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 readonly script="$repo_root/scripts/ci/publish-core-release.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-publish-core.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-publish-core"
 
 readonly stub_bin="$suite_root/bin"
 readonly call_log="$suite_root/calls.log"
