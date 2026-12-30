@@ -6,17 +6,9 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-scan_root="$repo_root"
-if [[ "${1:-}" == --root ]]; then
-	if [[ $# -ne 2 ]]; then
-		printf 'usage: %s [--root PATH]\n' "$0" >&2
-		exit 2
-	fi
-	scan_root="$(cd "$2" && pwd)"
-elif [[ $# -ne 0 ]]; then
-	printf 'usage: %s [--root PATH]\n' "$0" >&2
-	exit 2
-fi
+# shellcheck source=scripts/ci/lib/lint-tools.sh
+. "$repo_root/scripts/ci/lib/lint-tools.sh"
+scan_root="$(resolve_root "$repo_root" "$@")"
 readonly repo_root scan_root
 
 # shellcheck source=/dev/null
@@ -37,13 +29,8 @@ if [[ -z "$docker_bin" || ! -x "$docker_bin" ]]; then
 fi
 
 image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
-"$docker_bin" run --rm \
-	--network none \
-	--read-only \
-	--cap-drop ALL \
-	--security-opt no-new-privileges \
-	-u "$(id -u):$(id -g)" \
-	--tmpfs /tmp:rw,noexec,nosuid,size=32m \
+run_unprivileged_container "$docker_bin" 32m \
+	--network none --read-only --cap-drop ALL \
 	-v "$scan_root:/data:ro" \
 	-w /data \
 	"$image" lint
