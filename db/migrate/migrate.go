@@ -77,6 +77,8 @@ type Options struct {
 	// "-- migrate:atomic-step" line together with its clean version write in
 	// one transaction, so a failed step leaves the previous version clean.
 	// Set in code; PostgreSQL (pgx5://) only, Open refuses other URLs.
+	// Every migration body, marked or not, then ends after x-statement-timeout,
+	// or after one hour without it.
 	AtomicStep bool `koanf:"-"`
 }
 

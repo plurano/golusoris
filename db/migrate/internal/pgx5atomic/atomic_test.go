@@ -697,6 +697,25 @@ func TestAtomicBatchRowGuard(t *testing.T) {
 	}
 }
 
+// TestAtomicStepReadBack drives a body both guards pass whose deferred trigger
+// marks the row dirty at commit: only the read-back can report that state.
+func TestAtomicStepReadBack(t *testing.T) {
+	t.Parallel()
+	p, db := openGuardDriver(t)
+	body := `CREATE TABLE t2 (id int);
+CREATE FUNCTION mark_dirty() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE schema_migrations SET dirty = true; RETURN NULL; END $$;
+CREATE CONSTRAINT TRIGGER mark_dirty AFTER INSERT ON schema_migrations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NOT NEW.dirty) EXECUTE FUNCTION mark_dirty();`
+	if err := p.runAtomic([]byte(body), 2); err == nil || !strings.Contains(err.Error(), "recorded (version 2, dirty true)") {
+		t.Fatalf("runAtomic err = %v, want the read-back to report version 2 dirty", err)
+	}
+	if v, dirty := versionRow(t, db); v != 2 || !dirty {
+		t.Fatalf("version after the deferred trigger = (%d, %v), want (2, true)", v, dirty)
+	}
+	if !tableExists(t, db, "t2") {
+		t.Fatal("t2 missing: the batch did not commit, so the read-back was not reached")
+	}
+}
+
 // TestAtomicBatchFailureAfterEarlyEnd covers the failure path the read-back
 // never sees: the batch's leading dirty write is committed by the early end.
 func TestAtomicBatchFailureAfterEarlyEnd(t *testing.T) {
