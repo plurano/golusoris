@@ -365,6 +365,7 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
             ("PostCompact", "", "praetorctl hook claude post-compact; true"),
             ("SessionStart", "startup", "praetorctl hook claude compact-restore"),
             ("PreCompact", "manual", "praetorctl hook claude pre-compact"),
+            ("PostCompact", "manual", "praetorctl hook claude post-compact"),
         )
         for event_name, matcher, command in refused:
             with self.subTest(event=event_name, matcher=matcher, command=command):
