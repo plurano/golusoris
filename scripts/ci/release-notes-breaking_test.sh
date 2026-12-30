@@ -8,24 +8,10 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 readonly script="$repo_root/scripts/ci/release-notes-breaking.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-release-notes.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-release-notes"
 export GITHUB_REPOSITORY=example/framework
-
-expect_failure() {
-	local expected="$1"
-	shift
-	local output
-	if output="$("$@" 2>&1)"; then
-		printf 'expected failure: %s\n' "$*" >&2
-		return 1
-	fi
-	if [[ "$output" != *"$expected"* ]]; then
-		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
-		return 1
-	fi
-}
 
 expect_contains() {
 	if [[ "$1" != *"$2"* ]]; then
@@ -77,16 +63,16 @@ bash "$script" --root "$suite_root/guided" check
 
 # Newest entry breaking, no guide.
 { entry 1.3.0 1.2.0 "$breaking_line"; } | fixture unguided
-expect_failure 'CHANGELOG entry 1.3.0 has breaking changes but docs/migrations/v1.3.0.md is missing' \
+expect_failure_matching 'CHANGELOG entry 1.3.0 has breaking changes but docs/migrations/v1.3.0.md is missing' \
 	bash "$script" --root "$suite_root/unguided" check
 
 # Boundary: a guide for the neighbouring version does not count.
 { entry 1.3.0 1.2.0 "$breaking_line"; } | fixture wrong-version 1.2.0 1.3.1
-expect_failure 'docs/migrations/v1.3.0.md is missing' \
+expect_failure_matching 'docs/migrations/v1.3.0.md is missing' \
 	bash "$script" --root "$suite_root/wrong-version" check
 
 printf 'no entries yet\n' | fixture empty
-expect_failure 'CHANGELOG.md has no release entry' \
+expect_failure_matching 'CHANGELOG.md has no release entry' \
 	bash "$script" --root "$suite_root/empty" check
 
 # Notes for a release whose own entry is breaking.
@@ -117,13 +103,13 @@ fi
 
 # A breaking entry inside the range without its guide stops the release.
 # Without a previous published release every entry counts.
-expect_failure 'docs/migrations/v1.3.0.md is missing' \
+expect_failure_matching 'docs/migrations/v1.3.0.md is missing' \
 	bash "$script" --root "$suite_root/fix-only" notes v1.3.1
-expect_failure 'CHANGELOG.md has no entry for 9.9.9' \
+expect_failure_matching 'CHANGELOG.md has no entry for 9.9.9' \
 	bash "$script" --root "$suite_root/carried" notes v9.9.9
-expect_failure 'CHANGELOG.md has no entry for the previous release 0.0.1 below 1.3.1' \
+expect_failure_matching 'CHANGELOG.md has no entry for the previous release 0.0.1 below 1.3.1' \
 	bash "$script" --root "$suite_root/carried" notes v1.3.1 v0.0.1
-expect_failure 'not a release tag' \
+expect_failure_matching 'not a release tag' \
 	bash "$script" --root "$suite_root/carried" notes main
 
 # --- API compatibility section -------------------------------------------------------------
@@ -212,9 +198,9 @@ if [[ "$section" == *'Func119: removed'* || "$section" == *'  - Late: removed'* 
 	exit 1
 fi
 
-expect_failure 'usage:' bash "$script" api v1.0.0 --apidiff
-expect_failure 'usage:' bash "$script" api '' --unavailable reason
-expect_failure 'usage:' bash "$script" api v1.0.0 --other value
+expect_failure_matching 'usage:' bash "$script" api v1.0.0 --apidiff
+expect_failure_matching 'usage:' bash "$script" api '' --unavailable reason
+expect_failure_matching 'usage:' bash "$script" api v1.0.0 --other value
 
 # --- previous published release ------------------------------------------------------------
 
@@ -273,10 +259,10 @@ previous_release() {
 	PATH="$suite_root/bin:$PATH" GH_STUB_TAGS="$1" \
 		bash "$repo_root/scripts/ci/previous-published-release.sh" "$2"
 }
-expect_failure 'gh stub: numeric --limit is required' \
+expect_failure_matching 'gh stub: numeric --limit is required' \
 	env GH_STUB_TAGS='[]' "$suite_root/bin/gh" release list \
 	--exclude-drafts --exclude-pre-releases --jq '.'
-expect_failure 'gh stub: numeric --limit is required' \
+expect_failure_matching 'gh stub: numeric --limit is required' \
 	env GH_STUB_TAGS='[]' "$suite_root/bin/gh" release list \
 	--exclude-drafts --exclude-pre-releases --limit twenty --jq '.'
 tags='[{"tagName":"v1.3.0"},{"tagName":"core/v1.1.0"},{"tagName":"v1.2.0"}]'
@@ -300,11 +286,11 @@ got_after_many_core="$(previous_release "$many_core_tags" v1.3.0)"
 [[ -z "$(previous_release '[]' v1.0.0)" ]]
 # A full window of non-root releases cannot prove the root history is empty.
 full_window="$(jq -cn '[range(1000) | {tagName: ("core/v1.0." + tostring)}]')"
-expect_failure 'release history truncated' previous_release "$full_window" v1.3.0
+expect_failure_matching 'release history truncated' previous_release "$full_window" v1.3.0
 last_root="$(jq -c '.[-1].tagName = "v1.2.0"' <<<"$full_window")"
 [[ "$(previous_release "$last_root" v1.3.0)" == v1.2.0 ]]
 [[ -z "$(previous_release "$(jq -c '.[0:999]' <<<"$full_window")" v1.3.0)" ]]
-expect_failure 'usage:' bash "$repo_root/scripts/ci/previous-published-release.sh"
+expect_failure_matching 'usage:' bash "$repo_root/scripts/ci/previous-published-release.sh"
 
 # --- release range ---------------------------------------------------------------------------
 
@@ -356,7 +342,7 @@ bash "$script" --root "$range_repo" range
 	{ release_bullet 3; release_bullet 2; } | range_entry 0.2.0
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure "lists $(sha_of 2 | cut -c1-7) (#2), already released in v0.1.0" \
+expect_failure_matching "lists $(sha_of 2 | cut -c1-7) (#2), already released in v0.1.0" \
 	bash "$script" --root "$range_repo" range
 
 # Negative: a breaking bullet carries only (#1), whose commit predates the tag.
@@ -366,7 +352,7 @@ expect_failure "lists $(sha_of 2 | cut -c1-7) (#2), already released in v0.1.0" 
 	release_bullet 3 | { printf '### Bug Fixes\n\n'; cat; printf '\n'; }
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure 'already released in v0.1.0' bash "$script" --root "$range_repo" range
+expect_failure_matching 'already released in v0.1.0' bash "$script" --root "$range_repo" range
 
 # Boundary: a breaking bullet whose PR is after the tag passes, and one with no PR is skipped.
 {
@@ -388,14 +374,14 @@ bash "$script" --root "$range_repo" range
 	release_bullet 2 | range_entry 0.1.1
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure 'already released in v0.1.0' bash "$script" --root "$range_repo" range
+expect_failure_matching 'already released in v0.1.0' bash "$script" --root "$range_repo" range
 
 # Boundary: no earlier entry has a tag, so there is no base to compare with.
 {
 	release_bullet 3 | range_entry 0.3.0
 	release_bullet 2 | range_entry 0.2.0
 } | range_changelog
-expect_failure 'CHANGELOG entry 0.3.0 has no earlier entry with a release tag' \
+expect_failure_matching 'CHANGELOG entry 0.3.0 has no earlier entry with a release tag' \
 	bash "$script" --root "$range_repo" range
 
 # Negative: a bullet names a commit that is not in the repository.
@@ -403,27 +389,27 @@ expect_failure 'CHANGELOG entry 0.3.0 has no earlier entry with a release tag' \
 	printf '* **x:** ghost ([aaaaaaa](https://example.test/commit/%s))\n' "$(printf 'a%.0s' $(seq 1 40))" | range_entry 0.2.0
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure "which is not in the repository" bash "$script" --root "$range_repo" range
+expect_failure_matching "which is not in the repository" bash "$script" --root "$range_repo" range
 
 # Negative: a bullet outside the breaking section, or one with an unknown PR, names no commit.
 {
 	{ release_bullet 3; printf '* **x:** an unlinked fix\n'; } | range_entry 0.2.0
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure 'names no known commit: **x:** an unlinked fix' bash "$script" --root "$range_repo" range
+expect_failure_matching 'names no known commit: **x:** an unlinked fix' bash "$script" --root "$range_repo" range
 {
 	printf '## [0.2.0](https://example.test/compare/v0.1.0...v0.2.0) (2026-01-01)\n\n### ⚠ BREAKING CHANGES\n\n'
 	printf '* **x:** a breaking change ([#99](https://example.test/issues/99))\n\n'
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure 'names no known commit: **x:** a breaking change ([#99]' bash "$script" --root "$range_repo" range
+expect_failure_matching 'names no known commit: **x:** a breaking change ([#99]' bash "$script" --root "$range_repo" range
 
 # Boundary: blank bullets count toward the cap.
 {
 	{ for _ in $(seq 1 2001); do printf '* \n'; done; release_bullet 3; } | range_entry 0.2.0
 	release_bullet 1 | range_entry 0.1.0
 } | range_changelog
-expect_failure 'has more than 2000 bullets' bash "$script" --root "$range_repo" range
+expect_failure_matching 'has more than 2000 bullets' bash "$script" --root "$range_repo" range
 
 # Negative: a git failure stops the check instead of passing it.
 {
@@ -442,11 +428,11 @@ done
 exec "$REAL_GIT" "$@"
 STUB
 chmod +x "$git_stub/git"
-expect_failure 'git merge-base failed for' env FAIL_ON=merge-base REAL_GIT="$(command -v git)" PATH="$git_stub:$PATH" \
+expect_failure_matching 'git merge-base failed for' env FAIL_ON=merge-base REAL_GIT="$(command -v git)" PATH="$git_stub:$PATH" \
 	bash "$script" --root "$range_repo" range
-expect_failure 'git log failed; the commits of entry 0.2.0 are unknown' \
+expect_failure_matching 'git log failed; the commits of entry 0.2.0 are unknown' \
 	env FAIL_ON=log REAL_GIT="$(command -v git)" PATH="$git_stub:$PATH" bash "$script" --root "$range_repo" range
 
-expect_failure 'usage:' bash "$script" --root "$range_repo" range extra
+expect_failure_matching 'usage:' bash "$script" --root "$range_repo" range extra
 
 printf 'Release-notes breaking-change positive, negative and boundary tests passed\n'

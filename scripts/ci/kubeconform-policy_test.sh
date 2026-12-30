@@ -7,9 +7,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-kubeconform-policy.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-kubeconform-policy"
 mkdir -p "$suite_root/tmp"
 export TMPDIR="$suite_root/tmp"
 
@@ -74,21 +74,6 @@ run_quiet() {
 	if ((status != 0)); then
 		printf '%s\n' "$output" >&2
 		return "$status"
-	fi
-}
-
-# Verifies that a command fails non-zero and surfaces the expected diagnostic text.
-expect_failure() {
-	local expected="$1"
-	shift
-	local output
-	if output="$("$@" 2>&1)"; then
-		printf 'expected failure: %s\n' "$*" >&2
-		exit 1
-	fi
-	if [[ "$output" != *"$expected"* ]]; then
-		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
-		exit 1
 	fi
 }
 
@@ -339,7 +324,7 @@ test_fetch_sparse_and_validation() {
 	assert_eq "$(git -C "$dest" config --get http.lowSpeedTime)" '60' 'http.lowSpeedTime'
 	assert_eq "$(git -C "$dest" config --get maintenance.auto)" 'false' 'maintenance.auto'
 
-	expect_failure '0000000000000000000000000000000000000000' \
+	expect_failure_matching '0000000000000000000000000000000000000000' \
 		env SCHEMA_FETCH_DELAY_SECONDS=0 "$call" fetch_pinned_tree \
 		"$origin_url" 0000000000000000000000000000000000000000 "$suite_root/fetch-unknown" /wanted/
 
@@ -759,13 +744,13 @@ test_cli_guards() {
 
 	local wrong_root symlink_root fake_log="$suite_root/fake.log"
 	wrong_root="$(new_fixture wrong-version negative/clean-configmap.yaml)"
-	expect_failure 'kubeconform version is v0.0.0, want v0.8.0' \
+	expect_failure_matching 'kubeconform version is v0.0.0, want v0.8.0' \
 		env FAKE_LOG="$fake_log" FAKE_VERSION=v0.0.0 KUBECONFORM_BIN="$fake" \
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$wrong_root"
 
 	symlink_root="$(new_fixture symlink negative/clean-configmap.yaml)"
 	ln -s static.yaml "$symlink_root/deploy/alias.yaml"
-	expect_failure 'kubeconform refuses symlink input' \
+	expect_failure_matching 'kubeconform refuses symlink input' \
 		env FAKE_LOG="$fake_log" KUBECONFORM_BIN="$fake" \
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$symlink_root"
 }
@@ -948,7 +933,7 @@ reject_workflow_mutation() {
 	local yq_bin="$1" wf="$2" ref="$3" expr="$4" expected="$5"
 	local mut="$suite_root/ci-mutated.yml"
 	"$yq_bin" "$expr" "$wf" >"$mut"
-	expect_failure "$expected" check_workflow_kubeconform_cache "$mut" "$ref"
+	expect_failure_matching "$expected" check_workflow_kubeconform_cache "$mut" "$ref"
 }
 
 # Verifies ci.yml kubeconform schema cache wiring and planted negative workflow mutations.
@@ -1106,7 +1091,7 @@ test_shared_schema_contract() {
 
 	local failure_root
 	failure_root="$(new_fixture scanner-failure negative/clean-configmap.yaml)"
-	expect_failure 'synthetic kubeconform failure' \
+	expect_failure_matching 'synthetic kubeconform failure' \
 		env FAKE_LOG="$fake_log" FAKE_FAIL=true KUBECONFORM_BIN="$fake" \
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$failure_root"
 
@@ -1151,12 +1136,12 @@ metadata:
   name: unmapped-widget
 EOF
 	git -C "$unknown_root" add deploy/unknown.yaml
-	expect_failure 'could not find schema for Widget' \
+	expect_failure_matching 'could not find schema for Widget' \
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$unknown_root"
 
 	local positive_root shape hiss_root
 	positive_root="$(new_fixture hiss-positive positive/unknown-field.yaml)"
-	expect_failure "additional properties 'unknownField' not allowed" \
+	expect_failure_matching "additional properties 'unknownField' not allowed" \
 		bash "$repo_root/scripts/ci/kubeconform.sh" --root "$positive_root"
 	for shape in negative/clean-configmap.yaml gap/local-appstack.yaml; do
 		hiss_root="$(new_fixture "hiss-${shape%%/*}" "$shape")"
