@@ -9,6 +9,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly POLICY="$SCRIPT_DIR/check-required-jobs.sh"
 
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$SCRIPT_DIR/lib/policy-test.sh"
+
 run_policy() {
 	env \
 		PR_TITLE="${PR_TITLE:-success}" \
@@ -41,13 +44,6 @@ run_policy() {
 		EVENT_NAME="${EVENT_NAME:-pull_request}" \
 		ACTOR="${ACTOR:-contributor}" \
 		bash "$POLICY"
-}
-
-expect_failure() {
-	if "$@" >/dev/null 2>&1; then
-		printf 'expected failure: %s\n' "$*" >&2
-		exit 1
-	fi
 }
 
 if [[ "${1:-}" == --single ]]; then
