@@ -474,6 +474,9 @@ expect_identity_rejection job-env-expression 'jobs.gosec.env: variable for all s
 # A container mapping can set the same variables.
 # shellcheck disable=SC2016 # Match and plant literal GitHub expressions.
 readonly container_line='/^  gosec:$/,/^  vuln:$/s/^    container: ${{ inputs.container }}$/'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection container-image-only 'jobs.gosec.container.image: job container is not on the list' \
+	"$container_line"'    container: {image: "${{ inputs.container }}"}/'
 # shellcheck disable=SC2016 # Plant literal GitHub expressions.
 expect_identity_rejection container-env 'jobs.gosec.container.env.SHELLOPTS: job container' \
 	"$container_line"'    container:\n      image: ${{ inputs.container }}\n      env:\n        SHELLOPTS: noexec/'
