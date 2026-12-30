@@ -113,11 +113,13 @@ SHA256_PIN_LINE = re.compile(
 IMAGE_DIGEST_PIN_LINE = re.compile(
     r"(?P<var>[A-Z][A-Z0-9_]*_IMAGE_DIGEST)=(?P<value>sha256:[0-9a-f]{64})"
 )
+COPIER_LOCK_TARGET = "internal/scaffold/copier"
 TRAINER_LOCK_SCRIPT = "scripts/ci/tiny-trainer-locks.sh"
 TRAINER_LOCK_PATHS = [
     "ai/tiny/serve/tflite/sidecar/requirements.lock",
     "ai/tiny/trainers/gemma/requirements.lock",
     "ai/tiny/trainers/litert/requirements.lock",
+    f"{COPIER_LOCK_TARGET}/requirements.lock",
     "scripts/ci/tiny-trainer-pip-audit.lock",
 ]
 RENOVATE_CONFIG = "renovate.json"
@@ -126,7 +128,7 @@ LOCK_TIMEOUT_SECONDS = 900
 PRESET_TIMEOUT_SECONDS = 20
 SLEEP: Callable[[float], None] = time.sleep
 MAX_PRESET_BYTES = 1048576
-MAX_LOCK_CONTEXTS = 4
+MAX_LOCK_CONTEXTS = 5
 MAX_LOCK_LINES = 16384
 MAX_REQUIREMENT_LINES = 256
 MAX_EXTENDS = 32
@@ -149,7 +151,9 @@ REQUIREMENT_PIN_PATTERN = (
     r"(?:\[[A-Za-z0-9._,-]+\])?==(?P<version>[A-Za-z0-9.+!_-]+)"
 )
 REQUIREMENT_PIN = re.compile(REQUIREMENT_PIN_PATTERN)
-LOCK_PIN = re.compile(r"(?P<name>[a-z0-9][a-z0-9._-]*)==(?P<version>\S+) \\")
+LOCK_PIN = re.compile(
+    r"(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)==(?P<version>[^;\s\\]+)(?:\s*;[^\r\n\\]*[^\s\\])? \\"
+)
 DATASOURCE_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 LOCK_DIRECT_VIA = frozenset({"# via -r requirements.in", "#   -r requirements.in"})
 CUTOFF_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -2013,14 +2017,16 @@ def write_trainer_target_fixtures(repo: Path) -> None:
         "FROM ${PYTHON_IMAGE}\n"
     )
     targets = (
-        ("ai/tiny/trainers/gemma", "pkg-a==1.0\npkg-c[extra]==1.0\n"),
-        ("ai/tiny/trainers/litert", "pkg-c==1.0\n"),
-        ("ai/tiny/serve/tflite/sidecar", "pkg-c==1.0\n"),
+        ("ai/tiny/trainers/gemma", "pkg-a==1.0\npkg-c[extra]==1.0\n", True),
+        ("ai/tiny/trainers/litert", "pkg-c==1.0\n", True),
+        ("ai/tiny/serve/tflite/sidecar", "pkg-c==1.0\n", True),
+        (COPIER_LOCK_TARGET, "pkg-c==1.0\npkg-win==1.0\n", False),
     )
-    for target_dir, req_text in targets:
+    for target_dir, req_text, has_dockerfile in targets:
         target_path = repo / target_dir
         target_path.mkdir(parents=True, exist_ok=True)
-        (target_path / "Dockerfile").write_text(dockerfile_text, encoding="utf-8")
+        if has_dockerfile:
+            (target_path / "Dockerfile").write_text(dockerfile_text, encoding="utf-8")
         (target_path / "requirements.in").write_text(req_text, encoding="utf-8")
     renovate_data = {
         "extends": ["github>example/preset", ":semanticCommits"],
@@ -2047,6 +2053,7 @@ def build_trainer_lock_hooks(
             ["1.1", "2026-06-09T00:00:00Z", []],
         ],
         "pkg-c": [["1.0", "2026-01-01T00:00:00Z", []]],
+        "pkg-win": [["1.0", "2026-01-01T00:00:00Z", [], "sys_platform == 'win32'"]],
         "pip-audit": [[pip_audit_version, "2026-01-01T00:00:00Z", []]],
     }
     index_path.write_text(json.dumps(index_data), encoding="utf-8")
@@ -2087,7 +2094,7 @@ def setup_trainer_lock_fixture(
     )
     replaced, count = cutoff_re.subn(r"\g<name>=2026-01-15T00:00:00Z", script_text)
     if count != MAX_LOCK_CONTEXTS:
-        msg = f"case renovate-shape: expected 4 cutoff replacements, got {count}"
+        msg = f"case renovate-shape: expected {MAX_LOCK_CONTEXTS} cutoff replacements, got {count}"
         return [msg], None
     repo_script.write_bytes(replaced.encode("utf-8"))
     audit_match = re.search(
@@ -2097,6 +2104,15 @@ def setup_trainer_lock_fixture(
         return ["case renovate-shape: missing PIP_AUDIT_VERSION"], None
     write_trainer_target_fixtures(repo)
     hooks = build_trainer_lock_hooks(temp_dir, source_root, audit_match["version"])
+    rows = lock_contexts(repo, hooks.env)
+    copier_row = (
+        "COPIER_LOCK_EXCLUDE_NEWER",
+        f"{COPIER_LOCK_TARGET}/requirements.lock",
+        "file",
+        f"{COPIER_LOCK_TARGET}/requirements.in",
+    )
+    if len(rows) != MAX_LOCK_CONTEXTS or copier_row not in rows:
+        return [f"case renovate-shape: missing copier lock context in {rows!r}"], None
     run_update_command(
         ["bash", TRAINER_LOCK_SCRIPT, "--write"], repo, LOCK_TIMEOUT_SECONDS, hooks.env
     )
@@ -2106,13 +2122,14 @@ def setup_trainer_lock_fixture(
 
 
 def _verify_gemma_regen_scope(repo: Path, case_name: str) -> list[str]:
-    """Verify gemma cutoff moved and litert, sidecar, and audit locks stayed clean."""
+    """Verify gemma cutoff moved and litert, sidecar, copier, and audit locks stayed clean."""
     failures: list[str] = []
     script = repo / TRAINER_LOCK_SCRIPT
     expected_cutoffs = (
         "GEMMA_LOCK_EXCLUDE_NEWER=2026-06-07T12:00:00Z",
         "LITERT_LOCK_EXCLUDE_NEWER=2026-01-15T00:00:00Z",
         "SIDECAR_LOCK_EXCLUDE_NEWER=2026-01-15T00:00:00Z",
+        "COPIER_LOCK_EXCLUDE_NEWER=2026-01-15T00:00:00Z",
         "AUDIT_LOCK_EXCLUDE_NEWER=2026-01-15T00:00:00Z",
     )
     script_lines = (
@@ -2128,6 +2145,7 @@ def _verify_gemma_regen_scope(repo: Path, case_name: str) -> list[str]:
     unchanged = (
         "ai/tiny/trainers/litert/requirements.lock",
         "ai/tiny/serve/tflite/sidecar/requirements.lock",
+        f"{COPIER_LOCK_TARGET}/requirements.lock",
         "scripts/ci/tiny-trainer-pip-audit.lock",
     )
     changes = run_git(["status", "--porcelain=v1", "--", *unchanged], repo)
@@ -2516,6 +2534,59 @@ def run_move_cutoff_cases() -> tuple[list[str], int]:
     return [], 1
 
 
+def _check_marker_lock_pins(temp_dir: Path) -> tuple[list[str], int, int]:
+    """Verify marker-bearing lock lines are read and missing or stale locks fail."""
+    sample = (
+        "copier==9.19.3 \\\n"
+        "    --hash=sha256:aaa\n"
+        "    # via -r requirements.in\n"
+        "pywin32==311 ; sys_platform == 'win32' \\\n"
+        "    --hash=sha256:bbb\n"
+        "    # via\n"
+        "    #   -r requirements.in\n"
+        "    #   copier\n"
+        "colorama==0.4.6 ; os_name == 'nt' or sys_platform == 'win32' \\\n"
+        "    --hash=sha256:ccc\n"
+        "    # via copier\n"
+    )
+    failures: list[str] = []
+    accepted = 0
+    refused = 0
+    expected_pins = {"copier": "9.19.3", "pywin32": "311", "colorama": "0.4.6"}
+    if lock_pins(sample, "marker.lock") != expected_pins:
+        failures.append("case marker-lock-pins: marker lines were skipped")
+    elif lock_direct_names(sample, "marker.lock") != {"copier", "pywin32"}:
+        failures.append("case marker-lock-direct: direct marker line was skipped")
+    else:
+        accepted += 1
+    scratch = temp_dir / "marker-context"
+    scratch.mkdir(parents=True, exist_ok=True)
+    (scratch / "requirements.in").write_text(
+        "copier==9.19.3\npywin32==311\n", encoding="utf-8"
+    )
+    row = ("COPIER_LOCK_EXCLUDE_NEWER", "requirements.lock", "file", "requirements.in")
+    try:
+        context_stale(scratch, row)
+    except CheckError as error:
+        if "requirements.lock: could not read" in str(error):
+            refused += 1
+        else:
+            failures.append(f"case marker-missing-lock: wrong refusal: {error}")
+    else:
+        failures.append("case marker-missing-lock: missing lock was not refused")
+    (scratch / "requirements.lock").write_text(sample, encoding="utf-8")
+    if context_stale(scratch, row):
+        failures.append("case marker-fresh-context: fresh marker lock looked stale")
+    else:
+        accepted += 1
+    (scratch / "requirements.in").write_text("copier==9.19.3\n", encoding="utf-8")
+    if not context_stale(scratch, row):
+        failures.append("case marker-removed-direct: removed marker pin looked fresh")
+    else:
+        accepted += 1
+    return failures, refused, accepted
+
+
 def run_trainer_lock_cases(
     repo: Path, temp_dir: Path, source_root: Path | None = None
 ) -> tuple[list[str], int, int]:
@@ -2524,6 +2595,9 @@ def run_trainer_lock_cases(
         source_root
         if source_root is not None
         else Path(__file__).resolve().parents[2]
+    )
+    marker_failures, marker_refused, marker_accepted = _check_marker_lock_pins(
+        temp_dir
     )
     repo_failures, repo_accepted = run_trainer_lock_repo_cases(
         repo, temp_dir, actual_root
@@ -2537,6 +2611,7 @@ def run_trainer_lock_cases(
     acc_failures, unit_accepted = run_release_age_accepted_cases(temp_dir)
     cut_failures, cut_accepted = run_move_cutoff_cases()
     failures = [
+        *marker_failures,
         *repo_failures,
         *rem_failures,
         *ref_failures,
@@ -2545,9 +2620,14 @@ def run_trainer_lock_cases(
         *acc_failures,
         *cut_failures,
     ]
-    total_refused = refused + ds_refused + scheme_refused
+    total_refused = marker_refused + refused + ds_refused + scheme_refused
     total_accepted = (
-        repo_accepted + rem_accepted + ds_accepted + unit_accepted + cut_accepted
+        marker_accepted
+        + repo_accepted
+        + rem_accepted
+        + ds_accepted
+        + unit_accepted
+        + cut_accepted
     )
     return failures, total_refused, total_accepted
 
@@ -2810,17 +2890,21 @@ def _run_fetch_sha256_recovery_cases() -> tuple[list[str], int]:
     return failures, accepted
 
 
-def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
-    """Verify fetch_sha256 bounds three 503s and stops at once on 404 or oversized bodies."""
-    failures: list[str] = []
-    url = "https://example.com/releases/tool.tar.gz"
+def _run_http_refusal_cases(
+    prefix: str,
+    url: str,
+    fetch: Callable[[], object],
+    message_start: str,
+    failures: list[str],
+) -> int:
+    """Count refusals after three HTTP 503s and after a single HTTP 404."""
     errs = [_make_http_error(url, 503, "Service Unavailable") for _ in range(3)]
     refused = _check_download_refusal(
-        "sha256-three-503",
+        f"{prefix}-three-503",
         url,
-        lambda: fetch_sha256(url),
+        fetch,
         [errs[0][0], errs[1][0], errs[2][0]],
-        f"could not fetch release asset {url}: HTTP Error 503: Service Unavailable",
+        f"{message_start}: HTTP Error 503: Service Unavailable",
         3,
         [2.0, 4.0],
         [errs[0][1], errs[1][1], errs[2][1]],
@@ -2828,14 +2912,28 @@ def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
     )
     err404, fp404 = _make_http_error(url, 404, "Not Found")
     refused += _check_download_refusal(
-        "sha256-404-at-once",
+        f"{prefix}-404-at-once",
         url,
-        lambda: fetch_sha256(url),
+        fetch,
         [err404],
-        f"could not fetch release asset {url}: HTTP Error 404: Not Found",
+        f"{message_start}: HTTP Error 404: Not Found",
         1,
         [],
         [fp404],
+        failures,
+    )
+    return refused
+
+
+def _run_fetch_sha256_refusal_cases() -> tuple[list[str], int]:
+    """Verify fetch_sha256 bounds three 503s and stops at once on 404 or oversized bodies."""
+    failures: list[str] = []
+    url = "https://example.com/releases/tool.tar.gz"
+    refused = _run_http_refusal_cases(
+        "sha256",
+        url,
+        lambda: fetch_sha256(url),
+        f"could not fetch release asset {url}",
         failures,
     )
     with unittest.mock.patch.object(sys.modules[__name__], "MAX_DIGEST_BYTES", 16):
@@ -2886,28 +2984,11 @@ def _run_fetch_preset_refusal_cases() -> tuple[list[str], int]:
     """Verify fetch_preset bounds three 503s and stops at once on 404 or oversize."""
     failures: list[str] = []
     url = "https://raw.githubusercontent.com/example/preset/HEAD/default.json"
-    errs = [_make_http_error(url, 503, "Service Unavailable") for _ in range(3)]
-    refused = _check_download_refusal(
-        "preset-three-503",
+    refused = _run_http_refusal_cases(
+        "preset",
         url,
         lambda: fetch_preset(url),
-        [errs[0][0], errs[1][0], errs[2][0]],
-        f"could not fetch Renovate preset {url}: HTTP Error 503: Service Unavailable",
-        3,
-        [2.0, 4.0],
-        [errs[0][1], errs[1][1], errs[2][1]],
-        failures,
-    )
-    err404, fp404 = _make_http_error(url, 404, "Not Found")
-    refused += _check_download_refusal(
-        "preset-404-at-once",
-        url,
-        lambda: fetch_preset(url),
-        [err404],
-        f"could not fetch Renovate preset {url}: HTTP Error 404: Not Found",
-        1,
-        [],
-        [fp404],
+        f"could not fetch Renovate preset {url}",
         failures,
     )
     refused += _check_download_refusal(
