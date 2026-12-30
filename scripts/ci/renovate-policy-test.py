@@ -512,12 +512,21 @@ def test_trainer_frontend_pins(paths: tuple[str, ...]) -> bool:
 
 
 def tiny_uv_install_valid(content: str) -> bool:
-    """Bind the retry and hash requirements to the sole pip install invocation."""
-    lines = [" ".join(line.split()) for line in content.replace("\\\n", "").splitlines()]
-    stage = r"FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+@sha256:[a-f0-9]{64} AS uv"
-    if not any(re.fullmatch(stage, line) for line in lines):
+    """Accept one RUN per image: the locked uv install followed by known setup commands."""
+    source = "\n".join(line for line in content.splitlines() if not line.lstrip().startswith("#"))
+    lines = [" ".join(line.split()) for line in source.replace("\\\n", " ").splitlines()]
+    lines = [line for line in lines if line]
+    known = {"ARG", "FROM", "LABEL", "ENV", "COPY", "RUN", "USER", "WORKDIR", "EXPOSE", "ENTRYPOINT"}
+    # Refusing unknown instructions also refuses ADD, ONBUILD and heredoc bodies.
+    if any(line.split()[0] not in known for line in lines):
         return False
-    runs = [line for line in lines if line.upper().startswith("RUN ")]
+    stages = [line for line in lines if line.startswith("FROM ")]
+    uv_stage = r"FROM ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+@sha256:[a-f0-9]{64} AS uv"
+    if len(stages) != 2 or not re.fullmatch(uv_stage, stages[0]) or stages[1] != "FROM ${PYTHON_IMAGE}":
+        return False
+    if any(re.match(r"(?:ENV|ARG) (?:.* )?(?:UV|PIP)_|COPY .*--from=(?!common )", line) for line in lines):
+        return False
+    runs = [line for line in lines if line.startswith("RUN ")]
     install = (
         "RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv "
         "python -m venv --without-pip /opt/venv && "
@@ -525,9 +534,13 @@ def tiny_uv_install_valid(content: str) -> bool:
         "uv pip install --python /opt/venv/bin/python --no-cache "
         "--require-hashes --link-mode copy --compile-bytecode -r /tmp/requirements.lock && "
     )
-    # Count both shell and JSON exec forms so a second install cannot bypass the lock.
-    installs = re.findall(r"""\bpip(?:3(?:\.\d+)?)?["', ]+install\b""", "\n".join(runs))
-    return len(installs) == 1 and any(run.startswith(install) for run in runs)
+    if len(runs) != 1 or not runs[0].startswith(install):
+        return False
+    setup = (
+        r"/usr/local/bin/python -m pip uninstall --yes pip setuptools wheel"
+        r"|(?:rm|groupadd|useradd|mkdir|chown) [\w./: -]+"
+    )
+    return all(re.fullmatch(setup, command) for command in runs[0][len(install) :].split(" && "))
 
 
 def test_tiny_uv_installs(config: dict[str, object]) -> bool:
@@ -547,6 +560,17 @@ def test_tiny_uv_installs(config: dict[str, object]) -> bool:
             "plain pip": content.replace("uv pip install", "python -m pip install"),
             "extra pip": content + "\nRUN pip install extra\n",
             "exec pip": content + '\nRUN ["python", "-m", "pip", "install", "extra"]\n',
+            "pip option": content + "\nRUN python -m pip --no-cache-dir install extra\n",
+            "uv sync": content + "\nRUN uv pip sync --python /opt/venv/bin/python /tmp/x\n",
+            "uv tool": content + "\nRUN uv tool install extra\n",
+            "lowercase run": content + "\nrun pip install extra\n",
+            "heredoc": content + "\nRUN <<EOF\npip install extra\nEOF\n",
+            "comment in run": content + "\nRUN true \\\n# note\n && pip install extra\n",
+            "same run": content.replace("&& rm /tmp", "&& pip install extra && rm /tmp"),
+            "same run, other joiner": content.replace("&& rm /tmp", "&& rm /tmp/x; pip install extra && rm /tmp"),
+            "kept uv": content + "\nCOPY --from=uv /uv /usr/local/bin/uv\n",
+            "uv setting": content.replace("ENV HOME=", "ENV UV_NO_VERIFY_HASHES=1 HOME="),
+            "third stage": content + "\nFROM ${PYTHON_IMAGE}\n",
             "no digest": re.sub(r"@sha256:[a-f0-9]{64} AS uv", " AS uv", content),
             "no mount": content.replace("--mount=from=uv", "--mount=from=other"),
             "seed pip": content.replace("--without-pip", ""),
@@ -561,7 +585,7 @@ def test_tiny_uv_installs(config: dict[str, object]) -> bool:
             "Python download": content.replace("UV_PYTHON_DOWNLOADS=never", ""),
         }
         for name, mutated in mutations.items():
-            if tiny_uv_install_valid(mutated):
+            if mutated == content or tiny_uv_install_valid(mutated):
                 print(f"{relative}: accepted uv negative control {name}", file=sys.stderr)
                 return False
     return True
