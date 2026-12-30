@@ -85,8 +85,11 @@ type flightKey struct {
 	key    string
 	epoch  uint64
 	fenced bool
-	reload bool // reload keeps a view whose type differs from the warm entry out of the flights that may end on it.
+	load   bool // Ordinary misses and mismatched warm waiters must share a flight that always returns bytes.
 }
+
+// warmValue preserves the leader's exact view type even when a waiter accepts any dynamic value.
+type warmValue[V any] struct{ value V }
 
 // flightResult holds either the stored bytes or, with raw nil, the L1 entry that ended the flight.
 type flightResult struct {
@@ -147,11 +150,12 @@ func (t *Typed[V]) key(k string) string {
 }
 
 // Get returns the value for k, reading through L1 → L2 → loader. The first
-// tier that has it wins and back-fills the faster tiers it skipped. Concurrent
-// Gets for the same key share one flight, which fills L1 before any waiter is
-// released so a Get that starts after the flight ends finds the entry (unless a
-// concurrent write superseded or fenced the fill, or decoding as V failed).
-// Views sharing a prefix fill L1 with the flight leader's type. A later flight can replace it with a different type.
+// tier that has it wins and back-fills the faster tiers it skipped. Only views
+// of the same type can reuse a warm L1 recheck. Other waiters and concurrent
+// unfenced misses share one load per key and epoch and decode the stored bytes
+// as their own type. The load fills L1 before releasing waiters unless a
+// concurrent write superseded or fenced the fill, or decoding as the leader's type failed.
+// Views sharing a prefix fill L1 with the load leader's type. A later load can replace it with a different type.
 //
 // Each Get fenced by a pending shared-L2 write reads L2 on its own. A decodable
 // hit wins. An L2 error uses the current warm L1 entry when present. An L2 miss,
@@ -178,13 +182,21 @@ func (t *Typed[V]) Get(ctx context.Context, k string, loader Loader[V]) (V, erro
 
 // getAfterMiss keeps callers from different mutation epochs in separate flights.
 func (t *Typed[V]) getAfterMiss(ctx context.Context, key string, epoch uint64, loader Loader[V]) (V, error) {
-	result, err := t.fly(ctx, flightKey{key: key, epoch: epoch}, loader)
+	flight := flightKey{key: key, epoch: epoch}
+	result, _, err := t.tt.group.Do(ctx, flight, func(flightCtx context.Context) (flightResult, error) {
+		// Another flight may have filled L1 between the miss and this flight.
+		current := t.l1Snapshot(key)
+		if current.ok && current.epoch == epoch && !current.fenced {
+			return flightResult{warm: warmValue[V]{current.cached}}, nil
+		}
+		return t.loadFlight(flightCtx, key, epoch, loader)
+	})
 	if err == nil && result.raw == nil {
-		if warm, ok := result.warm.(V); ok {
-			return warm, nil
+		if warm, ok := result.warm.(warmValue[V]); ok {
+			return warm.value, nil
 		}
 		// The leader's type may lack fields of V, so only a flight that carries the stored bytes can answer.
-		result, err = t.fly(ctx, flightKey{key: key, epoch: epoch, reload: true}, loader)
+		result, err = t.loadFlight(ctx, key, epoch, loader)
 	}
 	if err != nil {
 		var zero V
@@ -193,20 +205,16 @@ func (t *Typed[V]) getAfterMiss(ctx context.Context, key string, epoch uint64, l
 	return decodeLoadedValue[V](result.raw)
 }
 
-// fly fills L1 before the flight releases its waiters.
-func (t *Typed[V]) fly(ctx context.Context, flight flightKey, loader Loader[V]) (flightResult, error) {
+// loadFlight fills L1 before releasing waiters from either path.
+func (t *Typed[V]) loadFlight(ctx context.Context, key string, epoch uint64, loader Loader[V]) (flightResult, error) {
+	flight := flightKey{key: key, epoch: epoch, load: true}
 	result, _, err := t.tt.group.Do(ctx, flight, func(flightCtx context.Context) (flightResult, error) {
-		// Another flight may have filled L1 between the miss and this flight.
-		current := t.l1Snapshot(flight.key)
-		if !flight.reload && current.ok && current.epoch == flight.epoch && !current.fenced {
-			return flightResult{warm: current.cached}, nil
-		}
-		raw, value, loadErr := t.load(flightCtx, flight.key, flight.epoch, loader)
+		raw, value, loadErr := t.load(flightCtx, key, epoch, loader)
 		if loadErr != nil {
 			return flightResult{}, loadErr
 		}
 		if value != nil {
-			t.setL1IfCurrent(flight.key, *value, flight.epoch)
+			t.setL1IfCurrent(key, *value, epoch)
 		}
 		return flightResult{raw: raw}, nil
 	})

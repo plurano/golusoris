@@ -129,14 +129,20 @@ func awaitAsyncGet[V any](t *testing.T, done <-chan asyncGetResult[V], label str
 // TestFlightFill_NoSecondLoadAfterFlightEnds verifies that the flight fills L1 before releasing waiters.
 func TestFlightFill_NoSecondLoadAfterFlightEnds(t *testing.T) {
 	t.Parallel()
+	testFlightModes(t, runFlightFillNoSecondLoad)
+}
+
+// testFlightModes keeps all cache workers inside the bubble so a blocked waiter is observable.
+func testFlightModes(t *testing.T, run func(*testing.T, *TwoTier)) {
+	t.Helper()
 	for mode, build := range typedViewModes() {
-		t.Run(mode, func(subtest *testing.T) {
-			subtest.Parallel()
-			synctest.Test(subtest, func(bubble *testing.T) {
-				tt := build(bubble)
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				tt := build(t)
 				// The expiry worker of L1 outlives the test, and synctest refuses to end a bubble with a live goroutine.
-				bubble.Cleanup(func() { require.True(bubble, tt.l1.StopAllGoroutines()) })
-				runFlightFillNoSecondLoad(bubble, tt)
+				t.Cleanup(func() { require.True(t, tt.l1.StopAllGoroutines()) })
+				run(t, tt)
 			})
 		})
 	}
@@ -201,9 +207,9 @@ func requirePostFlightL1Hit(t *testing.T, tt *TwoTier, view *Typed[gatedDecodeVa
 func TestFlightFill_UndecodableResultInstallsNothing(t *testing.T) {
 	t.Parallel()
 	for mode, build := range typedViewModes() {
-		t.Run(mode, func(subtest *testing.T) {
-			subtest.Parallel()
-			runFlightFillUndecodableInstallsNothing(subtest, build(subtest))
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			runFlightFillUndecodableInstallsNothing(t, build(t))
 		})
 	}
 }
@@ -232,9 +238,9 @@ func runFlightFillUndecodableInstallsNothing(t *testing.T, tt *TwoTier) {
 func TestFlightFill_WriteDuringFlightWins(t *testing.T) {
 	t.Parallel()
 	for mode, build := range typedViewModes() {
-		t.Run(mode, func(subtest *testing.T) {
-			subtest.Parallel()
-			runFlightFillWriteDuringFlightWins(subtest, build(subtest))
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			runFlightFillWriteDuringFlightWins(t, build(t))
 		})
 	}
 }
@@ -427,7 +433,7 @@ func TestFlightFill_WarmFlightKeepsOtherTypesFields(t *testing.T) {
 		_, _, flightErr := tt.group.Do(ctx, flightKey{key: "n:a", epoch: warm.epoch}, func(context.Context) (flightResult, error) {
 			close(entered)
 			<-blocked
-			return flightResult{warm: warm.cached}, nil
+			return flightResult{warm: warmValue[narrowView]{warm.cached}}, nil
 		})
 		return flightErr
 	})
@@ -446,12 +452,140 @@ func TestFlightFill_WarmFlightKeepsOtherTypesFields(t *testing.T) {
 	require.EqualValues(t, 2, stub.getCalls.Load(), "the wider view reads the stored bytes once")
 }
 
+// startAfterWarmMiss pauses a narrow leader until the caller that missed before the fill has joined it.
+func startAfterWarmMiss[V any](t *testing.T, view *Typed[V], loader Loader[V]) <-chan asyncGetResult[V] {
+	t.Helper()
+	ctx := t.Context()
+	miss := view.l1Snapshot("n:a")
+	require.False(t, miss.ok)
+	narrow := NewTyped[narrowView](view.tt, "n")
+	narrow.setL1("n:a", narrowView{A: 1})
+	warm := narrow.l1Snapshot("n:a")
+	require.True(t, warm.ok)
+	require.Equal(t, miss.epoch, warm.epoch)
+	done := make(chan asyncGetResult[V], 1)
+	_, shared, err := view.tt.group.Do(ctx, flightKey{key: "n:a", epoch: warm.epoch}, func(context.Context) (flightResult, error) {
+		go func() {
+			value, getErr := view.getAfterMiss(ctx, "n:a", miss.epoch, loader)
+			done <- asyncGetResult[V]{value: value, err: getErr}
+		}()
+		synctest.Wait()
+		return flightResult{warm: warmValue[narrowView]{warm.cached}}, nil
+	})
+	require.NoError(t, err)
+	require.True(t, shared)
+	return done
+}
+
+// TestFlightFill_WarmInterface guards against treating assignability to any as identical view types.
+func TestFlightFill_WarmInterface(t *testing.T) {
+	t.Parallel()
+	testFlightModes(t, func(t *testing.T, tt *TwoTier) {
+		t.Helper()
+		stub, shared := tt.l2.(*stubL2)
+		if shared {
+			stub.data["n:a"] = []byte(`{"a":1,"b":2}`)
+		}
+		var loads atomic.Int32
+		done := startAfterWarmMiss(t, NewTyped[any](tt, "n"), func(context.Context) (any, error) {
+			loads.Add(1)
+			return wideView{A: 1, B: 2}, nil
+		})
+		out := awaitAsyncGet(t, done, "interface waiter")
+		require.NoError(t, out.err)
+		require.Equal(t, map[string]any{"a": float64(1), "b": float64(2)}, out.value)
+		if shared {
+			require.EqualValues(t, 1, stub.getCalls.Load())
+			require.Zero(t, loads.Load())
+		} else {
+			require.EqualValues(t, 1, loads.Load())
+		}
+	})
+}
+
+// TestFlightFill_FallbackFirst catches ordinary misses that start another loader during fallback.
+func TestFlightFill_FallbackFirst(t *testing.T) {
+	t.Parallel()
+	testFlightModes(t, func(t *testing.T, tt *TwoTier) {
+		t.Helper()
+		runOverlappingLoads(t, tt, true)
+	})
+}
+
+// TestFlightFill_OrdinaryFirst catches a late fallback that bypasses an ordinary load.
+func TestFlightFill_OrdinaryFirst(t *testing.T) {
+	t.Parallel()
+	testFlightModes(t, func(t *testing.T, tt *TwoTier) {
+		t.Helper()
+		runOverlappingLoads(t, tt, false)
+	})
+}
+
+// startLateFallback resumes a waiter just after it rejected the previous flight's warm result.
+func startLateFallback(ctx context.Context, view *Typed[int], epoch uint64, loader Loader[int]) <-chan asyncGetResult[int] {
+	done := make(chan asyncGetResult[int], 1)
+	go func() {
+		result, err := view.loadFlight(ctx, "n:a", epoch, loader)
+		var value int
+		if err == nil {
+			value, err = decodeLoadedValue[int](result.raw)
+		}
+		done <- asyncGetResult[int]{value: value, err: err}
+	}()
+	return done
+}
+
+// runOverlappingLoads holds the first load until the second caller has joined or started a duplicate.
+func runOverlappingLoads(t *testing.T, tt *TwoTier, fallbackFirst bool) {
+	t.Helper()
+	view := NewTyped[int](tt, "n")
+	epoch := view.l1Snapshot("n:a").epoch
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	var loads atomic.Int32
+	loader := func(ctx context.Context) (int, error) {
+		if loads.Add(1) == 1 {
+			close(entered)
+		}
+		<-release
+		return 42, ctx.Err()
+	}
+	var first, second <-chan asyncGetResult[int]
+	if fallbackFirst {
+		first = startAfterWarmMiss(t, view, loader)
+	} else {
+		NewTyped[narrowView](tt, "n").setL1("n:a", narrowView{A: 1})
+		first = startAsyncGet(t.Context(), view, "a", loader)
+	}
+	awaitFlightFillSignal(t, entered, "first loader did not start")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if fallbackFirst {
+		second = startAsyncGet(ctx, view, "a", loader)
+	} else {
+		second = startLateFallback(ctx, view, epoch, loader)
+	}
+	synctest.Wait()
+	cancel()
+	unblock()
+	a, b := awaitAsyncGet(t, first, "first caller"), awaitAsyncGet(t, second, "second caller")
+	require.EqualValues(t, 1, loads.Load())
+	require.NoError(t, a.err)
+	require.NoError(t, b.err)
+	require.Equal(t, 42, a.value)
+	require.Equal(t, 42, b.value)
+	if stub, ok := tt.l2.(*stubL2); ok {
+		require.EqualValues(t, 1, stub.getCalls.Load())
+	}
+}
+
 // TestFlightFill_ReloadCarriesBytes keeps a reload flight usable for every type even when L1 is warm for its leader.
 func TestFlightFill_ReloadCarriesBytes(t *testing.T) {
 	t.Parallel()
 	stub := newStubL2()
 	view, epoch := warmBeforeLateGet[int, int](t, stub)
-	result, err := view.fly(t.Context(), flightKey{key: "n:a", epoch: epoch, reload: true}, func(context.Context) (int, error) {
+	result, err := view.loadFlight(t.Context(), "n:a", epoch, func(context.Context) (int, error) {
 		return 0, errUnexpectedLoad
 	})
 	require.NoError(t, err)
@@ -463,33 +597,33 @@ func TestFlightFill_ReloadCarriesBytes(t *testing.T) {
 func TestFlightFill_IndependentCopies(t *testing.T) {
 	t.Parallel()
 	for _, source := range []string{"L2", "loader"} {
-		t.Run(source, func(row *testing.T) {
-			row.Parallel()
+		t.Run(source, func(t *testing.T) {
+			t.Parallel()
 			stub := newStubL2()
 			if source == "L2" {
 				stub.data["n:k"] = []byte("[1]")
 			}
-			view := NewTyped[[]int](newTestTwoTier(row, stub), "n")
+			view := NewTyped[[]int](newTestTwoTier(t, stub), "n")
 			original := []int{1}
 			loads := 0
 			loader := func(context.Context) ([]int, error) {
 				loads++
 				return original, nil
 			}
-			got, err := view.Get(row.Context(), "k", loader)
-			require.NoError(row, err)
-			require.Equal(row, []int{1}, got)
+			got, err := view.Get(t.Context(), "k", loader)
+			require.NoError(t, err)
+			require.Equal(t, []int{1}, got)
 			got[0] = 2
-			require.Equal(row, []int{1}, original)
+			require.Equal(t, []int{1}, original)
 			original[0] = 3
-			next, nextErr := view.Get(row.Context(), "k", loader)
-			require.NoError(row, nextErr)
-			require.Equal(row, []int{1}, next)
-			require.EqualValues(row, 1, stub.getCalls.Load())
+			next, nextErr := view.Get(t.Context(), "k", loader)
+			require.NoError(t, nextErr)
+			require.Equal(t, []int{1}, next)
+			require.EqualValues(t, 1, stub.getCalls.Load())
 			if source == "L2" {
-				require.Zero(row, loads)
+				require.Zero(t, loads)
 			} else {
-				require.Equal(row, 1, loads)
+				require.Equal(t, 1, loads)
 			}
 		})
 	}
