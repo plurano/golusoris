@@ -343,16 +343,26 @@ for fault in stale fatal empty unexpected unreported unflagged invalid docker ve
 	esac
 done
 
-# Use the repository locks because main resolves the source root from its own script.
+# Check main against the repository locks or a fixture that must fail before Docker.
 assert_main_status() {
 	local stub_audit_src="$repo_root" stub_failure="$1" expected="$2" status=0
+	local mode="${3:---audit}" refusal="${4-}"
 	: >"$stub_docker_args"
 	: >"$stub_call_log"
 	: >"$stub_flagged_file"
 	if [[ "$stub_failure" == finding ]]; then
 		printf '%s\tCVE-first\n' "$audit_lock" >"$stub_flagged_file"
 	fi
-	TMPDIR="$suite_root" main --audit >"$audit_out" 2>"$audit_err" || status=$?
+	TMPDIR="$suite_root" main "$mode" >"$audit_out" 2>"$audit_err" || status=$?
+	if [[ -n "$refusal" ]]; then
+		if [[ -s "$stub_docker_args" ]]; then
+			fail_audit_case "main $mode $stub_failure" "Docker ran before refusal ($(cat "$audit_err"))"
+		fi
+		if ((status != expected)) || ! grep -Fxq -- "$refusal" "$audit_err"; then
+			fail_audit_case "main $mode $stub_failure" "expected exit $expected before Docker with '$refusal', got $status ($(cat "$audit_err"))"
+		fi
+		return 0
+	fi
 	if ((status != expected)) || [[ ! -s "$stub_docker_args" || -s "$stub_ignore_log" ]]; then
 		fail_audit_case "main $stub_failure" "expected $expected, got $status ($(cat "$audit_err"))"
 	fi
@@ -449,11 +459,6 @@ if ((audit_status != 1)); then
 	fail_audit_case "scoped finding through process_locks" "expected exit 1, got $audit_status ($(cat "$audit_err"))"
 fi
 : >"$stub_flagged_file"
-audit_status=0
-process_locks --audit "$stub_audit_src" 3 '' >"$audit_out" 2>"$audit_err" || audit_status=$?
-if ((audit_status != 3)) || ! grep -Fq 'Dockerfile not found' "$audit_err"; then
-	fail_audit_case "full audit without Dockerfiles" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
-fi
 
 # Missing lock in audit fails closed before Docker runs.
 rm "$stub_audit_src/$copier_lock"
@@ -547,8 +552,11 @@ assert_compile_write_refused() {
 		stub_compile_pkg="$pkg" stub_compile_fault="$fault" \
 			process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || write_status=$?
 	fi
-	if ((write_status == 0)) || [[ "$(cat "$audit_out")" == *"tiny trainer locks: write"* ]]; then
-		fail_audit_case "$case_name" "expected non-zero --write failure, got $write_status ($(cat "$audit_out" "$audit_err"))"
+	if ((write_status != 1)) || [[ "$(cat "$audit_out")" == *"tiny trainer locks: write"* ]]; then
+		fail_audit_case "$case_name" "expected --write to exit 1, got $write_status ($(cat "$audit_out" "$audit_err"))"
+	fi
+	if [[ "$pkg" == pip-audit && "$(grep -Fxc compile "$stub_docker_args")" != "$MAX_LOCK_CONTEXTS" ]]; then
+		fail_audit_case "$case_name" "expected $MAX_LOCK_CONTEXTS compile calls before failure"
 	fi
 	for lock in "${all_locks[@]}"; do
 		if ! cmp -s "$snapshot_dir/$lock" "$stub_compile_src/$lock"; then
@@ -560,7 +568,10 @@ assert_compile_write_refused() {
 assert_compile_write_refused "copier compile without lock" copier no-output
 assert_compile_write_refused "copier compile failure" copier fail
 assert_compile_write_refused "docker compile failure" '' docker
-# Keep the Copier update pending so a partial write changes the fourth lock.
+# Make even a single premature install visible to cmp.
+for target in "${LOCK_TARGETS[@]}"; do
+	printf '# pending update\n' >>"$stub_compile_src/$target/requirements.lock"
+done
 assert_compile_write_refused "pip-audit compile without lock" pip-audit no-output
 assert_compile_write_refused "pip-audit compile failure" pip-audit fail
 (
@@ -582,6 +593,9 @@ assert_compile_write_refused "pip-audit compile failure" pip-audit fail
 		fail_audit_case "pip-audit header printf failure" "expected $MAX_LOCK_CONTEXTS headers, got $header_count"
 	fi
 )
+# Bash 3.2 ignores failed subshells under set -e, and attaching || would disable it inside.
+subshell_status=$?
+((subshell_status == 0)) || exit "$subshell_status"
 printf 'fixture==1.0\n' >"$suite_root/generated.lock"
 expect_failure add_spdx_header "$positive_fixture" "$suite_root"
 expect_failure materialize_lock --write "$suite_root/generated.lock" "$suite_root/missing-dir/requirements.lock"
@@ -604,6 +618,63 @@ assert_usage_refused --check ai/tiny/trainers/gemma
 assert_usage_refused --check "$COPIER_LOCK_TARGET"
 assert_usage_refused --write "$COPIER_LOCK_TARGET"
 assert_usage_refused --bogus
+
+# Source a copy so even a broken --write can only install into the fixture.
+(
+	cp "$repo_root/scripts/ci/"{tiny-trainer-locks.sh,*.py} "$stub_compile_src/scripts/ci/"
+	mkdir -p "$stub_compile_src/.trivy"
+	cp "$stub_vex" "$stub_compile_src/.trivy/"
+	# shellcheck source=scripts/ci/tiny-trainer-locks.sh
+	source "$stub_compile_src/scripts/ci/tiny-trainer-locks.sh"
+	sidecar_dockerfile="$stub_compile_src/${sidecar_lock%/*}/Dockerfile"
+	# Control: the untouched fixture reaches Docker, so an empty Docker log below means a refusal.
+	: >"$stub_docker_args"
+	stub_audit_src="$stub_compile_src" TMPDIR="$suite_root" main --audit >"$audit_out" 2>"$audit_err" ||
+		fail_audit_case "fixture audit" "expected exit 0, got $? ($(cat "$audit_err"))"
+	if [[ ! -s "$stub_docker_args" ]]; then
+		fail_audit_case "fixture audit" "Docker did not start"
+	fi
+	cp "$no_arg_fixture" "$sidecar_dockerfile"
+	reason="$sidecar_dockerfile: missing ARG PYTHON_IMAGE= directive"
+	assert_main_status missing-version 1 --check "$reason"
+	assert_main_status missing-version 1 --write "$reason"
+	assert_main_status missing-version 3 --audit "$reason"
+	cp "$positive_fixture" "$sidecar_dockerfile"
+
+	collect_target_versions "$stub_compile_src" 1
+	# shellcheck disable=SC2329 # process_locks calls this stub indirectly.
+	# Keep the collected versions fixed so each case changes exactly one count.
+	collect_target_versions() { :; }
+	reason="lock authority must contain exactly $MAX_LOCK_TARGETS target entries"
+	for mismatch in short-target extra-target short-version extra-version short-cutoff extra-cutoff; do
+		(
+			case "$mismatch" in
+				short-target) unset 'LOCK_TARGETS[MAX_LOCK_TARGETS-1]' ;;
+				extra-target) LOCK_TARGETS+=("$COPIER_LOCK_TARGET") ;;
+				short-version) unset 'process_locks_versions[MAX_LOCK_TARGETS-1]' ;;
+				extra-version) process_locks_versions+=("$COPIER_PYTHON_VERSION") ;;
+				short-cutoff) unset 'LOCK_CUTOFF_NAMES[MAX_LOCK_TARGETS-1]' ;;
+				extra-cutoff) LOCK_CUTOFF_NAMES+=(COPIER_LOCK_EXCLUDE_NEWER) ;;
+			esac
+			assert_main_status "$mismatch" 1 --check "$reason"
+			assert_main_status "$mismatch" 1 --write "$reason"
+			assert_main_status "$mismatch" 3 --audit "$reason"
+		)
+		subshell_status=$?
+		((subshell_status == 0)) || exit "$subshell_status"
+	done
+)
+subshell_status=$?
+((subshell_status == 0)) || exit "$subshell_status"
+
+# A full audit also refuses a missing Dockerfile before starting Docker.
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+: >"$stub_docker_args"
+audit_status=0
+process_locks --audit "$stub_audit_src" 3 '' >"$audit_out" 2>"$audit_err" || audit_status=$?
+if ((audit_status != 3)) || [[ -s "$stub_docker_args" ]] || ! grep -Fq 'Dockerfile not found' "$audit_err"; then
+	fail_audit_case "full audit without Dockerfiles" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
+fi
 
 # Write a VEX file whose only statement covers pillow 13.0.0 and expires on $1.
 write_pillow_vex() {
