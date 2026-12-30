@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	udevlib "github.com/jochenvg/go-udev"
@@ -205,6 +206,161 @@ func TestForwardEventsStopsWhenConsumerGone(t *testing.T) {
 	}
 }
 
+// A stalled consumer must not prevent go-udev from reporting its terminal error.
+func TestForwardEventsFailureWithFullBuffer(t *testing.T) {
+	t.Parallel()
+	dev := sysDevice(t, "/sys/devices/virtual/net/lo")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		devices := make(chan *udevlib.Device, 2)
+		devices <- dev
+		devices <- dev
+		errs := make(chan error)
+		events := make(chan Event, 1)
+		mon := &Monitor{ch: events}
+		go forwardEvents(ctx, devices, errs, events)
+		synctest.Wait()
+
+		select {
+		case errs <- errEpoll:
+		default:
+			t.Error("go-udev cannot send the terminal error with a full event buffer")
+		}
+		close(errs)
+		close(devices)
+		synctest.Wait()
+		if ev, ok := <-mon.Events(); !ok || ev.Subsystem != "net" {
+			t.Fatalf("first buffered event = %+v, open = %t, want net", ev, ok)
+		}
+		if _, ok := <-mon.Events(); ok {
+			t.Fatal("Events() still open after terminal error")
+		}
+	})
+}
+
+// A burst can outlast the old receive limit before go-udev checks cancellation.
+func TestForwardEventsDrainsBurstAfterCancel(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	dev := sysDevice(t, "/sys/devices/virtual/net/lo")
+	devices := make(chan *udevlib.Device, 1025)
+	for range cap(devices) {
+		devices <- dev
+	}
+	close(devices)
+	events := make(chan Event, 1)
+	forwardEvents(ctx, devices, nil, events)
+	if pending := len(devices); pending != 0 {
+		t.Fatalf("%d devices left undrained after cancellation", pending)
+	}
+	if _, ok := <-events; ok {
+		t.Fatal("canceled monitor published an event")
+	}
+}
+
+// go-udev can keep sending long after cancellation while a burst is in progress.
+func TestDrainDevicesOutlastsSlowBurst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const burstSize = 1025
+		ctx, cancel := context.WithCancel(t.Context())
+		devices := make(chan *udevlib.Device)
+		done := make(chan struct{})
+		sent := 0
+		go func() {
+			defer close(done)
+			defer close(devices)
+			var dev udevlib.Device
+			for range burstSize {
+				time.Sleep(time.Second)
+				select {
+				case devices <- &dev:
+					sent++
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+
+		drainDevices(devices, nil)
+		cancel()
+		<-done
+		if sent != burstSize {
+			t.Fatalf("drainDevices returned after %d of %d sends", sent, burstSize)
+		}
+	})
+}
+
+// An error proves that go-udev is still running, so it restarts the idle limit like a device.
+func TestDrainDevicesErrorRestartsIdleLimit(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const gap = drainTimeout * 3 / 4
+		ctx, cancel := context.WithCancel(t.Context())
+		devices := make(chan *udevlib.Device)
+		errs := make(chan error)
+		done := make(chan struct{})
+		received := false
+		go func() {
+			defer close(done)
+			defer close(devices)
+			time.Sleep(gap)
+			select {
+			case errs <- errEpoll:
+			case <-ctx.Done():
+				return
+			}
+			time.Sleep(gap)
+			var dev udevlib.Device
+			select {
+			case devices <- &dev:
+				received = true
+			case <-ctx.Done():
+			}
+		}()
+
+		drainDevices(devices, errs)
+		cancel()
+		<-done
+		if !received {
+			t.Fatal("drainDevices returned before the device that followed an error")
+		}
+	})
+}
+
+// Counting receives alone cannot bound a wait on silent channels.
+func TestDrainDevicesStopsWhenProducerStalls(t *testing.T) {
+	t.Parallel()
+	for name, send := range map[string]func(chan<- *udevlib.Device, chan<- error){
+		"silent":       func(chan<- *udevlib.Device, chan<- error) {},
+		"after device": func(devices chan<- *udevlib.Device, _ chan<- error) { devices <- nil },
+		"after error":  func(_ chan<- *udevlib.Device, errs chan<- error) { errs <- errEpoll },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				devices := make(chan *udevlib.Device)
+				defer close(devices)
+				errs := make(chan error)
+				done := make(chan struct{})
+				go func() {
+					drainDevices(devices, errs)
+					close(done)
+				}()
+				send(devices, errs)
+				synctest.Sleep(closeWait)
+				select {
+				case <-done:
+				default:
+					t.Fatal("drainDevices still waiting for a stalled producer")
+				}
+			})
+		})
+	}
+}
+
 func TestForwardEventsDrainsDevicesAfterCancel(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -283,6 +439,16 @@ func TestNewMonitorStopsOnCancel(t *testing.T) {
 	waitClosed(t, mon.Events())
 }
 
+// Reject invalid input before a background goroutine dereferences the context.
+func TestNewMonitorRejectsNilContext(t *testing.T) {
+	t.Parallel()
+	mon, err := NewMonitor(nil) //nolint:staticcheck // Exercise the nil guard.
+	if mon != nil || err == nil {
+		t.Fatalf("NewMonitor(nil) = (%v, %v), want nil monitor and error", mon, err)
+	}
+}
+
+// TestNewMonitorWithCanceledContext checks that a canceled context yields a stopped monitor with a closed stream.
 func TestNewMonitorWithCanceledContext(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -295,5 +461,12 @@ func TestNewMonitorWithCanceledContext(t *testing.T) {
 	if mon == nil {
 		t.Fatal("NewMonitor() = nil monitor, want non-nil")
 	}
-	waitClosed(t, mon.Events())
+	select {
+	case _, ok := <-mon.Events():
+		if ok {
+			t.Fatal("already canceled monitor delivered an event")
+		}
+	default:
+		t.Fatal("already canceled monitor returned an open channel")
+	}
 }

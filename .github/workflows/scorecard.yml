@@ -10,8 +10,9 @@ name: Scorecard
 
 # Cancel a stale run when a newer commit supersedes it (#196).
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # workflow_call runs inherit github.workflow from the caller, so prefix literally to avoid cancelling it.
+  group: scorecard-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 on:
   pull_request:
@@ -52,9 +53,12 @@ jobs:
         if: github.event_name != 'merge_group'
         with:
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Run Scorecard
         if: github.event_name != 'merge_group'
-        uses: ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e # v2.5.0
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: results.sarif
           results_format: sarif
@@ -77,6 +81,6 @@ jobs:
           retention-days: 5
       - name: Upload to code-scanning
         if: github.event_name != 'merge_group'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: results.sarif

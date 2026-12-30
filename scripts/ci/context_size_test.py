@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import context_size
 import repo_git
+from scratch_write_support import ScratchWriteMixin
 
 ROOT = Path(__file__).resolve().parents[2]
 CAP = context_size.WINDSURF_CHARS_PER_FILE
@@ -24,7 +25,7 @@ NEAR = (CAP * 95 + 99) // 100
 CHAIN_NEAR = (context_size.CODEX_BYTES_PER_CHAIN * 95 + 99) // 100
 
 
-class ContextSizeTest(unittest.TestCase):
+class ContextSizeTest(ScratchWriteMixin, unittest.TestCase):
     """Positive, negative and boundary cases for both client caps."""
 
     def setUp(self) -> None:
@@ -38,14 +39,6 @@ class ContextSizeTest(unittest.TestCase):
         subprocess.run(  # noqa: S603 - fixed git command on runner PATH. # nosec B603
             [str(git), *args], cwd=self.root, check=True, capture_output=True, timeout=60
         )
-
-    def write(self, name: str, text: str, *, stage: bool = True) -> None:
-        """Write a file into the scratch repository and optionally stage it."""
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.encode("utf-8"))
-        if stage:
-            self.git("add", "--", name)
 
     def check(self) -> list[str]:
         """Return the checker's findings for the scratch repository."""

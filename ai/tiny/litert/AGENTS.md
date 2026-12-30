@@ -29,7 +29,7 @@ compatibility only. Validation rejects every identifier.
 
 ## Image runtime
 
-- TensorFlow `2.21.0`; Keras `3.15.1`; Python `3.11.16`.
+- TensorFlow, Keras: pins in `ai/tiny/trainers/litert/requirements.in`; Python `3.11.16`.
 - `pretrained=false`; digest-pinned weight staging absent.
 - Archive: traversal, link, special-file, member, expansion bounds.
 - Images: extension plus header match; count, encoded bytes, dimensions,

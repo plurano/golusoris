@@ -1,17 +1,17 @@
-# Variant for media-heavy apps needing system libs (libav, libvips, opencv, tesseract).
+# Variant for media-heavy apps needing system libs (libav, libvips, tesseract).
+# Wolfi OS stopped publishing opencv (4.13 unindexed, no opencv-dev); apps needing it bring their own build.
 # Uses Chainguard wolfi-base which lets us apk add system packages.
 
 # ---- Build stage ----
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:be019c1c74fe69204a42c4e10bc4d886a49bf5403ffa74374ef7baa408fc9a26 AS builder
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22 AS builder
 
 RUN apk add --no-cache \
     go-1.27=1.27.5-r0 \
-    build-base=1-r10 \
+    build-base=1-r11 \
     pkgconf=3.0.11-r1 \
     ffmpeg-9.0-dev=9.0.2-r10 \
-    libvips-dev=8.18.7-r4 \
-    glycin-2=2.2.6-r0 \
-    opencv-dev=4.13.0-r4 \
+    libvips-dev=8.19.0-r1 \
+    glycin-2=2.2.6-r5 \
     tesseract-dev=5.5.2-r8
 
 WORKDIR /src
@@ -34,13 +34,12 @@ RUN CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -o /out/app ./cmd/app
 
 # ---- Runtime stage ----
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:be019c1c74fe69204a42c4e10bc4d886a49bf5403ffa74374ef7baa408fc9a26
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22
 
 RUN apk add --no-cache \
     ffmpeg-9.0=9.0.2-r10 \
-    libvips=8.18.7-r4 \
-    glycin-2=2.2.6-r0 \
-    opencv=4.13.0-r4 \
+    libvips=8.19.0-r1 \
+    glycin-2=2.2.6-r5 \
     tesseract=5.5.2-r8 \
     tesseract-eng=5.5.2-r8
 

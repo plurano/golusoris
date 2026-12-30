@@ -20,6 +20,35 @@ MAX_HOOK_ENTRIES = 64
 HOOK_COMMAND_PATTERN = re.compile(
     r'^(?:python3 )?"\$CLAUDE_PROJECT_DIR"/(?P<rel>[^"\'\s]+)$'
 )
+# The engine writes this row with a bare program name; a client without praetorctl runs on.
+ENGINE_HOOKS = frozenset(
+    {("PreToolUse", "^AskUserQuestion$", "praetorctl hook claude pre-tool")}
+)
+# Dropping or rewording one of these rows in the settings switches a guard off.
+REQUIRED_GUARDS = frozenset(
+    {
+        ("PreToolUse", "Bash", '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard-bash.sh'),
+        (
+            "PreToolUse",
+            "Bash",
+            'python3 "$CLAUDE_PROJECT_DIR"/.config/agent/hooks/block_evasion.py',
+        ),
+        (
+            "PreToolUse",
+            "Edit|Write",
+            '"$CLAUDE_PROJECT_DIR"/.claude/hooks/guard-go-edit.sh',
+        ),
+        (
+            "PostToolUse",
+            "Edit|Write",
+            '"$CLAUDE_PROJECT_DIR"/.claude/hooks/format-go-write.sh',
+        ),
+    }
+)
+RECORDING_STUB = '''#!/bin/sh
+printf '%s\\n' "$@" > "$HOME/argv"
+cat > "$HOME/stdin"
+'''
 
 
 def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -138,6 +167,7 @@ def _validate_hook_command(
 
 
 def check_settings(data: dict, root: Path) -> list[str]:
+    """Report every hook command that is neither an engine hook nor a guard script of this repository."""
     if not isinstance(data, dict):
         return ["settings root must be a dict"]
 
@@ -146,18 +176,26 @@ def check_settings(data: dict, root: Path) -> list[str]:
         return problems
 
     # Validate each collected command against repository policy.
-    for event_name, _matcher, command in entries:
+    for event_name, matcher, command in entries:
+        if (event_name, matcher, command) in ENGINE_HOOKS:
+            continue
         problems.extend(_validate_hook_command(event_name, command, root))
 
     return problems
 
 
-def planted_settings(command: str) -> dict:
+def missing_guards(data: dict) -> set[tuple[str, str, str]]:
+    """Return the required guard hooks that the settings do not configure."""
+    entries, _ = _collect_command_entries(data)
+    return set(REQUIRED_GUARDS.difference(entries))
+
+
+def planted_settings(command: str, matcher: str = "Bash") -> dict:
     return {
         "hooks": {
             "PreToolUse": [
                 {
-                    "matcher": "Bash",
+                    "matcher": matcher,
                     "hooks": [{"type": "command", "command": command}],
                 }
             ]
@@ -172,9 +210,11 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
         self.assertEqual(problems, [], f"settings validation failed: {problems}")
 
     def test_hooks_run_from_outside_checkout(self) -> None:
+        """Every configured guard hook runs when the working directory is not the checkout."""
         settings = load_settings(SETTINGS_PATH)
         entries, _ = _collect_command_entries(settings)
-        self.assertGreater(len(entries), 0, "no hook commands configured")
+        guards = [entry for entry in entries if entry not in ENGINE_HOOKS]
+        self.assertGreater(len(guards), 0, "no guard hook configured")
 
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp_path = Path(tmp_str)
@@ -184,7 +224,7 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
                 "HOME": str(tmp_path),
             }
             # Execute each hook from outside checkout with benign input envelope.
-            for event_name, matcher, command in entries:
+            for event_name, matcher, command in guards:
                 if matcher == "Bash":
                     payload = {
                         "tool_name": "Bash",
@@ -221,6 +261,94 @@ class ClaudeHooksPolicyTest(unittest.TestCase):
                         f"stderr: {result.stderr}"
                     )
                     self.assertEqual(result.returncode, 0, failure_msg)
+
+    def test_every_guard_hook_is_configured(self) -> None:
+        """Each guard of this repository is present, and the check names one that is taken out."""
+        settings = load_settings(SETTINGS_PATH)
+        self.assertEqual(missing_guards(settings), set())
+
+        for event_name, matcher, command in sorted(REQUIRED_GUARDS):
+            with self.subTest(event=event_name, matcher=matcher, command=command):
+                planted = load_settings(SETTINGS_PATH)
+                for group in planted["hooks"][event_name]:
+                    if group["matcher"] == matcher:
+                        group["hooks"] = [
+                            hook for hook in group["hooks"] if hook["command"] != command
+                        ]
+                self.assertEqual(
+                    missing_guards(planted), {(event_name, matcher, command)}
+                )
+
+        only_engine = planted_settings(
+            "praetorctl hook claude pre-tool", "^AskUserQuestion$"
+        )
+        self.assertEqual(missing_guards(only_engine), REQUIRED_GUARDS)
+
+    def test_engine_hooks_reach_the_engine(self) -> None:
+        """Each allowed engine hook passes its arguments and input to praetorctl."""
+        entries, _ = _collect_command_entries(load_settings(SETTINGS_PATH))
+        engine_entries = [entry for entry in entries if entry in ENGINE_HOOKS]
+        self.assertEqual(set(engine_entries), ENGINE_HOOKS)
+
+        for event_name, matcher, command in engine_entries:
+            with (
+                self.subTest(event=event_name, matcher=matcher, command=command),
+                tempfile.TemporaryDirectory() as tmp_str,
+            ):
+                tmp_path = Path(tmp_str)
+                stub = tmp_path / "bin/praetorctl"
+                stub.parent.mkdir()
+                stub.write_text(RECORDING_STUB, encoding="utf-8")
+                stub.chmod(0o755)
+                payload = json.dumps({"tool_name": "AskUserQuestion"})
+                result = subprocess.run(  # noqa: S603 - fixed system shell on runner PATH.
+                    ["sh", "-c", command],  # noqa: S607 - sh executable on runner PATH.
+                    cwd=tmp_str,
+                    env={
+                        "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
+                        "HOME": tmp_str,
+                    },
+                    input=payload,
+                    text=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                argv = (tmp_path / "argv").read_text(encoding="utf-8").split("\n")
+                self.assertEqual(argv, ["hook", "claude", "pre-tool", ""])
+                stdin = (tmp_path / "stdin").read_text(encoding="utf-8")
+                self.assertEqual(stdin, payload)
+
+    def test_checker_accepts_only_the_exact_engine_hook(self) -> None:
+        """A near variant of the engine hook, or the hook under another event, is refused."""
+        command = "praetorctl hook claude pre-tool"
+        matcher = "^AskUserQuestion$"
+        self.assertEqual(
+            check_settings(planted_settings(command, matcher), REPO_ROOT), []
+        )
+        refused = (
+            (command, "Bash"),
+            (f"{command}; true", matcher),
+            (f"{command} ", matcher),
+            ("praetorctl hook claude post-tool", matcher),
+            ("other hook claude pre-tool", matcher),
+        )
+        for planted, planted_matcher in refused:
+            with self.subTest(command=planted, matcher=planted_matcher):
+                problems = check_settings(
+                    planted_settings(planted, planted_matcher), REPO_ROOT
+                )
+                self.assertEqual(len(problems), 1, problems)
+
+        followed = planted_settings(command, matcher)
+        followed["hooks"]["PreToolUse"].extend(
+            planted_settings("true")["hooks"]["PreToolUse"]
+        )
+        self.assertEqual(len(check_settings(followed, REPO_ROOT)), 1)
+
+        moved = planted_settings(command, matcher)
+        moved["hooks"]["PostToolUse"] = moved["hooks"].pop("PreToolUse")
+        self.assertEqual(len(check_settings(moved, REPO_ROOT)), 1)
 
     def test_checker_refuses_planted_commands(self) -> None:
         problems = check_settings(

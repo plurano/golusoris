@@ -19,10 +19,11 @@ class GoModError(Exception):
 
 @dataclass(frozen=True)
 class GoMod:
-    """Required module paths and replacement targets in source order."""
+    """Required module paths, replacement targets in source order, and the direct requirements."""
 
     requires: frozenset[str]
     replace_targets: tuple[str, ...]
+    direct: frozenset[str] = frozenset()
 
 
 def read_go_mod(path: Path) -> GoMod:
@@ -55,6 +56,7 @@ def read_go_mod(path: Path) -> GoMod:
         return GoMod(
             frozenset(item["Path"] for item in requires),
             tuple(item["New"]["Path"] for item in replaces),
+            frozenset(item["Path"] for item in requires if not item.get("Indirect")),
         )
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise GoModError(f"invalid module JSON from Go for {path}: {error}") from error

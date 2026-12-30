@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"code.dny.dev/ssrf"
+
+	"github.com/golusoris/golusoris/internal/requesterr"
 )
 
 // Safety errors shared by bounded fetch and strip operations.
@@ -96,7 +98,7 @@ func (f *fetcher) Fetch(
 ) (io.ReadCloser, string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return nil, "", fmt.Errorf("storage/safety: parse url: %w", err)
+		return nil, "", fmt.Errorf("storage/safety: parse url: %w", requesterr.Redact(err))
 	}
 	if err = f.checkScheme(u); err != nil {
 		return nil, "", err
@@ -133,17 +135,17 @@ func (f *fetcher) checkHost(u *url.URL) error {
 func (f *fetcher) do(ctx context.Context, target string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, fmt.Errorf("storage/safety: build request: %w", err)
+		return nil, fmt.Errorf("storage/safety: build request: %w", requesterr.Redact(err))
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
 		if isBlocked(err) {
-			return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, target)
+			return nil, fmt.Errorf("%w: %s", ErrBlockedAddress, req.URL.Hostname())
 		}
 		if errors.Is(err, ErrBadScheme) {
 			return nil, ErrBadScheme
 		}
-		return nil, fmt.Errorf("storage/safety: fetch: %w", err)
+		return nil, fmt.Errorf("storage/safety: fetch: %w", requesterr.Redact(err, ErrBlockedAddress))
 	}
 	return resp, nil
 }

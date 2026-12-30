@@ -77,8 +77,8 @@ restore_core_bare() {
 
 # Explicit suites are validated before scope selection so bad inputs never disappear.
 main() {
-	local root names path
-	local -a local_vars suites=()
+	local root names path env_var_line
+	local -a local_vars=() suites=()
 	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 	if (( $# > 132 )); then usage; return 2; fi
 	while (( $# > 0 )); do
@@ -93,15 +93,18 @@ main() {
 	if (( ${#suites[@]} > 64 )); then usage; return 2; fi
 	# A git hook exports GIT_DIR; inherited, it points every fixture git init at this repository.
 	names="$(git rev-parse --local-env-vars)"
-	mapfile -t local_vars <<<"$names"
-	unset "${local_vars[@]}"
+	local_vars=()
+	while IFS= read -r env_var_line; do
+		local_vars+=("$env_var_line")
+	done <<<"$names"
+	unset ${local_vars[@]+"${local_vars[@]}"}
 	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
-	for path in "${suites[@]}"; do
+	for path in ${suites[@]+"${suites[@]}"}; do
 		validate_suite "$root" "$path" || return 1
 	done
 	local python_bin
 	python_bin="$(find_python)"
-	run_tests "$root" "$python_bin" "${suites[@]}"
+	run_tests "$root" "$python_bin" ${suites[@]+"${suites[@]}"}
 }
 
 # Scope and run required repository Python test suites against the worktree.
@@ -110,7 +113,7 @@ run_tests() {
 	shift 2
 	if [[ -f "$root/scripts/ci/ci_scope.py" ]]; then
 		local rc=0
-		"$python_bin" "$root/scripts/ci/ci_scope.py" --root "$root" any '*.py' 'scripts/ci/*' '.config/lefthook/*' '*AGENTS.md' '*SKILL.md' || rc=$?
+		"$python_bin" "$root/scripts/ci/ci_scope.py" --root "$root" any '*.py' 'scripts/ci/*' 'scripts/*_test.sh' '.config/lefthook/*' '*AGENTS.md' '*SKILL.md' || rc=$?
 		case "$rc" in
 			0) ;;
 			1)
@@ -135,14 +138,22 @@ run_tests() {
 		'scripts/ci/skill_frontmatter_test.py'
 		'scripts/ci/tiny-litert-sidecar-docs-policy_test.py'
 		'scripts/ci/docstring_coverage_policy_test.py'
+		'scripts/ci/discarded_stdout_policy_test.py'
 		'scripts/ci/docker_mirror_order_test.py'
+		'scripts/ci/bash32_compat_test.py'
+		'scripts/ci/download_retry_test.py'
+		'scripts/ci/checkout_stall_policy_test.py'
+		'scripts/ci/cache_save_policy_test.py'
 	)
-	local test_file bare_before
-	local -A seen=()
+	local test_file bare_before seen_suites=$'\n'
+	local -a seen=()
 	bare_before="$(core_bare "$root")"
-	for test_file in "${tests[@]}" "$@"; do
-		if [[ -n "${seen[$test_file]:-}" ]]; then continue; fi
-		seen["$test_file"]=1
+	for test_file in ${tests[@]+"${tests[@]}"} "$@"; do
+		case "$seen_suites" in
+			*$'\n'"$test_file"$'\n'*) continue ;;
+		esac
+		seen_suites+="$test_file"$'\n'
+		seen+=("$test_file")
 		validate_suite "$root" "$test_file" || return 1
 		run_suite "$root" "$python_bin" "$test_file" "$bare_before" || return $?
 	done

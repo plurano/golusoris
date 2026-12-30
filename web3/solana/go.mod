@@ -1,10 +1,11 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/web3/solana. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/web3/solana
 
 go 1.27.5
 
 require (
 	github.com/gagliardetto/binary v0.8.0
-	github.com/solana-foundation/solana-go/v2 v2.1.0
+	github.com/solana-foundation/solana-go/v2 v2.4.0
 	github.com/stretchr/testify v1.12.1
 )
 

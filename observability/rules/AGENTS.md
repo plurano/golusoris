@@ -6,7 +6,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Agent guide — observability/rules
 
-Prometheus alerting + recording rules in Go: `monitoring.coreos.com/v1` PrometheusRule (prometheus-operator types, v0.94.1) or plain rule file for `promtool`. Runbook URL mandatory per alert. Stateless; no fx module.
+Prometheus alerting + recording rules in Go: `monitoring.coreos.com/v1` PrometheusRule (prometheus-operator types) or plain rule file for `promtool`. Runbook URL mandatory per alert. Stateless; no fx module.
 
 ## API
 

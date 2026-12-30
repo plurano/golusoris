@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1271,4 +1272,146 @@ func TestWalkLocalObjects_CapsVisitedEntries(t *testing.T) {
 	if counted.entries > 80 {
 		t.Fatalf("visited %d entries; want at most 80", counted.entries)
 	}
+}
+
+// openTestLocalLock opens one unlocked handle that the test closes.
+func openTestLocalLock(t *testing.T, root *os.Root) *localOperationLock {
+	t.Helper()
+	file, err := openLocalLockFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock := &localOperationLock{file: file}
+	t.Cleanup(func() {
+		if closeErr := lock.Close(); closeErr != nil && !errors.Is(closeErr, fs.ErrClosed) {
+			t.Error(closeErr)
+		}
+	})
+	return lock
+}
+
+// newHeldLocalLock returns a handle that holds the lock and a second one that must wait for it.
+func newHeldLocalLock(t *testing.T) (holder, waiter *localOperationLock) {
+	t.Helper()
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := root.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	holder, waiter = openTestLocalLock(t, root), openTestLocalLock(t, root)
+	if err = holder.acquire(context.Background(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	return holder, waiter
+}
+
+// TestLocalOperationLock_AcquireFreeLock marks the handle locked after a free lock is taken.
+func TestLocalOperationLock_AcquireFreeLock(t *testing.T) {
+	t.Parallel()
+	holder, _ := newHeldLocalLock(t)
+	if !holder.locked {
+		t.Fatal("acquired lock is not marked locked")
+	}
+}
+
+// TestLocalOperationLock_AcquireHeldLockContextDone pins the wait error for a cancelled and an expired context.
+func TestLocalOperationLock_AcquireHeldLockContextDone(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	expiring, stop := context.WithTimeout(context.Background(), 5*localLockRetryInterval)
+	defer stop()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want error
+	}{
+		{ctx: canceled, want: context.Canceled},
+		{ctx: expiring, want: context.DeadlineExceeded},
+	} {
+		_, waiter := newHeldLocalLock(t)
+		err := waiter.acquire(tc.ctx, "test")
+		want := "storage: local test lock wait: " + tc.want.Error()
+		if !errors.Is(err, tc.want) || err.Error() != want {
+			t.Fatalf("acquire error = %v; want %q", err, want)
+		}
+		if waiter.locked {
+			t.Fatal("waiter is marked locked")
+		}
+	}
+}
+
+// TestLocalOperationLock_AcquireReportsLockError reports the lock's own error
+// at once, without a retry and without retry package text.
+func TestLocalOperationLock_AcquireReportsLockError(t *testing.T) {
+	t.Parallel()
+	_, waiter := newHeldLocalLock(t)
+	if err := waiter.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := waiter.acquire(context.Background(), "test")
+		if err == nil || !strings.HasPrefix(err.Error(), "storage: acquire local test lock: ") {
+			t.Fatalf("acquire error = %v; want lock error", err)
+		}
+		if strings.Contains(err.Error(), "retry:") {
+			t.Fatalf("acquire error = %v; want no retry package text", err)
+		}
+		if waited := time.Since(start); waited != 0 {
+			t.Fatalf("acquire waited %s; want no retry", waited)
+		}
+	})
+}
+
+// endsDuringAttempt is a context that is live when an attempt starts and canceled once it has run.
+type endsDuringAttempt struct {
+	context.Context
+	checked bool
+}
+
+// Err reports the live state once, then the cancellation.
+func (c *endsDuringAttempt) Err() error {
+	if !c.checked {
+		c.checked = true
+		return nil
+	}
+	return context.Canceled
+}
+
+// TestLocalOperationLock_AcquireLockErrorOutranksContext reports the lock error, not the context that ended with it.
+func TestLocalOperationLock_AcquireLockErrorOutranksContext(t *testing.T) {
+	t.Parallel()
+	_, waiter := newHeldLocalLock(t)
+	if err := waiter.file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := &endsDuringAttempt{Context: context.Background()}
+	err := waiter.acquire(ctx, "test")
+	if err == nil || !strings.HasPrefix(err.Error(), "storage: acquire local test lock: ") {
+		t.Fatalf("acquire error = %v; want lock error", err)
+	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatal("context did not end during the attempt")
+	}
+}
+
+// TestLocalOperationLock_AcquireStopsAtRetryLimit pins the attempt limit, the
+// wait between attempts and the error for a lock that stays held.
+func TestLocalOperationLock_AcquireStopsAtRetryLimit(t *testing.T) {
+	t.Parallel()
+	_, waiter := newHeldLocalLock(t)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := waiter.acquire(context.Background(), "test")
+		if want := "storage: acquire local test lock: retry limit reached"; err == nil || err.Error() != want {
+			t.Fatalf("acquire error = %v; want %q", err, want)
+		}
+		if got, want := time.Since(start), 59990*time.Millisecond; got != want {
+			t.Fatalf("acquire waited %s; want %s", got, want)
+		}
+	})
 }

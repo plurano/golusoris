@@ -21,10 +21,10 @@ run_suites() {
 		printf 'python-symlink-tmpdir: no scripts/ci/*_test.py suites under %s\n' "$root" >&2
 		return 1
 	fi
-	for path in "${paths[@]}"; do
+	for path in ${paths[@]+"${paths[@]}"}; do
 		suites+=(--suite "${path#"$root"/}")
 	done
-	TMPDIR="$base/link" bash "$root/scripts/ci/python-tests.sh" --root "$root" "${suites[@]}" || rc=$?
+	TMPDIR="$base/link" bash "$root/scripts/ci/python-tests.sh" --root "$root" ${suites[@]+"${suites[@]}"} || rc=$?
 	if (( rc != 0 )); then
 		printf 'python-symlink-tmpdir: TMPDIR=%s -> %s; compare paths against Path.resolve() (macOS /private, Windows 8.3 names)\n' \
 			"$base/link" "$physical" >&2

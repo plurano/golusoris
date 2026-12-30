@@ -260,7 +260,14 @@ import re
 import sys
 
 path = pathlib.Path(sys.argv[1])
-lines = path.read_text(encoding="utf-8").splitlines()
+sys.path.insert(0, sys.argv[-1])
+sys.dont_write_bytecode = True
+import workflow_aliases
+
+try:
+    lines = workflow_aliases.expand(path.read_text(encoding="utf-8").splitlines())
+except ValueError as err:
+    raise SystemExit(f"{path}: {err}") from err
 job_pattern = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 starts = [index for index, line in enumerate(lines) if job_pattern.match(line)]
 jobs = {}
@@ -278,10 +285,15 @@ check_go_cache_writer_contract() {
 		cat <<'PY'
 
 action = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
-if "        cache-dependency-path: '**/go.sum'" not in action.splitlines():
+keys = [line for line in action.splitlines() if line.startswith("        key: ")]
+if not keys or any("hashFiles('**/go.sum')" not in line for line in keys):
     raise SystemExit("setup-go composite does not use the all-module key")
-if "        cache: ${{ inputs.cache }}" not in action.splitlines():
-    raise SystemExit("setup-go composite does not forward the cache input")
+prefix = "        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-"
+if len(keys) != 2 or any(not line.startswith(prefix) for line in keys):
+    raise SystemExit("setup-go composite does not partition both keys by runner image")
+for ref_test in ("github.ref == 'refs/heads/main'", "github.ref != 'refs/heads/main'"):
+    if f"      if: inputs.cache == 'true' && {ref_test}" not in action.splitlines():
+        raise SystemExit("setup-go composite does not forward the cache input")
 default = re.search(r"(?m)^    default: '(true|false)'$", action)
 if default is None:
     raise SystemExit("setup-go composite lacks a cache default")
@@ -315,7 +327,7 @@ if timeout < 60:
 if "        run: scripts/ci/go-modules.sh verify" not in build:
     raise SystemExit("cache writer build does not verify every module before saving")
 PY
-	} | python3 - "$workflow" "$action"
+	} | python3 - "$workflow" "$action" "$repo_root/scripts/ci"
 }
 
 check_reusable_go_cache_writer_contract() {
@@ -368,7 +380,7 @@ for name in sorted(expected - {"build"}):
     if "    needs: build" not in jobs[name]:
         raise SystemExit(f"reusable cache reader {name} does not depend on build")
 PY
-	} | python3 - "$workflow"
+	} | python3 - "$workflow" "$repo_root/scripts/ci"
 }
 
 check_reusable_go_cache_writer_timeout() {
@@ -389,7 +401,7 @@ timeout = next(
 if timeout < 60:
     raise SystemExit("reusable cache writer build timeout must cover cache upload")
 PY
-	} | python3 - "$workflow"
+	} | python3 - "$workflow" "$repo_root/scripts/ci"
 }
 
 ryuk_module_default() {
@@ -579,7 +591,7 @@ clean_root="$(new_repo clean)"
 write_clean_workflow "$clean_root/.github/workflows/clean.yml"
 write_clean_workflow "$clean_root/.gitea/workflows/clean.yml"
 git -C "$clean_root" add .
-bash "$clean_root/scripts/ci/actionlint.sh" --root "$clean_root" >/dev/null
+expect_success bash "$clean_root/scripts/ci/actionlint.sh" --root "$clean_root"
 
 github_root="$(new_repo github-negative)"
 write_bad_workflow "$github_root/.github/workflows/bad.yml"
@@ -745,12 +757,17 @@ expect_failure_matching 'cache reader lint does not depend on build' \
 
 cache_action="$repo_root/.github/actions/setup-go/action.yml"
 cache_key_negative="$suite_root/setup-go-cache-key-drift.yml"
-sed '/cache-dependency-path:/d' "$cache_action" >"$cache_key_negative"
+sed "s|hashFiles('\*\*/go.sum')|hashFiles('go.sum')|" "$cache_action" >"$cache_key_negative"
 expect_failure_matching 'setup-go composite does not use the all-module key' \
 	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_key_negative"
 
+cache_image_negative="$suite_root/setup-go-cache-image-drift.yml"
+sed 's/steps\.image\.outputs\.name/env.ImageOS/g' "$cache_action" >"$cache_image_negative"
+expect_failure_matching 'setup-go composite does not partition both keys by runner image' \
+	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_image_negative"
+
 cache_input_negative="$suite_root/setup-go-cache-input-drift.yml"
-sed 's/cache: ${{ inputs.cache }}/cache: true/' "$cache_action" >"$cache_input_negative"
+sed "s/inputs.cache == 'true'/true/" "$cache_action" >"$cache_input_negative"
 expect_failure_matching 'setup-go composite does not forward the cache input' \
 	check_go_cache_writer_contract "$repo_root/.github/workflows/ci.yml" "$cache_input_negative"
 
@@ -851,6 +868,27 @@ pathlib.Path(sys.argv[2]).write_text(
 PY
 expect_failure_matching 'reusable cache writer build timeout must cover cache upload' \
 	check_reusable_go_cache_writer_contract "$reusable_cache_timeout_negative"
+
+# Step aliases: a good anchored step passes, a wrong one and an unknown one fail.
+write_alias_workflow() {
+	local path="$1" cache="$2" alias="$3" name
+	{
+		printf 'jobs:\n  build:\n    steps:\n      - &go\n        uses: actions/setup-go@v0\n'
+		printf '        with:\n          cache: %s\n          cache-dependency-path: go.sum\n' "$cache"
+		for name in lint gosec vuln test apidiff; do
+			printf '  %s:\n    needs: build\n    steps:\n      - *%s\n' "$name" "$alias"
+		done
+	} >"$path"
+}
+
+write_alias_workflow "$suite_root/alias-good.yml" true go
+check_reusable_go_cache_users "$suite_root/alias-good.yml"
+write_alias_workflow "$suite_root/alias-wrong.yml" false go
+expect_failure_matching 'reusable setup-go cache users changed' \
+	check_reusable_go_cache_users "$suite_root/alias-wrong.yml"
+write_alias_workflow "$suite_root/alias-unknown.yml" true missing
+expect_failure_matching 'has no earlier step anchor' \
+	check_reusable_go_cache_users "$suite_root/alias-unknown.yml"
 
 test_ryuk_reconnection_contract
 

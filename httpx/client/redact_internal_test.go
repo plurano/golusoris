@@ -92,9 +92,10 @@ func TestRedactingTransportAttributeWrites(t *testing.T) {
 	}
 }
 
+// TestRedactedURLNoSecretAllocations verifies clean queries allocate nothing during redaction checks.
 func TestRedactedURLNoSecretAllocations(t *testing.T) { //nolint:paralleltest // WHY: testing.AllocsPerRun forbids execution during parallel tests.
 	secrets := secretparam.Set(secretparam.Defaults(), nil)
-	for _, query := range []string{"q=1&a=2", "Q=1;not_a_secret=2", "%71=1&not%2Dsecret=2", "q=1&&;", "api%zzkey=x", "%=x", "%C3%84=1", ""} {
+	for _, query := range []string{"q=1&a=2", "q=1?a=2", "Q=1;not_a_secret=2", "%71=1&not%2Dsecret=2", "q=1&&;", "api%zzkey=x", "%=x", "%C3%84=1", ""} {
 		target := &url.URL{Scheme: "http", Host: "example.test", RawQuery: query}
 		allocations := testing.AllocsPerRun(100, func() {
 			if result, changed := redactedURL(target, secrets); changed || result != "" {
@@ -107,6 +108,7 @@ func TestRedactedURLNoSecretAllocations(t *testing.T) { //nolint:paralleltest //
 	}
 }
 
+// TestRedactedURLOpaqueAndRawQuery verifies opaque queries joined with RawQuery redact secrets without mutating input.
 func TestRedactedURLOpaqueAndRawQuery(t *testing.T) {
 	t.Parallel()
 	const redacted = "http://example.test/?token=REDACTED"
@@ -120,6 +122,7 @@ func TestRedactedURLOpaqueAndRawQuery(t *testing.T) {
 		}, redacted},
 		{url.URL{Scheme: "http", Opaque: "//example.test/?token=prefix", RawQuery: "private-suffix&q=1"}, redacted + "&q=1"},
 		{url.URL{Scheme: "http", Opaque: "//example.test/?token=prefix", ForceQuery: true}, redacted},
+		{url.URL{Scheme: "http", Opaque: "//example.test/?q=1?api_key=SEC"}, "http://example.test/?q=1?api_key=REDACTED"},
 	} {
 		original := test.target
 		got, changed := redactedURL(&test.target, secretparam.Set(secretparam.Defaults(), nil))
@@ -137,5 +140,53 @@ func TestRedactedURLOpaqueWithoutSecret(t *testing.T) {
 	target := &url.URL{Scheme: "http", Opaque: "//example.test/?q=prefix", RawQuery: "suffix"}
 	if got, changed := redactedURL(target, secretparam.Set(secretparam.Defaults(), nil)); changed || got != "" {
 		t.Fatalf("redacted URL = %q, changed = %v, want unchanged", got, changed)
+	}
+}
+
+// TestRedactedQueryPrintableASCIINames verifies NewSecretParams masks printable ASCII parameter names.
+func TestRedactedQueryPrintableASCIINames(t *testing.T) {
+	t.Parallel()
+	type asciiCase struct {
+		name  string
+		query string
+	}
+	cases := make([]asciiCase, 0, '~'-' '+1)
+	for ch := byte(' '); ch <= '~'; ch++ {
+		if strings.IndexByte("&;=%+#_-", ch) >= 0 {
+			continue
+		}
+		param := string([]byte{'a', ch, 'b'})
+		cases = append(cases, asciiCase{name: param, query: param + "=hidden&q=1"})
+	}
+	for _, test := range cases {
+		got, changed := redactedQuery(test.query, NewSecretParams(test.name).withDefaults())
+		want := test.name + "=REDACTED&q=1"
+		if !changed || got != want {
+			t.Errorf("name %q: redactedQuery(%q) = (%q, %v), want (%q, true)", test.name, test.query, got, changed, want)
+		}
+	}
+}
+
+// TestRedactedQueryBareQuestionMarkName verifies a valueless '?' secret name masks through ';' up to the next '&'.
+func TestRedactedQueryBareQuestionMarkName(t *testing.T) {
+	t.Parallel()
+	secrets := NewSecretParams("custom?key").withDefaults()
+	for _, test := range []struct {
+		name  string
+		query string
+		want  string
+	}{
+		{name: "semicolon suffix", query: "custom?key;x=hidden", want: "custom?key=REDACTED"},
+		{name: "ampersand suffix", query: "custom?key&q=1", want: "custom?key=REDACTED&q=1"},
+		{name: "bare alone", query: "custom?key", want: "custom?key=REDACTED"},
+		{name: "surrounded bare semicolon", query: "q=1&custom?key;x=hidden&z=2", want: "q=1&custom?key=REDACTED&z=2"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			got, changed := redactedQuery(test.query, secrets)
+			if !changed || got != test.want {
+				t.Fatalf("redactedQuery(%q) = (%q, %v), want (%q, true)", test.query, got, changed, test.want)
+			}
+		})
 	}
 }

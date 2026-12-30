@@ -12,6 +12,11 @@ func Defaults() []string {
 	return []string{"api_key", "apikey", "access_token", "token", "pin", "password", "client_secret", "secret", "x-plex-token", "refresh_token", "id_token"}
 }
 
+// SignatureNames returns a fresh copy of the signed-URL query parameter names.
+func SignatureNames() []string {
+	return []string{"X-Amz-Signature", "X-Amz-Credential", "X-Amz-Security-Token", "sig", "X-Goog-Signature", "X-Goog-Credential"}
+}
+
 // CanonicalName folds case and removes underscores and hyphens for matching.
 func CanonicalName(name string) string {
 	return strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(name, "_", ""), "-", ""))

@@ -44,7 +44,7 @@ resolve_root() {
 build_scan_args() {
 	scan_args=(--config . --error --metrics=off --quiet)
 	local item idx=0
-	for item in "${registry_excludes[@]}"; do
+	for item in ${registry_excludes[@]+"${registry_excludes[@]}"}; do
 		((idx += 1))
 		if (( idx > 16 )); then
 			break
@@ -178,7 +178,7 @@ is_regular_rule() {
 stage_rules() {
 	local checkout="$1" dest="$2" path stem rule_dir LC_ALL=C
 	mkdir -p -- "$dest" || return 3
-	for path in "${rule_paths[@]}"; do
+	for path in ${rule_paths[@]+"${rule_paths[@]}"}; do
 		if ! is_regular_rule "$checkout" "$path"; then
 			printf 'semgrep-registry: rule path is missing or not a regular file: %s\n' "$path" >&2
 			return 3
@@ -234,8 +234,8 @@ stream_scan() {
 	tar -C "$root" --null -T "$path_list" -C "$staging" -cf - "$rules_archive_name" \
 		| "$docker_cmd" run --rm -i "$image" \
 			sh -ec 'mkdir -p /src && tar -xf - -C /src && mv /src/.semgrep-registry-rules /rules && cd /rules && semgrep scan "$@" /src' \
-			sh "${scan_args[@]}"
-	statuses=("${PIPESTATUS[@]}")
+			sh ${scan_args[@]+"${scan_args[@]}"}
+	statuses=(${PIPESTATUS[@]+"${PIPESTATUS[@]}"})
 	set -e
 	if (( statuses[0] != 0 )); then
 		printf 'semgrep-registry: source stream failed (tar exit %d)\n' "${statuses[0]}" >&2

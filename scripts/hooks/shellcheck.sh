@@ -109,8 +109,8 @@ run_without_shellcheck() {
 		esac
 	done
 	if (( ${#workflow_items[@]} > 0 )); then
-		check_divergence "$mode" "${workflow_items[@]}"
-		bash "$root/scripts/ci/shellcheck.sh" --root "$root" -- "${workflow_items[@]}" ||
+		check_divergence "$mode" ${workflow_items[@]+"${workflow_items[@]}"}
+		bash "$root/scripts/ci/shellcheck.sh" --root "$root" -- ${workflow_items[@]+"${workflow_items[@]}"} ||
 			fail "ShellCheck reported findings"
 	fi
 	if (( ${#script_items[@]} > 0 )); then
@@ -166,12 +166,12 @@ main() {
 	((${#selected[@]} > 0)) || skip "no changed shell scripts or workflows"
 
 	if [[ -z "${SHELLCHECK_BIN:-}" ]] && ! command -v shellcheck >/dev/null 2>&1; then
-		run_without_shellcheck "$mode" "${selected[@]}"
+		run_without_shellcheck "$mode" ${selected[@]+"${selected[@]}"}
 	fi
 
-	check_divergence "$mode" "${selected[@]}"
+	check_divergence "$mode" ${selected[@]+"${selected[@]}"}
 
-	bash "$root/scripts/ci/shellcheck.sh" --root "$root" -- "${selected[@]}" ||
+	bash "$root/scripts/ci/shellcheck.sh" --root "$root" -- ${selected[@]+"${selected[@]}"} ||
 		fail "ShellCheck reported findings"
 
 	note "${#selected[@]} changed shell script or workflow file(s) passed"

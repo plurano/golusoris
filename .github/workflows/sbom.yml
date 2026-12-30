@@ -69,10 +69,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Package the tagged source tree (attestation subject)
         run: git archive --format=tar.gz --prefix="golusoris-${GITHUB_REF_NAME}/" -o "golusoris-${GITHUB_REF_NAME}-src.tar.gz" HEAD
       - name: Generate SPDX SBOM (source tree)
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: spdx-json
@@ -80,7 +83,7 @@ jobs:
           upload-artifact: false
           upload-release-assets: false
       - name: Generate CycloneDX SBOM (source tree)
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: cyclonedx-json

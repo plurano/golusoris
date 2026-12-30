@@ -7,6 +7,9 @@ set -euo pipefail
 
 readonly max_pushed_paths=4096
 
+# shellcheck source=scripts/hooks/lib.sh
+. "$(dirname "$0")/lib.sh"
+
 is_excluded_path() {
 	case "$1" in
 		.config/hiss/testdata | .config/hiss/testdata/* | \
@@ -15,12 +18,6 @@ is_excluded_path() {
 			;;
 	esac
 	return 1
-}
-
-docker_available() {
-	local docker_cmd="${DOCKER_BIN:-docker}"
-	command -v "$docker_cmd" >/dev/null 2>&1 || return 1
-	"$docker_cmd" info >/dev/null 2>&1
 }
 
 select_pushed_files() {
@@ -44,6 +41,7 @@ select_pushed_files() {
 	done
 }
 
+# main runs the Semgrep registry scan on the pushed paths it selects.
 main() {
 	if [[ "${1:-}" != --pushed ]]; then
 		printf 'usage: %s --pushed [PATH...]\n' "${0##*/}" >&2
@@ -66,7 +64,7 @@ main() {
 		printf 'semgrep: docker is not available, skipping; CI security-scan Semgrep remains authoritative\n' >&2
 		return 0
 	fi
-	bash "$root/scripts/ci/semgrep-registry.sh" --files "${selected[@]}" || return $?
+	bash "$root/scripts/ci/semgrep-registry.sh" --files ${selected[@]+"${selected[@]}"} || return $?
 }
 
 main "$@"

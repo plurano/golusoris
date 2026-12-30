@@ -52,9 +52,10 @@ func registerPin(t *testing.T, pin periphgpio.PinIO) {
 	})
 }
 
-func registerI2C(t *testing.T, name string, bus i2c.BusCloser) {
+// registerI2C allows an opener to return a partially initialized bus on failure.
+func registerI2C(t *testing.T, name string, bus i2c.BusCloser, openErr error) {
 	t.Helper()
-	if err := i2creg.Register(name, nil, -1, func() (i2c.BusCloser, error) { return bus, nil }); err != nil {
+	if err := i2creg.Register(name, nil, -1, func() (i2c.BusCloser, error) { return bus, openErr }); err != nil {
 		t.Fatalf("register I2C bus %s: %v", name, err)
 	}
 	t.Cleanup(func() {
@@ -64,9 +65,10 @@ func registerI2C(t *testing.T, name string, bus i2c.BusCloser) {
 	})
 }
 
-func registerSPI(t *testing.T, name string, port spi.PortCloser) {
+// registerSPI allows an opener to return a partially initialized port on failure.
+func registerSPI(t *testing.T, name string, port spi.PortCloser, openErr error) {
 	t.Helper()
-	if err := spireg.Register(name, nil, -1, func() (spi.PortCloser, error) { return port, nil }); err != nil {
+	if err := spireg.Register(name, nil, -1, func() (spi.PortCloser, error) { return port, openErr }); err != nil {
 		t.Fatalf("register SPI port %s: %v", name, err)
 	}
 	t.Cleanup(func() {
@@ -157,9 +159,11 @@ func TestPinOutErrorIsWrapped(t *testing.T) {
 	}
 }
 
+// TestI2CTxReadsPlayback checks that Tx reads the recorded register value and the bus closes cleanly.
+//
 //nolint:paralleltest // mutates periph's process-global I2C registry.
 func TestI2CTxReadsPlayback(t *testing.T) {
-	registerI2C(t, fakeBusName, playbackBus())
+	registerI2C(t, fakeBusName, playbackBus(), nil)
 	bus := openFakeI2C(t, fakeBusNumber)
 	read := make([]byte, 1)
 	if err := bus.Tx(fakeI2CAddr, []byte{fakeI2CReg}, read); err != nil {
@@ -175,15 +179,17 @@ func TestI2CTxReadsPlayback(t *testing.T) {
 
 //nolint:paralleltest // mutates periph's process-global I2C registry.
 func TestI2CTxWrongAddressIsWrapped(t *testing.T) {
-	registerI2C(t, fakeBusName, playbackBus())
+	registerI2C(t, fakeBusName, playbackBus(), nil)
 	bus := openFakeI2C(t, fakeBusNumber)
 	wantErrContains(t, bus.Tx(fakeI2CAddr+1, []byte{fakeI2CReg}, make([]byte, 1)), "gpio: i2c tx 0x49:")
 	wantErrContains(t, bus.Close(), "gpio: i2c close:")
 }
 
+// TestOpenI2CBusZero checks that bus number 0 opens /dev/i2c-0.
+//
 //nolint:paralleltest // mutates periph's process-global I2C registry.
 func TestOpenI2CBusZero(t *testing.T) {
-	registerI2C(t, "/dev/i2c-0", &i2ctest.Playback{DontPanic: true})
+	registerI2C(t, "/dev/i2c-0", &i2ctest.Playback{DontPanic: true}, nil)
 	bus := openFakeI2C(t, 0)
 	if err := bus.Close(); err != nil {
 		t.Fatalf("Close() = %v", err)
@@ -198,9 +204,11 @@ func TestOpenI2CUnregisteredBus(t *testing.T) {
 	}
 }
 
+// TestSPIConnectOnceThenFails checks that a second Connect on one port returns a wrapped error.
+//
 //nolint:paralleltest // mutates periph's process-global SPI registry.
 func TestSPIConnectOnceThenFails(t *testing.T) {
-	registerSPI(t, fakeSPIName, &spitest.Playback{DontPanic: true})
+	registerSPI(t, fakeSPIName, &spitest.Playback{DontPanic: true}, nil)
 	port, err := OpenSPI(fakeSPIName)
 	if err != nil {
 		t.Fatalf("OpenSPI(%q) = %v", fakeSPIName, err)

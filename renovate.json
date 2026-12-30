@@ -473,7 +473,7 @@
       "versioningTemplate": "semver"
     },
     {
-      "currentValueTemplate": "HEAD",
+      "currentValueTemplate": "main",
       "customType": "regex",
       "datasourceTemplate": "git-refs",
       "depNameTemplate": "praetor-workflow-engine-pin",
@@ -485,7 +485,7 @@
         "(?m)^[\\t ]*(PRAETOR_COMMIT)[\\t ]*[:=][\\t ]*[\"']?(?<currentDigest>[0-9a-f]{40})[\"']?[\\t ]*(#[^\\r\\n]*)?\\r?$",
         "(?m)^[\\t ]*(PRAETOR_REF)[\\t ]*[:=][\\t ]*[\"']?(?<currentDigest>[0-9a-fA-F]{7,40})[\"']?[\\t ]*(#[^\\r\\n]*)?\\r?$"
       ],
-      "packageNameTemplate": "https://github.com/cordanaLLM/praetor"
+      "packageNameTemplate": "https://github.com/tekmora/praetor"
     }
   ],
   "packageRules": [
@@ -552,6 +552,20 @@
         "localstack/localstack"
       ],
       "allowedVersions": "<2026"
+    },
+    {
+      "description": "controller-runtime v0.25 compiles against the k8s.io v0.37 modules only; v0.38 moves to structured-merge-diff v7. Raise the limit with the controller-runtime release that requires k8s.io v0.38.",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "k8s.io/api",
+        "k8s.io/apiextensions-apiserver",
+        "k8s.io/apimachinery",
+        "k8s.io/client-go",
+        "k8s.io/dynamic-resource-allocation"
+      ],
+      "allowedVersions": "<0.38"
     },
     {
       "description": "Auto-merge low-risk updates (pin/digest/patch/minor) once required checks pass — keeps the queue self-clearing.",
@@ -627,7 +641,7 @@
       "automerge": false
     },
     {
-      "description": "tensorflow 2.21 publishes wheels for CPython 3.10-3.13 only; keep the trainer Python base below 3.14. Revisit when tensorflow ships cp314 wheels.",
+      "description": "tensorflow requires h5py below 3.15, and h5py 3.14 publishes no cp314 wheel; keep the trainer Python base below 3.14. Revisit when tensorflow accepts h5py 3.15 or later.",
       "matchDatasources": [
         "docker"
       ],
@@ -737,7 +751,7 @@
         "github.com/spf13/cobra",
         "github.com/spf13/pflag",
         "go.uber.org/fx",
-        "go.yaml.in/yaml/v3",
+        "go.yaml.in/yaml/v4",
         "golang.org/x/mod",
         "golang.org/x/net"
       ],
@@ -813,6 +827,26 @@
         "tekmora/praetor/**"
       ],
       "enabled": false
+    },
+    {
+      "description": "The own stop-on-draft action is pinned by digest without a tag; github-digest finds no newer digest and a bump would only chase the own default branch.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "plurano/golusoris"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "An engine pin moves together with the files praetorctl adopt writes; alone it fails the audit commit hook on every branch, so the bump waits for the adoption pull request.",
+      "matchDepNames": [
+        "praetor-workflow-engine-pin"
+      ],
+      "addLabels": [
+        "hold"
+      ],
+      "automerge": false
     },
     {
       "description": "In-repo modules are replaced by local paths; pseudo-version bumps only feed a self-digest loop.",

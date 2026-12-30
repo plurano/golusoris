@@ -20,11 +20,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import repo_git
 import skill_frontmatter
+from scratch_write_support import ScratchWriteMixin
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class SkillFrontmatterTest(unittest.TestCase):
+class SkillFrontmatterTest(ScratchWriteMixin, unittest.TestCase):
     """Positive, negative, boundary, discovery and exit-code cases for SKILL.md frontmatter."""
 
     def setUp(self) -> None:
@@ -38,14 +39,6 @@ class SkillFrontmatterTest(unittest.TestCase):
         subprocess.run(  # noqa: S603 - fixed git command on runner PATH. # nosec B603
             [str(git), *args], cwd=self.root, env=env, check=True, capture_output=True, timeout=60
         )
-
-    def write(self, name: str, text: str, *, stage: bool = True) -> None:
-        """Write a UTF-8 file into the scratch repository and optionally stage it."""
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.encode("utf-8"))
-        if stage:
-            self.git("add", "--", name)
 
     def check(self) -> list[str]:
         """Return frontmatter findings across non-ignored SKILL.md files in self.root."""

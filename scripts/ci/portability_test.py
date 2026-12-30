@@ -27,6 +27,8 @@ from unittest import TestCase, main, mock, skipUnless
 
 import pact_ffi
 import portability
+import workflow_aliases
+from http_response_fakes import http_response
 
 ROOT = Path(__file__).resolve().parents[2]
 UNSAFE_TMPDIR = "/tmp"  # noqa: S108 - fallback selection input, never written. # nosec B108
@@ -96,7 +98,7 @@ def _transient_retry_responses(compressed: bytes) -> list[object]:
     return [
         TimeoutError("first timeout"),
         TimeoutError("second timeout"),
-        io.BytesIO(compressed),
+        http_response(compressed),
     ]
 
 
@@ -255,6 +257,25 @@ def verify_quiet(root: Path, runner: FakeRunner) -> portability.Summary:
         return portability.verify_repository(root, runner)
 
 
+@contextlib.contextmanager
+def scratch_module(*, go_sum: bool = False) -> Iterator[Path]:
+    """Yield a one-module repository, optionally with an existing go.sum."""
+    with tempfile.TemporaryDirectory() as directory:
+        module = Path(directory)
+        create_repository(module, ("go.mod",))
+        if go_sum:
+            (module / "go.sum").write_text("example.test/dep v1.0.0 h1:existing=\n", encoding="utf-8")
+        yield module
+
+
+def output_capped(runner: portability.ProcessRunner, script: str, cwd: Path) -> None:
+    """Run a Python script through runner.output with a four byte output cap."""
+    runner.output(
+        (sys.executable, "-c", script),
+        cwd=cwd, environment=dict(os.environ), timeout=30, max_output_bytes=4,
+    )
+
+
 class PortabilityDriverTest(TestCase):
     def setUp(self) -> None:
         # Fixture roots are not git repositories; a pull request job's base sha must not scope them.
@@ -337,10 +358,7 @@ class PortabilityDriverTest(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with held_pipes(Path(directory)) as script:
                 with self.assertRaisesRegex(portability.PortabilityError, "output pipes remained open"):
-                    runner.output(
-                        (sys.executable, "-c", script),
-                        cwd=Path(directory), environment=dict(os.environ), timeout=30, max_output_bytes=4,
-                    )
+                    output_capped(runner, script, Path(directory))
         self.assertLess(time.monotonic() - started, TEARDOWN_BUDGET_SECONDS)
 
     def test_process_output_pipe_detection_survives_runner_stall(self) -> None:
@@ -363,10 +381,7 @@ class PortabilityDriverTest(TestCase):
                     mock.patch.object(portability, "_join_threads", side_effect=stalled_join),
                     self.assertRaisesRegex(portability.PortabilityError, "output pipes remained open"),
                 ):
-                    runner.output(
-                        (sys.executable, "-c", script),
-                        cwd=Path(directory), environment=dict(os.environ), timeout=30, max_output_bytes=4,
-                    )
+                    output_capped(runner, script, Path(directory))
         self.assertLess(time.monotonic() - started, TEARDOWN_BUDGET_SECONDS + STALL)
 
     def test_pipe_holder_exits_when_directory_vanishes_before_release(self) -> None:
@@ -610,30 +625,24 @@ class PortabilityDriverTest(TestCase):
         build_commands = [argv for _, argv in runner.commands if argv == ("go", "build", "./...")]
         self.assertEqual(build_commands, [])
 
-    def test_download_modules_rejects_repaired_go_sum(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            module = Path(directory)
-            create_repository(module, ("go.mod",))
-            (module / "go.sum").write_text("example.test/dep v1.0.0 h1:existing=\n", encoding="utf-8")
-            runner = FakeRunner(("go.mod",), download_writes="example.test/dep v1.0.0/go.mod h1:x=\n")
-            with self.assertRaisesRegex(portability.PortabilityError, "changed go.mod or go.sum"):
-                portability.download_modules(module, runner, {"GOFLAGS": "-mod=readonly"})
+    def _assert_download_changes_metadata(self, module: Path, runner: FakeRunner) -> None:
+        """Require download_modules to refuse changed metadata after one download command."""
+        with self.assertRaisesRegex(portability.PortabilityError, "changed go.mod or go.sum"):
+            portability.download_modules(module, runner, {"GOFLAGS": "-mod=readonly"})
         self.assertEqual(runner.commands, [(module, ("go", "mod", "download"))])
+
+    def test_download_modules_rejects_repaired_go_sum(self) -> None:
+        with scratch_module(go_sum=True) as module:
+            runner = FakeRunner(("go.mod",), download_writes="example.test/dep v1.0.0/go.mod h1:x=\n")
+            self._assert_download_changes_metadata(module, runner)
 
     def test_download_modules_rejects_created_go_sum(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            module = Path(directory)
-            create_repository(module, ("go.mod",))
+        with scratch_module() as module:
             runner = FakeRunner(("go.mod",), download_writes="example.test/dep v1.0.0/go.mod h1:x=\n")
-            with self.assertRaisesRegex(portability.PortabilityError, "changed go.mod or go.sum"):
-                portability.download_modules(module, runner, {"GOFLAGS": "-mod=readonly"})
-        self.assertEqual(runner.commands, [(module, ("go", "mod", "download"))])
+            self._assert_download_changes_metadata(module, runner)
 
     def test_download_modules_rejects_metadata_written_by_failed_attempt(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            module = Path(directory)
-            create_repository(module, ("go.mod",))
-            (module / "go.sum").write_text("example.test/dep v1.0.0 h1:existing=\n", encoding="utf-8")
+        with scratch_module(go_sum=True) as module:
             runner = FakeRunner(
                 ("go.mod",),
                 download_failures=portability.DOWNLOAD_ATTEMPTS,
@@ -720,6 +729,7 @@ class PortabilityDriverTest(TestCase):
             '"CGO_LDFLAGS=-L$pactDir -lpact_ffi"',
             "python -B scripts/ci/portability_test.py",
             "run: bash scripts/ci/release-depth-evidence_test.sh",
+            "run: bash scripts/ci/publish-core-release_test.sh",
             "uses: ./.github/actions/install-cgo-libs",
             "python -B scripts/ci/portability.py",
             "first hosted green",
@@ -773,7 +783,7 @@ class PortabilityDriverTest(TestCase):
         )
         install_steps = 0
         for path in workflows:
-            text = path.read_text(encoding="utf-8")
+            text = workflow_aliases.expand_text(path)
             steps = re.split(r"(?m)^ {6}- ", text)
             for step in steps:
                 if "scripts/ci/pact_ffi.py" not in step or "--lib-dir" not in step:
@@ -800,7 +810,7 @@ LLVM_MINGW_RETRY = """foreach ($attempt in 1..3) {
 
 class WindowsARM64ToolchainTests(TestCase):
     def setUp(self) -> None:
-        self.workflow = (ROOT / ".github/workflows/portability.yml").read_text(encoding="utf-8")
+        self.workflow = workflow_aliases.expand_text(ROOT / ".github/workflows/portability.yml")
 
     def _toolchain_steps(self, workflow: str) -> tuple[str, str, str]:
         names = (
@@ -1001,6 +1011,25 @@ def retry_fixture() -> tuple[bytes, bytes, pact_ffi.Asset]:
     return payload, compressed, asset
 
 
+def verified_archive() -> tuple[bytes, pact_ffi.Asset]:
+    """Return a gzip archive and the asset pinned to its digest."""
+    compressed = gzip.compress(b"verified pact ffi")
+    asset = pact_ffi.Asset(
+        filename="fixture.so.gz",
+        sha256=hashlib.sha256(compressed).hexdigest(),
+        library="libpact_ffi.so",
+    )
+    return compressed, asset
+
+
+def plant_cached_archive(root: Path, asset: pact_ffi.Asset) -> Path:
+    """Put wrong bytes where the cache keeps asset and return the cache directory."""
+    cache_dir = root / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    pact_ffi.cached_archive_path(asset, cache_dir).write_bytes(gzip.compress(b"planted bytes"))
+    return cache_dir
+
+
 class PactFFIInstallerTests(TestCase):
     def test_asset_lock_covers_every_hosted_runner_architecture(self) -> None:
         expected = {
@@ -1052,7 +1081,7 @@ class PactFFIInstallerTests(TestCase):
             mock.patch.object(pact_ffi.platform, "system", return_value="Linux"),
             mock.patch.object(pact_ffi, "select_asset", return_value=asset),
             mock.patch.object(
-                pact_ffi.urllib.request, "urlopen", return_value=io.BytesIO(payload)
+                pact_ffi.urllib.request, "urlopen", return_value=http_response(payload)
             ) as urlopen,
         ):
             library = pact_ffi.install(
@@ -1066,12 +1095,7 @@ class PactFFIInstallerTests(TestCase):
 
     def test_positive_cache_downloads_once_then_reuses_verified_archive(self) -> None:
         """Reuse verified archive in cache_dir and extract library into library_dir."""
-        compressed = gzip.compress(b"verified pact ffi")
-        asset = pact_ffi.Asset(
-            filename="fixture.so.gz",
-            sha256=hashlib.sha256(compressed).hexdigest(),
-            library="libpact_ffi.so",
-        )
+        compressed, asset = verified_archive()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             cache_dir = root / "cache"
@@ -1100,9 +1124,7 @@ class PactFFIInstallerTests(TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            cache_dir = root / "cache"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            pact_ffi.cached_archive_path(asset, cache_dir).write_bytes(gzip.compress(b"planted bytes"))
+            cache_dir = plant_cached_archive(root, asset)
             with self.assertRaisesRegex(pact_ffi.InstallError, "digest mismatch"):
                 self._cache_install(root, asset, good, cache_dir=cache_dir)
             self.assertFalse((root / "lib" / asset.library).exists())
@@ -1127,9 +1149,7 @@ class PactFFIInstallerTests(TestCase):
         asset = pact_ffi.Asset("fixture.so.gz", hashlib.sha256(good).hexdigest(), "libpact_ffi.so")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            cache_dir = root / "cache"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            pact_ffi.cached_archive_path(asset, cache_dir).write_bytes(gzip.compress(b"planted bytes"))
+            cache_dir = plant_cached_archive(root, asset)
             argv = ["pact_ffi.py", "--cache-dir", str(cache_dir), "--lib-dir", str(root / "lib")]
             argv += ["--module", str(ROOT / "testutil/pact/go.mod")]
             with (
@@ -1203,7 +1223,7 @@ class PactFFIInstallerTests(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls, sleeps, _stderr, outcome = self._retry_download(
-                [io.BytesIO(b"wrong bytes")], directory=root
+                [http_response(b"wrong bytes")], directory=root
             )
             self.assertIsInstance(outcome, pact_ffi.InstallError)
             self.assertRegex(str(outcome), "digest mismatch")
@@ -1234,12 +1254,13 @@ class PactFFIInstallerTests(TestCase):
             self.assertEqual(len(sleeps), 0)
             self.assertEqual(list(root.iterdir()), [])
 
-    def test_boundary_download_http_503_retries_and_succeeds(self) -> None:
+    def _assert_http_status_retried(self, code: int, msg: str) -> None:
+        """Require one retry after HTTP `code`, then the served bytes on disk."""
         _, compressed, asset = retry_fixture()
         http_error = urllib.error.HTTPError(
             url="https://example.com/asset",
-            code=503,
-            msg="Service Unavailable",
+            code=code,
+            msg=msg,
             hdrs={},
             fp=None,
         )
@@ -1247,7 +1268,7 @@ class PactFFIInstallerTests(TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls, sleeps, _stderr, outcome = self._retry_download(
-                [http_error, io.BytesIO(compressed)], directory=root, asset=asset
+                [http_error, http_response(compressed)], directory=root, asset=asset
             )
             self.assertIsInstance(outcome, Path)
             self.assertTrue(outcome.is_file())
@@ -1255,32 +1276,18 @@ class PactFFIInstallerTests(TestCase):
             self.assertEqual(calls, 2)
             self.assertEqual(sleeps, [2.0])
 
+    def test_boundary_download_http_503_retries_and_succeeds(self) -> None:
+        self._assert_http_status_retried(503, "Service Unavailable")
+
     def test_boundary_download_http_408_retries_and_succeeds(self) -> None:
-        _, compressed, asset = retry_fixture()
-        http_error = urllib.error.HTTPError(
-            url="https://example.com/asset",
-            code=408,
-            msg="Request Timeout",
-            hdrs={},
-            fp=None,
-        )
-        self.addCleanup(http_error.close)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            calls, sleeps, _stderr, outcome = self._retry_download(
-                [http_error, io.BytesIO(compressed)], directory=root, asset=asset
-            )
-            self.assertIsInstance(outcome, Path)
-            self.assertTrue(outcome.is_file())
-            self.assertEqual(calls, 2)
-            self.assertEqual(sleeps, [2.0])
+        self._assert_http_status_retried(408, "Request Timeout")
 
     def test_positive_download_connection_reset_retries_and_succeeds(self) -> None:
         _, compressed, asset = retry_fixture()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             calls, sleeps, _stderr, outcome = self._retry_download(
-                [ConnectionResetError("connection reset"), io.BytesIO(compressed)],
+                [ConnectionResetError("connection reset"), http_response(compressed)],
                 directory=root,
                 asset=asset,
             )
@@ -1316,6 +1323,15 @@ class PactFFIInstallerTests(TestCase):
             self.assertEqual(calls, 0)
             self.assertEqual(list(root.iterdir()), [])
 
+    def _assert_two_retry_warnings(self, stderr_text: str, calls: int, sleeps: list[float]) -> None:
+        """Require three calls, two backoffs and one warning for each retried attempt."""
+        lines = [line for line in stderr_text.splitlines() if line]
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[0].startswith("pact-ffi: download attempt 1/3 failed:"))
+        self.assertTrue(lines[1].startswith("pact-ffi: download attempt 2/3 failed:"))
+        self.assertEqual(calls, 3)
+        self.assertEqual(sleeps, [2.0, 4.0])
+
     def test_positive_download_retry_stderr_reports_intermediate_attempts(self) -> None:
         _, compressed, asset = retry_fixture()
         with tempfile.TemporaryDirectory() as directory:
@@ -1325,12 +1341,7 @@ class PactFFIInstallerTests(TestCase):
                 responses, directory=root, asset=asset
             )
             self.assertIsInstance(outcome, Path)
-            lines = [line for line in stderr_text.splitlines() if line]
-            self.assertEqual(len(lines), 2)
-            self.assertTrue(lines[0].startswith("pact-ffi: download attempt 1/3 failed:"))
-            self.assertTrue(lines[1].startswith("pact-ffi: download attempt 2/3 failed:"))
-            self.assertEqual(calls, 3)
-            self.assertEqual(sleeps, [2.0, 4.0])
+            self._assert_two_retry_warnings(stderr_text, calls, sleeps)
 
     def test_negative_download_retry_exhausted_stderr_has_no_warning_after_last_attempt(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1339,12 +1350,7 @@ class PactFFIInstallerTests(TestCase):
                 [TimeoutError("timed out")] * 3, directory=root
             )
             self.assertIsInstance(outcome, pact_ffi.InstallError)
-            lines = [line for line in stderr_text.splitlines() if line]
-            self.assertEqual(len(lines), 2)
-            self.assertTrue(lines[0].startswith("pact-ffi: download attempt 1/3 failed:"))
-            self.assertTrue(lines[1].startswith("pact-ffi: download attempt 2/3 failed:"))
-            self.assertEqual(calls, 3)
-            self.assertEqual(sleeps, [2.0, 4.0])
+            self._assert_two_retry_warnings(stderr_text, calls, sleeps)
             self.assertEqual(list(root.iterdir()), [])
 
     def test_unit_is_transient_download_error_table(self) -> None:
@@ -1391,7 +1397,7 @@ class PactFFIInstallerTests(TestCase):
         cache_path = ".workingdir/cache/pact-ffi"
         cache_key = "pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}"
         for path in workflows:
-            text = path.read_text(encoding="utf-8")
+            text = workflow_aliases.expand_text(path)
             self.assertNotIn("hashFiles('scripts/ci/pact_ffi.py')", text)
             steps = re.split(r"(?m)^ {6}- ", text)
             for index, step in enumerate(steps[1:], 1):
@@ -1429,7 +1435,7 @@ class PactFFIInstallerTests(TestCase):
         """Keep every Unix Pact install's Go temp storage outside the scanned /tmp tree."""
         install_steps = 0
         for name in ("ci.yml", "portability.yml"):
-            text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            text = workflow_aliases.expand_text(ROOT / ".github" / "workflows" / name)
             for job in re.split(r"(?m)^  (?=[\w-]+:\s*$)", text):
                 for step in re.split(r"(?m)^ {6}- ", job)[1:]:
                     if "scripts/ci/pact_ffi.py" not in step or "--lib-dir" not in step:
@@ -1440,6 +1446,24 @@ class PactFFIInstallerTests(TestCase):
                     with self.subTest(workflow=name, job=job.splitlines()[0], step=step.splitlines()[0]):
                         self._assert_pact_step_exports_tmpdir(step)
         self.assertEqual(install_steps, 3)
+
+    def _aliased_pact_step(self, first: str, alias: str) -> str:
+        """Return the second step of a workflow that anchors first and then uses alias."""
+        lines = ["    steps:", "      - &pact", "        name: Install", f"        run: {first}"]
+        expanded = "\n".join(workflow_aliases.expand([*lines, f"      - *{alias}"]))
+        return re.split(r"(?m)^ {6}- ", expanded)[2]
+
+    def test_workflow_pact_step_alias_is_read_as_its_step(self) -> None:
+        """Positive, negative and unknown: an alias stands for exactly its anchored step."""
+        good = (
+            '|\n          install -d -m 0700 "$RUNNER_TEMP/tmp"\n'
+            '          echo "TMPDIR=$RUNNER_TEMP/tmp" >> "$GITHUB_ENV"'
+        )
+        self._assert_pact_step_exports_tmpdir(self._aliased_pact_step(good, "pact"))
+        with self.assertRaises(AssertionError):
+            self._assert_pact_step_exports_tmpdir(self._aliased_pact_step("true", "pact"))
+        with self.assertRaisesRegex(ValueError, "has no earlier step anchor"):
+            self._aliased_pact_step(good, "missing")
 
     def test_positive_workflow_pact_tmpdir_export(self) -> None:
         """Accept a synthetic Unix step creating and exporting RUNNER_TEMP/tmp."""
@@ -1472,12 +1496,7 @@ class PactFFIInstallerTests(TestCase):
 
     def test_boundary_cache_dir_equals_library_dir_works(self) -> None:
         """Allow cache_dir and library_dir to match, as used by the Makefile target."""
-        compressed = gzip.compress(b"verified pact ffi")
-        asset = pact_ffi.Asset(
-            filename="fixture.so.gz",
-            sha256=hashlib.sha256(compressed).hexdigest(),
-            library="libpact_ffi.so",
-        )
+        compressed, asset = verified_archive()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             combined = root / "pact-ffi"
@@ -1535,7 +1554,7 @@ class PactFFIInstallerTests(TestCase):
             root = Path(directory)
             with (
                 mock.patch.object(
-                    pact_ffi.urllib.request, "urlopen", return_value=io.BytesIO(compressed)
+                    pact_ffi.urllib.request, "urlopen", return_value=http_response(compressed)
                 ),
                 mock.patch.object(pact_ffi.os, "replace", side_effect=OSError("replace denied")),
                 mock.patch.object(Path, "unlink", side_effect=OSError("unlink denied")),
@@ -1732,21 +1751,22 @@ class PactFFIInstallerTests(TestCase):
             self.assertIn("CGO_LDFLAGS", environment)
             self.assertNotIn("-Lcaller", environment["CGO_LDFLAGS"])
 
-    @skipUnless(os.name == "posix" and shutil.which("make"), "POSIX make is required")
-    def test_positive_local_pact_tmpdir_created_before_recipes(self) -> None:
-        """Create private fallback storage while parsing a Pact target dry run."""
-        with tempfile.TemporaryDirectory() as directory:
+    def _assert_private_tmpdir_created(self, prefix: str | None = None) -> None:
+        """Require a dry run under a home named with `prefix` to create a 0700 TMPDIR."""
+        with tempfile.TemporaryDirectory(prefix=prefix) as directory:
             path = self._make_tmpdir_dry_run("portability-test", directory)
             self.assertTrue(path.is_dir(), str(path))
             self.assertEqual(path.stat().st_mode & 0o777, 0o700)
 
     @skipUnless(os.name == "posix" and shutil.which("make"), "POSIX make is required")
+    def test_positive_local_pact_tmpdir_created_before_recipes(self) -> None:
+        """Create private fallback storage while parsing a Pact target dry run."""
+        self._assert_private_tmpdir_created()
+
+    @skipUnless(os.name == "posix" and shutil.which("make"), "POSIX make is required")
     def test_positive_local_pact_tmpdir_cache_path_with_space(self) -> None:
         """Create private fallback storage when home and cache paths contain a space."""
-        with tempfile.TemporaryDirectory(prefix="golusoris-home with-space-") as directory:
-            path = self._make_tmpdir_dry_run("portability-test", directory)
-            self.assertTrue(path.is_dir(), str(path))
-            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+        self._assert_private_tmpdir_created(prefix="golusoris-home with-space-")
 
     @skipUnless(os.name == "posix" and shutil.which("make"), "POSIX make is required")
     def test_negative_local_pact_tmpdir_unrelated_goal(self) -> None:
@@ -1833,7 +1853,7 @@ class PactFFIInstallerTests(TestCase):
                 mock.patch.object(
                     pact_ffi.urllib.request,
                     "urlopen",
-                    return_value=io.BytesIO(b"payload"),
+                    return_value=http_response(b"payload"),
                 ),
                 self.assertRaisesRegex(pact_ffi.InstallError, "injected close failure"),
             ):
@@ -1873,7 +1893,9 @@ class PactFFIInstallerTests(TestCase):
                 "require github.com/pact-foundation/pact-go/v2 v9.9.9\n",
                 encoding="utf-8",
             )
-            with self.assertRaisesRegex(pact_ffi.InstallError, "expected v2.8.0"):
+            with self.assertRaisesRegex(
+                pact_ffi.InstallError, re.escape(f"expected v{pact_ffi.PACT_GO_VERSION} ")
+            ):
                 pact_ffi.verify_pact_go_pin(module)
 
     def test_positive_pact_go_version_pin_matches_installer_contract(self) -> None:

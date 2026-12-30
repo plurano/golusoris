@@ -115,6 +115,7 @@ func requireLegacyReplacements(replacements func() map[string]string) func() map
 	return replacements
 }
 
+// TestParseRejects verifies that each broken catalog is refused, with the expected error where the case names one.
 func TestParseRejects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -137,6 +138,8 @@ func TestParseRejects(t *testing.T) {
 		{"duplicate module", strings.Replace(valid, "modules:\n  - github.com/golusoris/golusoris/core", "modules:\n  - github.com/golusoris/golusoris/core\n  - github.com/golusoris/golusoris/core", 1), capabilities.ErrInvalid},
 		{"foreign module", strings.Replace(valid, "github.com/golusoris/golusoris/core", "github.com/golusoris/golusoris-evil/core", 1), capabilities.ErrInvalid},
 		{"unknown status", valid + "  - import: github.com/golusoris/golusoris/z\n    domain: z\n    capabilities: [z.a]\n    status: alpha\n", capabilities.ErrInvalid},
+		{"merge marker status", strings.Replace(valid, "status: stable", "status: <<", 1), capabilities.ErrInvalid},
+		{"list status", strings.Replace(valid, "status: stable", "status: [stable]", 1), nil},
 		{"unknown field (strict yaml)", valid + "extra: 1\n", nil},
 		{"builder kits not a list", strings.Replace(valid, "[golusoris/golusoris, golusoris/goenvoy]", "golusoris/golusoris", 1), nil},
 		{"builder kit without owner", strings.Replace(valid, "golusoris/goenvoy]", "goenvoy]", 1), capabilities.ErrInvalid},
@@ -156,6 +159,34 @@ func TestParseRejects(t *testing.T) {
 				t.Fatalf("got %v want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestLoadRejectsMergeMarkerStatus verifies that an unquoted << is refused as a status.
+func TestLoadRejectsMergeMarkerStatus(t *testing.T) {
+	t.Parallel()
+	p := filepath.Join(t.TempDir(), capabilities.FileName)
+	if err := os.WriteFile(p, []byte(strings.Replace(valid, "status: stable", "status: <<", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := capabilities.Load(p); !errors.Is(err, capabilities.ErrInvalid) {
+		t.Fatalf("got %v want ErrInvalid", err)
+	}
+}
+
+// TestParseStatus verifies that a known, a null and a missing status still decode.
+func TestParseStatus(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]capabilities.Status{
+		"    status: beta\n": capabilities.StatusBeta, "    status: ~\n": "", "": "",
+	} {
+		idx, err := capabilities.Parse([]byte(strings.Replace(valid, "    status: stable\n", line, 1)))
+		if err != nil {
+			t.Fatalf("%q: %v", line, err)
+		}
+		if p, _ := idx.Lookup("github.com/golusoris/golusoris/db/pgx"); p.Status != want {
+			t.Fatalf("%q: got status %q, want %q", line, p.Status, want)
+		}
 	}
 }
 

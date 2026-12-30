@@ -592,60 +592,49 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
         self.fx.commit("topic")
         self.assertEqual(self.findings("scripts/ci/x.py"), [])
 
-    def test_b26_shell_def_trailing_comment(self) -> None:
-        """B26: brace opener with trailing comment still parses the function body."""
-        text = "f() { # implementation\n  if [ -n \"$1\" ]; then echo a; fi\n}\n"
+    def shell_topic_findings(self, text: str) -> list[policy.Finding]:
+        """Commit text as a shell script on a topic branch and return its findings."""
         self.start_topic()
         self.fx.write("scripts/ci/x.sh", text)
         self.fx.commit("topic")
-        found = self.findings("scripts/ci/x.sh")
+        return self.findings("scripts/ci/x.sh")
+
+    def assert_flagged_on_line_one(self, text: str) -> None:
+        """Require exactly one finding for the script, on its first line."""
+        found = self.shell_topic_findings(text)
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].line, 1)
+
+    def test_b26_shell_def_trailing_comment(self) -> None:
+        """B26: brace opener with trailing comment still parses the function body."""
+        text = "f() { # implementation\n  if [ -n \"$1\" ]; then echo a; fi\n}\n"
+        self.assert_flagged_on_line_one(text)
 
     def test_b27_shell_one_line_body(self) -> None:
         """B27: one-line shell function bodies are checked."""
         text = "f() { if true; then :; fi; }\n"
-        self.start_topic()
-        self.fx.write("scripts/ci/x.sh", text)
-        self.fx.commit("topic")
-        found = self.findings("scripts/ci/x.sh")
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0].line, 1)
+        self.assert_flagged_on_line_one(text)
 
     def test_b28_shell_one_line_simple(self) -> None:
         """B28: trivial one-line shell functions stay out of scope."""
         text = "f() { echo a; }\n"
-        self.start_topic()
-        self.fx.write("scripts/ci/x.sh", text)
-        self.fx.commit("topic")
-        self.assertEqual(self.findings("scripts/ci/x.sh"), [])
+        self.assertEqual(self.shell_topic_findings(text), [])
 
     def test_b29_shell_one_line_then_function(self) -> None:
         """B29: only the multi-line neighbor is reported when the prior def is simple."""
         text = "f() { echo a; }\ng() {\n  if a; then b; fi\n}\n"
-        self.start_topic()
-        self.fx.write("scripts/ci/x.sh", text)
-        self.fx.commit("topic")
-        found = self.findings("scripts/ci/x.sh")
+        found = self.shell_topic_findings(text)
         self.assertEqual([item.line for item in found], [2])
 
     def test_b30_shell_subshell_body(self) -> None:
         """B30: parenthesized subshell bodies count complexity."""
         text = "f() (\n  if [ -n \"$1\" ]; then echo a; fi\n)\n"
-        self.start_topic()
-        self.fx.write("scripts/ci/x.sh", text)
-        self.fx.commit("topic")
-        found = self.findings("scripts/ci/x.sh")
-        self.assertEqual(len(found), 1)
-        self.assertEqual(found[0].line, 1)
+        self.assert_flagged_on_line_one(text)
 
     def test_b31_shell_keyword_prefixed_name(self) -> None:
         """B31: function names containing keywords do not inflate complexity."""
         text = "for-each() { echo a; }\n"
-        self.start_topic()
-        self.fx.write("scripts/ci/x.sh", text)
-        self.fx.commit("topic")
-        self.assertEqual(self.findings("scripts/ci/x.sh"), [])
+        self.assertEqual(self.shell_topic_findings(text), [])
 
     def test_b32_deleting_neighbor_keeps_function_clean(self) -> None:
         """B32: deletion-only hunks on a neighbor do not touch surviving functions."""
@@ -653,14 +642,8 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
             "def f(a):\n    if a:\n        return 1\n    return 2\n"
             "def g():\n    return 3\n"
         )
-        self.fx.write("scripts/ci/x.py", base)
-        self.fx.commit("base")
-        self.fx.mark_origin()
-        self.fx.branch()
         topic = "def f(a):\n    if a:\n        return 1\n    return 2\n"
-        self.fx.write("scripts/ci/x.py", topic)
-        self.fx.commit("topic")
-        self.assertEqual(self.findings("scripts/ci/x.py"), [])
+        self.assertEqual(self.branch_fixture("scripts/ci/x.py", base, topic), [])
 
     def test_b33_tail_deletion_touches_function(self) -> None:
         """B33: deleting tail lines inside a function reports it."""
@@ -725,14 +708,8 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
     def test_b36_unparseable_base_falls_back(self) -> None:
         """B36: unparseable base blobs fall back to deletion anchors."""
         base = "def f(a):\n    if a:\n        return 1\n    return 2\n)\n"
-        self.fx.write("scripts/ci/x.py", base)
-        self.fx.commit("base")
-        self.fx.mark_origin()
-        self.fx.branch()
         topic = "def f(a):\n    if a:\n        return 1\n    return 2\n"
-        self.fx.write("scripts/ci/x.py", topic)
-        self.fx.commit("topic")
-        found = self.findings("scripts/ci/x.py")
+        found = self.branch_fixture("scripts/ci/x.py", base, topic)
         self.assertEqual(len(found), 1)
 
     def test_b37_python_definition_time_expressions(self) -> None:
@@ -1122,6 +1099,14 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
         self.assertEqual([item.rule for item in found], ["analysis-limit"])
         self.assertEqual(found[0].line, 1)
 
+    def assert_doc_deletion(self, base: str, topic: str, expect_len: int, *, line: int) -> None:
+        """Require expect_len findings for the change; a finding is a missing docstring on line."""
+        found = self.branch_fixture("scripts/ci/x.sh", base, topic)
+        self.assertEqual(len(found), expect_len)
+        if expect_len:
+            self.assertEqual(found[0].rule, "missing-docstring")
+            self.assertEqual(found[0].line, line)
+
     def test_b61_shell_doc_comment_deletion(self) -> None:
         """B61: deleting shell doc comments above a def counts as touching the function."""
         cases = (
@@ -1131,11 +1116,7 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
         )
         for base, topic, expect_len in cases:
             with self.subTest(expect_len=expect_len):
-                found = self.branch_fixture("scripts/ci/x.sh", base, topic)
-                self.assertEqual(len(found), expect_len)
-                if expect_len:
-                    self.assertEqual(found[0].rule, "missing-docstring")
-                    self.assertEqual(found[0].line, 1)
+                self.assert_doc_deletion(base, topic, expect_len, line=1)
 
     def test_b62_keyword_arguments_not_decisions(self) -> None:
         """B62: echoed keywords and subshell decisions are tokenized, not word-bound."""
@@ -1254,11 +1235,7 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
         )
         for label, base, topic, expect_len in cases:
             with self.subTest(case=label):
-                found = self.branch_fixture("scripts/ci/x.sh", base, topic)
-                self.assertEqual(len(found), expect_len)
-                if expect_len:
-                    self.assertEqual(found[0].rule, "missing-docstring")
-                    self.assertEqual(found[0].line, 2)
+                self.assert_doc_deletion(base, topic, expect_len, line=2)
 
     def test_b69_heredoc_dq_escape(self) -> None:
         """B69: a double-quoted heredoc delimiter holding an escaped quote fails closed as parse-error under shfmt v3.14.1."""

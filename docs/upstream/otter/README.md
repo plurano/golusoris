@@ -4,10 +4,10 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 
-# maypok86/otter/v2 — v2.3.0 snapshot
+# maypok86/otter/v2 — v2.4.0 snapshot
 
-Pinned: **v2.3.0**
-Source: [tagged source](https://github.com/maypok86/otter/tree/v2.3.0)
+Pinned: **v2.4.0**
+Source: [tagged source](https://github.com/maypok86/otter/tree/v2.4.0)
 
 ## Building a cache
 
@@ -68,4 +68,4 @@ stats.MissRatio()
 
 ## Links
 
-- [Changelog](https://github.com/maypok86/otter/blob/v2.3.0/CHANGELOG.md)
+- [Changelog](https://github.com/maypok86/otter/blob/v2.4.0/CHANGELOG.md)

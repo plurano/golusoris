@@ -123,7 +123,6 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/check-attribution_test.sh
 	@bash scripts/ci/tool-versions_test.sh
 	@bash scripts/ci/export-release-tool-pins_test.sh
-	@bash scripts/ci/release-pr-ci_test.sh
 	@bash scripts/ci/readme-badges_test.sh
 	@bash scripts/ci/require-green-ci_test.sh
 	@bash scripts/ci/install-shellcheck_test.sh
@@ -134,6 +133,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/scalar-bundle-update_test.sh
 	@bash scripts/ci/release-notes-breaking_test.sh
 	@bash scripts/ci/release-depth-evidence_test.sh
+	@bash scripts/ci/publish-core-release_test.sh
 	@bash scripts/ci/generation-policy_test.sh
 	@bash scripts/ci/helm-chart_test.sh
 	@bash scripts/ci/trivy-policy_test.sh
@@ -151,6 +151,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/stop-on-draft-policy_test.sh
 	@bash scripts/ci/terraform-policy_test.sh
 	@bash scripts/ci/mkdocs-build-policy_test.sh
+	@bash scripts/ci/mkdocs-hook_test.sh
 	@bash scripts/ci/allocation-budget-policy_test.sh
 	@bash scripts/ci/core-skew-policy_test.sh
 	@bash scripts/ci/fault-recovery-policy_test.sh
@@ -164,6 +165,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/python-tests-policy_test.sh
 	@bash scripts/ci/python-symlink-tmpdir_test.sh
 	@bash scripts/hooks/python-tests_test.sh
+	@bash scripts/hooks/split-modules_test.sh
 	@bash scripts/ci/semgrep-registry-policy_test.sh
 	@bash scripts/ci/c-quality-policy_test.sh
 	@bash scripts/ci/tiny-trainer-smoke_test.sh
@@ -173,8 +175,12 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@python3 -B scripts/ci/release-tool-pins-test.py
 	@python3 -B scripts/ci/shell_flake_policy.py
 	@python3 -B scripts/ci/shell_flake_policy_test.py
+	@python3 -B scripts/ci/comment_proof_policy.py
+	@python3 -B scripts/ci/comment_proof_policy_test.py
 	@bash scripts/ci/retry_test.sh
 	@python3 -B scripts/ci/workflow-concurrency-policy-test.py
+	@python3 -B scripts/ci/workflow_aliases_test.py
+	@bash scripts/ci/policy-tests-expanded_test.sh
 	@python3 -B scripts/ci/workflow_actor_policy_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_uses_test.py
 	@python3 -B scripts/ci/workflow_actor_policy_scan_test.py
@@ -187,6 +193,10 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@python3 -B scripts/ci/regenerate.py check
 	@python3 -B scripts/ci/osv-ignores.py selftest
 	@python3 -B scripts/ci/osv-ignores.py check
+
+.PHONY: ci-policy-test-expanded
+ci-policy-test-expanded: ## run the policy tests again with every workflow alias written out
+	@bash scripts/ci/policy-tests-expanded.sh
 
 .PHONY: release-notes-check
 release-notes-check: ## require a migration guide for a breaking newest CHANGELOG entry and no change an earlier tagged release shipped
@@ -363,7 +373,7 @@ hiss-coverage: ## praetor HISS-20 enforcement-coverage catalogue (.config/hiss/c
 docs-upstream: ## print the recipe for refreshing a docs/upstream/ snapshot (see docs/upstream/README.md)
 	@echo "docs/upstream refresh recipe (one dependency at a time):"
 	@echo "  1. resolve the new pin: go list -m -f '{{.Version}}' <module>   (run in the module that requires it: . or core/)"
-	@echo "  2. the merge train regenerates module pin strings in the catalogue and snapshots"
+	@echo "  2. the Horistes action regenerates module pin strings in the catalogue and snapshots"
 	@echo "  3. review the tagged upstream docs and edit curated Changes since prose by hand"
 	@echo "  4. run make docs-upstream-verify after regeneration"
 	@echo "Current pins:"
@@ -424,7 +434,7 @@ endif
 endif
 
 .PHONY: verify-all
-verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
+verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test ci-policy-test-expanded release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
 	@echo "All verification gates passed cleanly."
 
 # BEGIN praetor documentation gate

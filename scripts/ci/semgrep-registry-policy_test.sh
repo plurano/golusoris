@@ -101,6 +101,7 @@ set_rule_pin() {
 		"$fake_version" "$fake_digest" "$commit" >"$root/tools/tool-versions.env"
 }
 
+# new_fixture creates an isolated git repository with the Semgrep runner, hook, and lib.sh.
 new_fixture() (
 	set -e
 	local name="$1"
@@ -109,6 +110,7 @@ new_fixture() (
 		"$root/.config/hiss/testdata" "$root/.config/semgrep"
 	cp "$repo_root/scripts/ci/semgrep-registry.sh" "$root/scripts/ci/semgrep-registry.sh"
 	cp "$repo_root/scripts/hooks/semgrep.sh" "$root/scripts/hooks/semgrep.sh"
+	cp "$repo_root/scripts/hooks/lib.sh" "$root/scripts/hooks/lib.sh"
 	chmod +x "$root/scripts/ci/semgrep-registry.sh" "$root/scripts/hooks/semgrep.sh"
 	set_rule_pin "$root" "$stub_commit"
 	printf '# fixture rule paths\n\n%s\n%s\n' "$first_rule" "$mixed_rule" \

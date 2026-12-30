@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import shell_flake_policy
+from lefthook_support import pre_push_block
 
 PLANTED_EXCLUSION = json.dumps(
     {
@@ -79,6 +80,11 @@ class ShellFlakePolicyTest(unittest.TestCase):
             'GOBIN="$tmp" bash "$root/scripts/ci/retry.sh" go install foo\n'
             'bash "$repo_root/scripts/ci/retry.sh" go mod download "$module@$ver"\n'
             'download="$(GOFLAGS=-mod=mod bash "$repo_root/scripts/ci/retry.sh" go mod download -json "$module@$ver")"\n'
+            'bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" go install '
+            '"sigs.k8s.io/controller-runtime/tools/setup-envtest@${SETUP_ENVTEST_VERSION}"\n'
+            'assets="$(bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" '
+            'setup-envtest use "${ENVTEST_K8S_VERSION}" '
+            '--bin-dir "$RUNNER_TEMP/envtest" -p path)"\n'
         )
         path = self.write_fixture("scripts/ci/positive_dl.sh", positive_downloads)
         findings = shell_flake_policy.scan_file(str(path), check_download=True)
@@ -141,6 +147,24 @@ class ShellFlakePolicyTest(unittest.TestCase):
                 "warmed_cache_json_bare",
                 'bash scripts/ci/retry.sh go mod download y@v\ngo mod download -json x@v\n',
             ),
+            (
+                "bare_setup_envtest_use",
+                (
+                    'setup-envtest use "${ENVTEST_K8S_VERSION}" '
+                    '--bin-dir "$RUNNER_TEMP/envtest" -p path\n'
+                ),
+            ),
+            (
+                "env_setup_envtest_use",
+                'ENVTEST_K8S_VERSION=1.32.0 setup-envtest use --bin-dir "$RUNNER_TEMP/envtest"\n',
+            ),
+            (
+                "subshell_setup_envtest_use",
+                (
+                    'assets="$(setup-envtest use "${ENVTEST_K8S_VERSION}" '
+                    '--bin-dir "$RUNNER_TEMP/envtest" -p path)"\n'
+                ),
+            ),
         ]
         for name, content in bare_cases:
             path = self.write_fixture(f"scripts/ci/{name}.sh", content)
@@ -160,6 +184,8 @@ class ShellFlakePolicyTest(unittest.TestCase):
             "go mod tidy\n"
             "go build ./...\n"
             "go test ./...\n"
+            "setup-envtest list\n"
+            "# setup-envtest use 1.32.0\n"
         )
         path = self.write_fixture("scripts/ci/boundary.sh", boundary_script)
         findings = shell_flake_policy.scan_file(str(path), check_download=True)
@@ -256,10 +282,14 @@ class ShellFlakePolicyTest(unittest.TestCase):
 
     def test_boundary_yaml_list_item_block_scalar(self) -> None:
         """Verify list-item YAML block scalar headers are not joined with script lines."""
-        content = "jobs:\n  a:\n    steps:\n      - run: |\n          grep -q PAT file.txt\n"
-        path = self.write_fixture(".github/workflows/list_item.yml", content)
-        findings = shell_flake_policy.scan_file(str(path), check_download=False)
-        self.assertEqual(findings, [])
+        for header in ("|", "&script |", "&script |-"):
+            with self.subTest(header=header):
+                content = (
+                    f"jobs:\n  a:\n    steps:\n      - run: {header}\n          grep -q PAT file.txt\n"
+                )
+                path = self.write_fixture(".github/workflows/list_item.yml", content)
+                findings = shell_flake_policy.scan_file(str(path), check_download=False)
+                self.assertEqual(findings, [])
 
     def test_boundary_grep_stderr_dev_null(self) -> None:
         """Verify 2>/dev/null stderr redirection is not flagged as early exit."""
@@ -673,14 +703,7 @@ class ShellFlakePolicyPushedTest(unittest.TestCase):
     def test_w1_lefthook_prepush_wiring(self) -> None:
         """W1: lefthook pre-push runs shell_flake_policy.py --pre-push on stdin."""
         lefthook = Path(__file__).resolve().parents[2] / "lefthook.yml"
-        text = lefthook.read_text(encoding="utf-8")
-        lines = text.splitlines()
-        start = next(i for i, line in enumerate(lines) if line.startswith("pre-push:"))
-        block: list[str] = []
-        for line in lines[start + 1 :]:
-            if line and not line[0].isspace():
-                break
-            block.append(line)
+        block = pre_push_block(lefthook)
         section = "\n".join(block)
         self.assertIn("    shell-flake-policy:", section)
         expected = (

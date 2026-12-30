@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
 
 # main requires these matrix contexts, so the merge queue runs them too; each leg had its first hosted green
 # before it became required: Platform Neutrality (Linux), Platform Neutrality (Linux arm64), Platform Neutrality (macOS), Platform Neutrality (macOS Intel), Platform Neutrality (Windows).
@@ -54,6 +54,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -61,7 +64,8 @@ jobs:
       - name: Decide the CI scope gate
         shell: bash
         env:
-          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          # Only the skip decision sees the group base. Mixed groups still test every Go module.
+          CI_SCOPE_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.head_sha == github.sha && github.event.merge_group.base_sha || '' }}
         run: |
           gated="$(python -B scripts/ci/ci_scope.py gate)"
           case "$gated" in run | skip) ;; *) echo "::error::ci-scope gate printed: $gated"; exit 1 ;; esac
@@ -82,6 +86,11 @@ jobs:
         env:
           PYTHON: python
         run: bash scripts/ci/release-depth-evidence_test.sh
+      - name: Core release publisher policy on this platform
+        # The release job runs it on Linux; this leg proves it on macOS bash 3.2 and Git Bash too.
+        if: env.CI_GATED != 'skip'
+        shell: bash
+        run: bash scripts/ci/publish-core-release_test.sh
       - name: Vacuum installer policy on this platform
         # The spectral jobs take any runs-on; this leg proves the cache key and install paths on macOS bash 3.2 and Git Bash too.
         if: env.CI_GATED != 'skip'
@@ -103,7 +112,7 @@ jobs:
       - name: Cache verified Pact FFI on Unix
         if: runner.os != 'Windows' && env.CI_GATED != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        with: &pact-ffi-cache-with
           path: .workingdir/cache/pact-ffi
           key: pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}
       - name: Install verified Pact FFI on Unix
@@ -176,9 +185,7 @@ jobs:
       - name: Cache verified Pact FFI on Windows
         if: runner.os == 'Windows' && env.CI_GATED != 'skip'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .workingdir/cache/pact-ffi
-          key: pact-ffi-${{ runner.os }}-${{ runner.arch }}-${{ steps.pact-ffi-asset.outputs.sha256 }}
+        with: *pact-ffi-cache-with
       - name: Install verified Pact FFI on Windows
         if: runner.os == 'Windows' && env.CI_GATED != 'skip'
         shell: pwsh
