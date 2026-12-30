@@ -57,6 +57,7 @@ hw/robotics/go.mod
 hw/robotics/go.sum
 hw/udev/go.mod
 hw/udev/go.sum
+internal/scaffold/copier/requirements.lock
 k8s/nri/go.mod
 k8s/nri/go.sum
 media/3d/go.mod
