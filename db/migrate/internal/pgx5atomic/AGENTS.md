@@ -11,7 +11,7 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 ## Contract
 
 - `x-atomic-step=true`: `SetVersion(v, true)` defers dirty write, `NilVersion` included; `Run` reads body first.
-- Body with `AtomicStepMarker` line before first statement: body + clean version write run as one implicit transaction. Failure leaves previous version clean. Marked down to `NilVersion`: success leaves no row (as `writeVersion`), failure leaves previous version clean.
+- Body with `AtomicStepMarker` line before first statement: body + clean version write run as one implicit transaction. Failure before commit -> previous version stays clean, including down to `NilVersion`. Successful down to `NilVersion` -> no row (as `writeVersion`). Error after commit -> step may be applied, version clean or dirty. Call `Version` before retrying.
 - Unmarked body under atomic step: dirty write, then body; upstream behavior.
 - Marked body refused before run: top-level `BEGIN`/`COMMIT`/`ROLLBACK`/`END`/`SAVEPOINT`/... (`ErrAtomicStepTransactionControl`), `standard_conforming_strings` off (`ErrAtomicStepStringMode`).
 - Scan: `$` after first character continues unquoted identifier (PostgreSQL rule); no `$tag$` starts inside one, no `E'...'` after one.

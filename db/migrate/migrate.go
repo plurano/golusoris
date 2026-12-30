@@ -75,7 +75,9 @@ type Options struct {
 
 	// AtomicStep runs each migration file whose leading comments carry the
 	// "-- migrate:atomic-step" line together with its clean version write in
-	// one transaction, so a failed step leaves the previous version clean.
+	// one transaction. If the step fails before commit, the previous version
+	// stays clean. An error after commit can leave the step applied with a
+	// clean or dirty version. Call [Migrator.Version] before retrying.
 	// Set in code; PostgreSQL (pgx5://) only, Open refuses other URLs.
 	// Every migration body, marked or not, then ends after x-statement-timeout,
 	// or after one hour without it.
