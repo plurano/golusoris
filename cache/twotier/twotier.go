@@ -141,7 +141,11 @@ func (t *Typed[V]) key(k string) string {
 
 // Get returns the value for k, reading through L1 → L2 → loader. The first
 // tier that has it wins and back-fills the faster tiers it skipped. Concurrent
-// Gets for the same key share a single loader invocation.
+// Gets for the same key share one flight, which fills L1 before any waiter is
+// released so a Get that starts after the flight ends finds the entry (unless a
+// concurrent write superseded or fenced the fill, or decoding as V failed). If
+// two typed views share a prefix with different V, the L1 entry holds the
+// first caller's type.
 //
 // Each Get fenced by a pending shared-L2 write reads L2 on its own. A decodable
 // hit wins. An L2 error uses the current warm L1 entry when present. An L2 miss,
@@ -164,20 +168,22 @@ func (t *Typed[V]) Get(ctx context.Context, k string, loader Loader[V]) (V, erro
 	}
 
 	flight := flightKey{key: key, epoch: snapshot.epoch}
-	raw, _, err := t.tt.group.Do(ctx, flight, func(ctx context.Context) ([]byte, error) {
-		return t.load(ctx, key, snapshot.epoch, loader)
+	raw, _, err := t.tt.group.Do(ctx, flight, func(flightCtx context.Context) ([]byte, error) {
+		loaded, loadErr := t.load(flightCtx, key, snapshot.epoch, loader)
+		if loadErr != nil {
+			return nil, loadErr
+		}
+		if value, decodeErr := decodeLoadedValue[V](loaded); decodeErr == nil {
+			t.setL1IfCurrent(key, value, snapshot.epoch)
+		}
+		return loaded, nil
 	})
 	if err != nil {
 		var zero V
 		return zero, fmt.Errorf("cache/twotier: get %q: %w", key, err)
 	}
 
-	v, err := decodeLoadedValue[V](raw)
-	if err != nil {
-		return v, err
-	}
-	t.setL1IfCurrent(key, v, snapshot.epoch)
-	return v, nil
+	return decodeLoadedValue[V](raw)
 }
 
 type l1ReadSnapshot[V any] struct {
@@ -284,9 +290,11 @@ func (t *TwoTier) fillFenced(key string) bool {
 	return (pending.active && pending.key == key) || (prefix.active && strings.HasPrefix(key, prefix.key))
 }
 
-// load runs inside singleflight: it checks L2, then falls back to the loader,
-// populating L2 on an origin hit. It returns the JSON bytes so L1 can be
-// back-filled by the caller after the assertion succeeds.
+// load runs inside singleflight: it returns a decodable L2 hit, or falls back
+// to loader (deleting any corrupt L2 entry first) and writes L2 if the epoch
+// is still current. The flight callback decodes the returned JSON bytes to
+// fill L1 before any waiter is released, so a Get that starts after the flight
+// ends finds the entry, and returns the bytes for each caller to decode.
 func (t *Typed[V]) load(ctx context.Context, key string, epoch uint64, loader Loader[V]) ([]byte, error) {
 	if raw, ok, err := t.tt.getL2(ctx, key); err != nil {
 		t.tt.logger.WarnContext(ctx, "cache/twotier: L2 get failed, falling through", slog.Any("error", err))

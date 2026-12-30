@@ -187,15 +187,13 @@ func TestWriterReplicaReadsPendingL2Value(t *testing.T) {
 	committedRead.requireDone(t, "local Get after Set did not finish")
 }
 
-// TestWriterReplicaReadsPendingL2ValuePastOlderFlight holds an older read open after a peer has read the new value.
-//
-//nolint:paralleltest // WHY: the decode pause is shared with the parallel L2-hit eviction test.
+// TestWriterReplicaReadsPendingL2ValuePastOlderFlight parks a cold Get on L2 value 1 and warms L1 via setL1IfCurrent at epoch 0 before a pending Set publishes 2.
 func TestWriterReplicaReadsPendingL2ValuePastOlderFlight(t *testing.T) {
+	t.Parallel()
 	armL2LockWatchdog(t)
 	ctx := t.Context()
 	a, b, shared := newPeers(t)
-	aView := NewTyped[pausedL1InstallValue](a, "n")
-	bView := NewTyped[int](b, "n")
+	aView, bView := NewTyped[int](a, "n"), NewTyped[int](b, "n")
 	olderRead, releaseOlder := warmWriterWithOlderRead(t, aView, shared)
 	defer releaseOlder()
 
@@ -225,12 +223,13 @@ func TestWriterReplicaReadsPendingL2ValuePastOlderFlight(t *testing.T) {
 	require.Equal(t, gets, shared.getCalls.Load(), "committed Get reached L2")
 }
 
-// warmWriterWithOlderRead lets the first Get fill L1 while a second flight holds the same old L2 value.
-func warmWriterWithOlderRead(t *testing.T, view *Typed[pausedL1InstallValue], shared *stubL2) (*l2LockOperation, func()) {
+// warmWriterWithOlderRead parks a cold Get in afterGet at epoch 0, then warms L1 via setL1IfCurrent because another Get would join the open flight.
+func warmWriterWithOlderRead(t *testing.T, view *Typed[int], shared *stubL2) (*l2LockOperation, func()) {
 	t.Helper()
 	shared.data["n:k"] = []byte("1")
-	first, releaseFirst := pauseGetDecode(t, view, "k", 1, 2)
-	defer releaseFirst()
+	epoch, _, present := snapshotL2LockTestKey(t, nil, view, "n:k")
+	require.False(t, present)
+	require.Zero(t, epoch)
 	entered, blocked := make(chan struct{}), make(chan struct{})
 	signal := sync.OnceFunc(func() { close(entered) })
 	release := sync.OnceFunc(func() { close(blocked) })
@@ -243,11 +242,16 @@ func warmWriterWithOlderRead(t *testing.T, view *Typed[pausedL1InstallValue], sh
 	ctx := t.Context()
 	older := startL2LockOperation(t, release, func() error { return readCachedL2LockTestKey(ctx, view, "k", 1) })
 	waitL2LockSignal(t, entered, "older flight did not read L2 value 1")
-	releaseFirst()
-	first.requireDone(t, "first Get did not warm the writer's L1")
-	_, cached, present := snapshotL2LockTestKey(t, release, view, "n:k")
+	warm := startL2LockOperation(t, release, func() error {
+		view.setL1IfCurrent("n:k", 1, epoch)
+		return nil
+	})
+	warm.requireDone(t, "writer L1 did not warm at the older flight's epoch")
+	requireOperationRunning(t, older, "older flight returned before release")
+	warmEpoch, cached, present := snapshotL2LockTestKey(t, release, view, "n:k")
 	require.True(t, present)
 	require.EqualValues(t, 1, cached)
+	require.Equal(t, epoch, warmEpoch)
 	return older, release
 }
 

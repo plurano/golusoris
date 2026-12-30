@@ -95,12 +95,40 @@ if [[ "$extracted" != "3.11.16" ]]; then
 	exit 1
 fi
 
-# repository Dockerfiles: each lock target yields a version (values move with Renovate, so none is pinned here)
+# repository Dockerfiles: each image lock target yields a version, while copier has no Dockerfile
 for target in ai/tiny/trainers/gemma ai/tiny/trainers/litert ai/tiny/serve/tflite/sidecar; do
 	extract_dockerfile_python_version "$repo_root/$target/Dockerfile" >/dev/null
 done
+if [[ "$COPIER_LOCK_TARGET" != internal/scaffold/copier || "$COPIER_PYTHON_VERSION" != 3.11 ]]; then
+	printf 'unexpected copier target (%s) or Python version (%s)\n' "$COPIER_LOCK_TARGET" "$COPIER_PYTHON_VERSION" >&2
+	exit 1
+fi
+if [[ -e "$repo_root/$COPIER_LOCK_TARGET/Dockerfile" ]]; then
+	printf 'copier lock target must not carry a Dockerfile\n' >&2
+	exit 1
+fi
+
+expected_contexts="$suite_root/expected-contexts.tsv"
+cat >"$expected_contexts" <<EOF
+GEMMA_LOCK_EXCLUDE_NEWER	ai/tiny/trainers/gemma/requirements.lock	file:ai/tiny/trainers/gemma/requirements.in
+LITERT_LOCK_EXCLUDE_NEWER	ai/tiny/trainers/litert/requirements.lock	file:ai/tiny/trainers/litert/requirements.in
+SIDECAR_LOCK_EXCLUDE_NEWER	ai/tiny/serve/tflite/sidecar/requirements.lock	file:ai/tiny/serve/tflite/sidecar/requirements.in
+COPIER_LOCK_EXCLUDE_NEWER	$COPIER_LOCK_TARGET/requirements.lock	file:$COPIER_LOCK_TARGET/requirements.in
+AUDIT_LOCK_EXCLUDE_NEWER	scripts/ci/tiny-trainer-pip-audit.lock	pin:pip-audit==$PIP_AUDIT_VERSION
+EOF
+actual_contexts="$suite_root/actual-contexts.tsv"
+main --contexts >"$actual_contexts"
+if ! cmp -s "$expected_contexts" "$actual_contexts"; then
+	printf 'unexpected --contexts output:\n%s\n' "$(cat "$actual_contexts")" >&2
+	exit 1
+fi
+if [[ "$(target_python_version "$repo_root" "$COPIER_LOCK_TARGET")" != "$COPIER_PYTHON_VERSION" ]]; then
+	printf 'expected copier Python version %s\n' "$COPIER_PYTHON_VERSION" >&2
+	exit 1
+fi
 
 stub_audit_src="$suite_root/src"
+stub_compile_index="$suite_root/compile-index.json"
 stub_bin="$suite_root/stub-bin"
 stub_call_log="$suite_root/pip-audit-calls.log"
 stub_ignore_log="$suite_root/pip-audit-ignores.log"
@@ -110,6 +138,7 @@ audit_err="$suite_root/audit.err"
 audit_out="$suite_root/audit.out"
 stub_vex="$stub_audit_src/.trivy/openvex.json"
 sidecar_lock=ai/tiny/serve/tflite/sidecar/requirements.lock
+copier_lock="$COPIER_LOCK_TARGET/requirements.lock"
 mkdir -p "$stub_audit_src/.trivy" "$stub_bin"
 mkdir -p "$stub_audit_src/scripts/ci"
 printf 'pip-audit==1\n' >"$stub_audit_src/scripts/ci/tiny-trainer-pip-audit.lock"
@@ -176,12 +205,44 @@ sys.exit({"unexpected": 2, "unreported": 1, "unflagged": 0}.get(fault, status))
 EOF
 chmod 0755 "$stub_bin/pip-audit"
 
-# Run the container sh -c script locally against the stubbed audit environment.
+# Fault-inject missing or failed compile output before delegating to the Python stub.
+run_compile_stub() {
+	local mount_src="" item
+	for item in "$@"; do
+		case "$item" in
+			type=bind,src=*,dst=/src)
+				mount_src="${item#type=bind,src=}"
+				mount_src="${mount_src%,dst=/src}"
+				;;
+		esac
+	done
+	if [[ -n "${stub_compile_pkg:-}" && -f "$mount_src/requirements.in" ]] &&
+		grep -Eq "^${stub_compile_pkg}==" "$mount_src/requirements.in"; then
+		case "${stub_compile_fault:-}" in
+			no-output) return 0 ;;
+			fail)
+				printf '# partial lock\n' >"$mount_src/requirements.lock"
+				return 1
+				;;
+		esac
+	fi
+	REGEN_STUB_INDEX="$stub_compile_index" \
+		python3 -B "$repo_root/scripts/ci/testdata/regen_docker_stub.py" "$@"
+}
+
+# Run the container sh -c audit script or uv pip compile stub locally.
 docker() {
 	printf '%s\n' "$@" >>"$stub_docker_args"
 	if [[ "${stub_failure:-}" == docker ]]; then
 		return 125
 	fi
+	local arg
+	for arg in "$@"; do
+		if [[ "$arg" == compile ]]; then
+			run_compile_stub "$@"
+			return $?
+		fi
+	done
 	local step=0
 	for ((step = 0; step < 64 && $# > 0; step++)); do
 		if [[ "$1" == -c ]]; then
@@ -216,8 +277,8 @@ fail_audit_case() {
 	exit 1
 }
 
-# Assert that pip-audit audited all four expected locks in order.
-assert_four_audited_locks() {
+# Assert that pip-audit audited all five expected locks in order.
+assert_every_lock_audited() {
 	local case_name="$1"
 	local expected="$suite_root/expected-calls.txt"
 	cat >"$expected" <<EOF
@@ -225,12 +286,13 @@ $stub_audit_src/scripts/ci/tiny-trainer-pip-audit.lock
 $stub_audit_src/ai/tiny/trainers/gemma/requirements.lock
 $stub_audit_src/ai/tiny/trainers/litert/requirements.lock
 $stub_audit_src/ai/tiny/serve/tflite/sidecar/requirements.lock
+$stub_audit_src/$copier_lock
 EOF
 	local count
 	count="$(wc -l <"$stub_call_log")"
 	count="${count//[[:space:]]/}"
-	if ((count != 4)) || ! cmp -s "$expected" "$stub_call_log"; then
-		fail_audit_case "$case_name" "expected 4 ordered lock calls, got $count ($(tr '\n' ' ' <"$stub_call_log"))"
+	if ((count != MAX_LOCK_CONTEXTS)) || ! cmp -s "$expected" "$stub_call_log"; then
+		fail_audit_case "$case_name" "expected $MAX_LOCK_CONTEXTS ordered lock calls, got $count ($(tr '\n' ' ' <"$stub_call_log"))"
 	fi
 }
 
@@ -276,7 +338,7 @@ for fault in stale fatal empty unexpected unreported unflagged invalid docker ve
 		fail_audit_case "$fault" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
 	fi
 	case "$fault" in
-		fatal | empty | unexpected | unreported | unflagged | invalid) assert_four_audited_locks "$fault" ;;
+		fatal | empty | unexpected | unreported | unflagged | invalid) assert_every_lock_audited "$fault" ;;
 		*) [[ ! -s "$stub_call_log" ]] || fail_audit_case "$fault" "unexpected scan" ;;
 	esac
 done
@@ -295,7 +357,7 @@ assert_main_status() {
 		fail_audit_case "main $stub_failure" "expected $expected, got $status ($(cat "$audit_err"))"
 	fi
 	if [[ "$stub_failure" != docker ]]; then
-		assert_four_audited_locks "main $stub_failure"
+		assert_every_lock_audited "main $stub_failure"
 	fi
 }
 
@@ -312,19 +374,19 @@ for arg in AUDIT_HOME=/audit AUDIT_SRC=/src "$(id -u):$(id -g)" \
 	"type=bind,src=$stub_audit_src,dst=/src,readonly" "type=bind,src=$tiny_trainer_lock_tmp/audit,dst=/audit"; do
 	grep -Fxq -- "$arg" "$stub_docker_args" || fail_audit_case "positive" "missing $arg"
 done
-assert_four_audited_locks "positive"
+assert_every_lock_audited "positive"
 
 # Exact summaries catch extra clean locks and changes in lock order.
 gemma_lock=ai/tiny/trainers/gemma/requirements.lock
 run_audit_case "$gemma_lock"$'\tCVE-gemma' "$sidecar_lock"$'\tCVE-sidecar'
-assert_four_audited_locks "negative"
+assert_every_lock_audited "negative"
 assert_single_stderr_line "negative"
 if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $gemma_lock $sidecar_lock" ]]; then
 	fail_audit_case "negative" "expected both findings, got $audit_status ($(cat "$audit_err"))"
 fi
 
 run_audit_case "$audit_lock"$'\tCVE-first'
-assert_four_audited_locks "boundary"
+assert_every_lock_audited "boundary"
 assert_single_stderr_line "boundary"
 if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $audit_lock" ]]; then
 	fail_audit_case "boundary" "expected only the first lock, got $audit_status ($(cat "$audit_err"))"
@@ -348,6 +410,8 @@ assert_scoped_audit "scoped clean" "$sidecar_lock" 0 "$gemma_lock"$'\tCVE-gemma'
 assert_scoped_audit "scoped pip-audit finding" "$sidecar_lock" 1 "$audit_lock"$'\tCVE-first'
 assert_scoped_audit "scoped finding" "$sidecar_lock" 1 "$sidecar_lock"$'\tCVE-sidecar'
 assert_scoped_audit "scoped trainer" "$gemma_lock" 1 "$gemma_lock"$'\tCVE-gemma'
+assert_scoped_audit "scoped copier clean" "$copier_lock" 0 "$gemma_lock"$'\tCVE-gemma'
+assert_scoped_audit "scoped copier finding" "$copier_lock" 1 "$copier_lock"$'\tCVE-copier'
 
 # main passes the scope on and names it.
 : >"$stub_call_log"
@@ -357,6 +421,12 @@ if [[ "$(cat "$stub_call_log")" != "$(scoped_calls "$repo_root" "$sidecar_lock")
 	[[ "$scoped_out" != *"tiny trainer locks: audit (${sidecar_lock%/requirements.lock} and pip-audit)" ]]; then
 	fail_audit_case "main scoped" "got $(cat "$stub_call_log"): $scoped_out"
 fi
+: >"$stub_call_log"
+scoped_copier_out="$(stub_audit_src="$repo_root" TMPDIR="$suite_root" main --audit "${copier_lock%/requirements.lock}")"
+if [[ "$(cat "$stub_call_log")" != "$(scoped_calls "$repo_root" "$copier_lock")" ]] ||
+	[[ "$scoped_copier_out" != *"tiny trainer locks: audit (${copier_lock%/requirements.lock} and pip-audit)" ]]; then
+	fail_audit_case "main scoped copier" "got $(cat "$stub_call_log"): $scoped_copier_out"
+fi
 
 # The stub root has no Dockerfiles: a scoped audit ignores them, an audit of every lock refuses.
 tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
@@ -364,6 +434,12 @@ tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
 if ! process_locks --audit "$stub_audit_src" 3 "${sidecar_lock%/requirements.lock}" >"$audit_out" 2>"$audit_err" ||
 	[[ "$(cat "$stub_call_log")" != "$(scoped_calls "$stub_audit_src" "$sidecar_lock")" ]]; then
 	fail_audit_case "scoped without Dockerfiles" "got $(cat "$stub_call_log" "$audit_err")"
+fi
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+: >"$stub_call_log"
+if ! process_locks --audit "$stub_audit_src" 3 "${copier_lock%/requirements.lock}" >"$audit_out" 2>"$audit_err" ||
+	[[ "$(cat "$stub_call_log")" != "$(scoped_calls "$stub_audit_src" "$copier_lock")" ]]; then
+	fail_audit_case "scoped copier without Dockerfiles" "got $(cat "$stub_call_log" "$audit_err")"
 fi
 printf '%s\n' "$sidecar_lock"$'\tCVE-sidecar' >"$stub_flagged_file"
 tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
@@ -379,6 +455,137 @@ if ((audit_status != 3)) || ! grep -Fq 'Dockerfile not found' "$audit_err"; then
 	fail_audit_case "full audit without Dockerfiles" "expected exit 3, got $audit_status ($(cat "$audit_err"))"
 fi
 
+# Missing lock in audit fails closed before Docker runs.
+rm "$stub_audit_src/$copier_lock"
+run_audit_case
+if ((audit_status != 3)) || [[ -s "$stub_docker_args" ]] || ! grep -Fq "could not read lock $copier_lock" "$audit_err"; then
+	fail_audit_case "missing copier lock audit" "expected refusal before Docker, got $audit_status ($(cat "$audit_err"))"
+fi
+printf 'fixture==1\n' >"$stub_audit_src/$copier_lock"
+
+# Compile/check contract: universal Python 3.11 for copier, missing and stale locks refused.
+stub_compile_src="$suite_root/compile-src"
+mkdir -p "$stub_compile_src/scripts/ci" "$stub_compile_src/$COPIER_LOCK_TARGET"
+for target in ai/tiny/trainers/gemma ai/tiny/trainers/litert ai/tiny/serve/tflite/sidecar; do
+	mkdir -p "$stub_compile_src/$target"
+	cp "$positive_fixture" "$stub_compile_src/$target/Dockerfile"
+	printf 'fixture==1.0\n' >"$stub_compile_src/$target/requirements.in"
+done
+printf 'copier==9.19.3\n' >"$stub_compile_src/$COPIER_LOCK_TARGET/requirements.in"
+cat >"$stub_compile_index" <<EOF
+{
+  "fixture": [["1.0", "2026-01-01T00:00:00Z", []]],
+  "copier": [
+    ["9.19.3", "2026-01-01T00:00:00Z", ["pywin32"]],
+    ["9.20.0", "2026-01-01T00:00:00Z", ["pywin32"]]
+  ],
+  "pywin32": [["311", "2026-01-01T00:00:00Z", [], "sys_platform == 'win32'"]],
+  "pip-audit": [["$PIP_AUDIT_VERSION", "2026-01-01T00:00:00Z", []]]
+}
+EOF
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+: >"$stub_docker_args"
+process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err"
+if [[ "$(cat "$audit_out")" != "tiny trainer locks: write ($MAX_LOCK_CONTEXTS contexts)" ]] ||
+	! grep -Fq -- "--python-version $COPIER_PYTHON_VERSION --universal" "$stub_compile_src/$copier_lock" ||
+	grep -Fq -- 'copier=' "$stub_docker_args"; then
+	fail_audit_case "compile write copier" "unexpected copier compile output ($(cat "$audit_out" "$audit_err"))"
+fi
+for other_compiled in \
+	ai/tiny/trainers/gemma/requirements.lock \
+	ai/tiny/trainers/litert/requirements.lock \
+	ai/tiny/serve/tflite/sidecar/requirements.lock \
+	scripts/ci/tiny-trainer-pip-audit.lock; do
+	if grep -Fq -- '--universal' "$stub_compile_src/$other_compiled"; then
+		fail_audit_case "compile non-universal" "unexpected --universal in $other_compiled"
+	fi
+done
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+process_locks --check "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err"
+if [[ "$(cat "$audit_out")" != "tiny trainer locks: check ($MAX_LOCK_CONTEXTS contexts)" ]]; then
+	fail_audit_case "compile check clean" "got $(cat "$audit_out" "$audit_err")"
+fi
+rm "$stub_compile_src/$copier_lock"
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+check_status=0
+process_locks --check "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || check_status=$?
+if ((check_status != 1)) || ! grep -Fq "$copier_lock is stale" "$audit_err"; then
+	fail_audit_case "missing copier lock check" "expected stale failure, got $check_status ($(cat "$audit_err"))"
+fi
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err"
+printf 'copier==9.20.0\n' >"$stub_compile_src/$COPIER_LOCK_TARGET/requirements.in"
+tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+check_status=0
+process_locks --check "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || check_status=$?
+if ((check_status != 1)) || ! grep -Fq "$copier_lock is stale" "$audit_err"; then
+	fail_audit_case "stale copier lock check" "expected stale failure, got $check_status ($(cat "$audit_err"))"
+fi
+
+# A failed compile or header write must leave every committed lock untouched.
+assert_compile_write_refused() {
+	local case_name="$1" pkg="$2" fault="$3"
+	local snapshot_dir lock write_status=0
+	local -a all_locks=(
+		ai/tiny/trainers/gemma/requirements.lock
+		ai/tiny/trainers/litert/requirements.lock
+		ai/tiny/serve/tflite/sidecar/requirements.lock
+		"$copier_lock"
+		"$audit_lock"
+	)
+	snapshot_dir="$(mktemp -d "$suite_root/compile-snapshot.XXXXXX")"
+	for lock in "${all_locks[@]}"; do
+		mkdir -p "$snapshot_dir/$(dirname "$lock")"
+		cp "$stub_compile_src/$lock" "$snapshot_dir/$lock"
+	done
+	tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
+	: >"$stub_docker_args"
+	if [[ "$fault" == docker ]]; then
+		stub_failure=docker \
+			process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || write_status=$?
+	else
+		stub_compile_pkg="$pkg" stub_compile_fault="$fault" \
+			process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || write_status=$?
+	fi
+	if ((write_status == 0)) || [[ "$(cat "$audit_out")" == *"tiny trainer locks: write"* ]]; then
+		fail_audit_case "$case_name" "expected non-zero --write failure, got $write_status ($(cat "$audit_out" "$audit_err"))"
+	fi
+	for lock in "${all_locks[@]}"; do
+		if ! cmp -s "$snapshot_dir/$lock" "$stub_compile_src/$lock"; then
+			fail_audit_case "$case_name" "committed lock $lock modified on failed --write"
+		fi
+	done
+}
+
+assert_compile_write_refused "copier compile without lock" copier no-output
+assert_compile_write_refused "copier compile failure" copier fail
+assert_compile_write_refused "docker compile failure" '' docker
+# Keep the Copier update pending so a partial write changes the fourth lock.
+assert_compile_write_refused "pip-audit compile without lock" pip-audit no-output
+assert_compile_write_refused "pip-audit compile failure" pip-audit fail
+(
+	header_count=0
+	# shellcheck disable=SC2329 # add_spdx_header invokes this stub indirectly.
+	# Fail the first header write on the last lock, after the pending Copier update.
+	printf() {
+		if [[ "${2-}" == '# SPDX-FileCopyrightText:'* ]]; then
+			((header_count += 1))
+			if ((header_count == MAX_LOCK_CONTEXTS)); then
+				return 1
+			fi
+		fi
+		# shellcheck disable=SC2059 # Forward the original printf format and arguments unchanged.
+		builtin printf "$@"
+	}
+	assert_compile_write_refused "pip-audit header printf failure" '' ''
+	if ((header_count != MAX_LOCK_CONTEXTS)); then
+		fail_audit_case "pip-audit header printf failure" "expected $MAX_LOCK_CONTEXTS headers, got $header_count"
+	fi
+)
+printf 'fixture==1.0\n' >"$suite_root/generated.lock"
+expect_failure add_spdx_header "$positive_fixture" "$suite_root"
+expect_failure materialize_lock --write "$suite_root/generated.lock" "$suite_root/missing-dir/requirements.lock"
+
 # Expect usage and exit 2 before Docker starts.
 assert_usage_refused() {
 	local status=0
@@ -389,9 +596,13 @@ assert_usage_refused() {
 	fi
 }
 assert_usage_refused --audit ai/tiny/trainers/unknown
+assert_usage_refused --audit internal/scaffold/unknown
+assert_usage_refused --audit "$copier_lock"
 assert_usage_refused --audit ''
 assert_usage_refused --audit ai/tiny/trainers/gemma ai/tiny/trainers/litert
 assert_usage_refused --check ai/tiny/trainers/gemma
+assert_usage_refused --check "$COPIER_LOCK_TARGET"
+assert_usage_refused --write "$COPIER_LOCK_TARGET"
 assert_usage_refused --bogus
 
 # Write a VEX file whose only statement covers pillow 13.0.0 and expires on $1.
@@ -422,13 +633,13 @@ write_pillow_vex 2099-12-31
 finding="$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9'
 printf 'numpy==1.25.0\n' >>"$stub_audit_src/$sidecar_lock"
 run_audit_case "$finding" "$finding"$'\tnumpy'
-assert_four_audited_locks "second package"
+assert_every_lock_audited "second package"
 if ((audit_status != 1)) || ! grep -Fxq "$sidecar_lock"$'\tnumpy\t1.25.0\tGHSA-rr9w-vmjp-9cg9' "$audit_out"; then
 	fail_audit_case "second package" "expected NumPy failure, got $audit_status ($(cat "$audit_out"))"
 fi
 
 run_audit_case "$finding" "$other_lock"$'\tGHSA-rr9w-vmjp-9cg9'
-assert_four_audited_locks "same advisory"
+assert_every_lock_audited "same advisory"
 if ((audit_status != 1)) || [[ "$(cat "$audit_err")" != "pip-audit failed for lock(s): $other_lock" ]]; then
 	fail_audit_case "same advisory" "expected only $other_lock to fail, got $audit_status ($(cat "$audit_err"))"
 fi
@@ -437,7 +648,7 @@ run_audit_case "$finding"
 if ((audit_status != 0)); then
 	fail_audit_case "valid VEX" "expected exit 0, got $audit_status ($(cat "$audit_err"))"
 fi
-assert_four_audited_locks "valid VEX"
+assert_every_lock_audited "valid VEX"
 row="$sidecar_lock"$'\tpillow\t13.0.0\tGHSA-rr9w-vmjp-9cg9'
 if [[ "$(cat "$audit_out")" != "pip-audit ignores: $row"$'\nexcused\t'"$row" ]]; then
 	fail_audit_case "valid VEX" "unexpected stdout: $(cat "$audit_out")"
@@ -447,7 +658,7 @@ run_audit_case "$finding" "$sidecar_lock"$'\tGHSA-rr9w-vmjp-9cg9-extra'
 if ((audit_status != 1)) || ! grep -Fq -- "$sidecar_lock" "$audit_err"; then
 	fail_audit_case "second advisory" "expected sidecar failure, got $audit_status ($(cat "$audit_err"))"
 fi
-assert_four_audited_locks "second advisory"
+assert_every_lock_audited "second advisory"
 
 write_pillow_vex 2000-01-01
 assert_scoped_audit "expired waiver of another image" "$gemma_lock" 0
