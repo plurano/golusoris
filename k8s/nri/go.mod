@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/containerd/nri v0.12.5
-	github.com/plurano/golusoris/core v0.12.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 

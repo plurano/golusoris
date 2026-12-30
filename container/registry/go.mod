@@ -9,7 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.3
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.72.3
 	github.com/google/go-containerregistry v0.22.1
-	github.com/plurano/golusoris/core v0.12.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	github.com/testcontainers/testcontainers-go v0.45.0
 	go.uber.org/fx v1.24.0
 	golang.org/x/oauth2 v0.38.0

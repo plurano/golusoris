@@ -116,7 +116,7 @@ require (
 	github.com/pkg/browser v0.0.0-20240102092130-5ac0b6a4141c // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/plurano/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c // indirect
-	github.com/plurano/golusoris/core v0.12.1 // indirect
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48 // indirect
 	github.com/power-devops/perfstat v0.0.0-20240221224432-82ca36839d55 // indirect
 	github.com/sassoftware/relic/v8 v8.2.0 // indirect
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1 // indirect

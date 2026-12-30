@@ -4,7 +4,7 @@ go 1.27.5
 
 require (
 	github.com/plurano/golusoris v0.18.0
-	github.com/plurano/golusoris/core v0.14.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/prometheus/common v0.75.0

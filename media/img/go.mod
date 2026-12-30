@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/davidbyttow/govips/v2 v2.20.0
 	github.com/jonboulle/clockwork v0.5.0
-	github.com/plurano/golusoris/core v0.12.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 

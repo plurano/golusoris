@@ -10,7 +10,7 @@ require (
 	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/jfreymuth/oggvorbis v1.0.6
 	github.com/mewkiz/flac v1.0.14
-	github.com/plurano/golusoris/core v0.12.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 

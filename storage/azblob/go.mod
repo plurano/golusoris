@@ -8,7 +8,7 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/plurano/golusoris v0.18.0
-	github.com/plurano/golusoris/core v0.14.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 

@@ -85,7 +85,7 @@ require (
 	github.com/pgvector/pgvector-go v0.4.1
 	github.com/pgvector/pgvector-go/pgx v0.4.1
 	github.com/pion/webrtc/v4 v4.2.30
-	github.com/plurano/golusoris/core v0.14.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.96.0
 	github.com/prometheus/client_golang v1.25.0
