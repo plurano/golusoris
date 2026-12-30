@@ -26,6 +26,7 @@ packages:
     description: koanf v2 — env + file + YAML, hot reload
     status: stable                               # stable | beta | experimental
     replaces: [github.com/spf13/viper]           # third-party modules superseded
+    wraps: [github.com/knadh/koanf/v2]           # third-party modules built on and retained
     builder:                                     # optional: application builder wiring
       name: db                                   # [a-z][a-z0-9-]*; shared name selects all matching packages
       option: Module                             # required exported fx option in package
