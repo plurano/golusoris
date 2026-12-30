@@ -9,23 +9,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 # shellcheck source=scripts/ci/lib/policy-test.sh
 . "$repo_root/scripts/ci/lib/policy-test.sh"
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-terraform-policy.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
-
-expect_failure() {
-	local expected="$1"
-	shift
-	local output
-	if output="$("$@" 2>&1)"; then
-		printf 'expected failure: %s\n' "$*" >&2
-		exit 1
-	fi
-	if [[ "$output" != *"$expected"* ]]; then
-		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
-		exit 1
-	fi
-}
+policy_suite_init "golusoris-terraform-policy"
 
 new_fixture() {
 	local name="$1"
@@ -68,25 +52,25 @@ if [[ "$(wc -l <"$fake_log")" -ne 5 ]] || \
 fi
 
 wrong_root="$(new_fixture wrong-version)"
-expect_failure 'Terraform version is 0.0.0, want 1.16.3' \
+expect_failure_matching 'Terraform version is 0.0.0, want 1.16.3' \
 	env FAKE_LOG="$fake_log" FAKE_VERSION=0.0.0 TERRAFORM_BIN="$fake" \
 	bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$wrong_root"
 
 missing_lock_root="$(new_fixture missing-lock)"
 find "$missing_lock_root/deploy/terraform/modules/bucket/.terraform.lock.hcl" -delete
-expect_failure 'Terraform module lacks dependency lock' \
+expect_failure_matching 'Terraform module lacks dependency lock' \
 	env FAKE_LOG="$fake_log" TERRAFORM_BIN="$fake" \
 	bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$missing_lock_root"
 
 symlink_root="$(new_fixture symlink)"
 ln -s main.tf "$symlink_root/deploy/terraform/modules/bucket/alias.tf"
-expect_failure 'Terraform validation refuses symlink input' \
+expect_failure_matching 'Terraform validation refuses symlink input' \
 	env FAKE_LOG="$fake_log" TERRAFORM_BIN="$fake" \
 	bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$symlink_root"
 
 for command in fmt init validate; do
 	failure_root="$(new_fixture "failure-$command")"
-	expect_failure "synthetic $command failure" \
+	expect_failure_matching "synthetic $command failure" \
 		env FAKE_LOG="$fake_log" FAKE_FAIL="$command" TERRAFORM_BIN="$fake" \
 		bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$failure_root"
 done
@@ -94,7 +78,7 @@ done
 positive_root="$(new_fixture hiss-positive)"
 cp "$repo_root/.config/hiss/testdata/HISS-10/hcl/positive/unformatted.tf" \
 	"$positive_root/deploy/terraform/modules/bucket/main.tf"
-expect_failure 'main.tf' env -u TERRAFORM_BIN \
+expect_failure_matching 'main.tf' env -u TERRAFORM_BIN \
 	bash "$repo_root/scripts/ci/terraform-validate.sh" --root "$positive_root"
 for shape in negative/clean.tf gap/undocumented-variable.tf; do
 	hiss_root="$(new_fixture "hiss-${shape%%/*}")"
