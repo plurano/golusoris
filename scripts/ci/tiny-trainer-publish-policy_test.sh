@@ -38,8 +38,9 @@ check_config_json() {
 check_workflow() {
 	local path="$1"
 	check_publish_literals "$path" || return 1
+	check_publish_release "$path" tiny-trainer-publish TINY_TRAINER_PUBLISH_ENABLED tiny-trainers- || return 1
 	check_publish_job_shape "$path" || return 1
-	check_manifest_identity "$path" || return 1
+	check_manifest_identity "$path" 'tiny-trainer-images.yml tiny-trainers-' || return 1
 	check_publish_exclusions "$path" 'cosign attach sbom'
 }
 

@@ -38,34 +38,17 @@ check_contracts_pillow() {
 	fi
 }
 
-# Workflow policy check so release pipelines cannot bypass required supply-chain controls.
-check_workflow_literals() {
-	local path="$1"
-	local -a literals=(
-		"environment: tiny-litert-sidecar-publish"
-		"vars.TINY_LITERT_SIDECAR_PUBLISH_ENABLED"
-		"attestations: write"
-		"contents: read"
-		"id-token: write"
-		"packages: write"
-		"- 'tiny-litert-sidecar-v*.*.*'"
-		"version=\${REF_NAME#tiny-litert-sidecar-}"
-		"expected_tag=\"tiny-litert-sidecar-\$version\""
-	)
-	require_literal "$path" "${literals[@]}" || return 1
-	check_publish_literals "$path" || return 1
-	check_publish_exclusions "$path" 'cosign attach sbom'
-}
-
 # Refuse a sidecar workflow that drops, reorders or conditions an audit, verification or signing step.
 check_workflow() {
 	local path="$1"
-	check_workflow_literals "$path" || return 1
-	check_publish_job_shape "$path" '    needs: [contracts, publish-policy]' || return 1
+	check_publish_literals "$path" || return 1
+	check_publish_release "$path" tiny-litert-sidecar-publish \
+		TINY_LITERT_SIDECAR_PUBLISH_ENABLED tiny-litert-sidecar- || return 1
+	check_publish_exclusions "$path" 'cosign attach sbom' || return 1
+	check_publish_job_shape "$path" || return 1
 	check_contracts_pillow "$path" || return 1
 	check_smoke_skips_build "$path" || return 1
-	check_manifest_identity "$path" 'tiny-litert-sidecar-image.yml tiny-litert-sidecar-' || return 1
-	require_unconditional_step "$path" 'Verify published supply-chain identity'
+	check_manifest_identity "$path" 'tiny-litert-sidecar-image.yml tiny-litert-sidecar-'
 }
 
 workflow="$repo_root/.github/workflows/tiny-litert-sidecar-image.yml"
@@ -73,8 +56,7 @@ image="ghcr.io/plurano/tiny-litert-sidecar@sha256:$(printf 'a%.0s' {1..64})"
 source_sha="$(printf 'b%.0s' {1..40})"
 source_ref='refs/tags/tiny-litert-sidecar-v1.2.3'
 call_log="$suite_root/calls"
-check_publish_policy "$workflow" "$image" "$source_sha" "$source_ref" tiny-litert-sidecar-image.yml tiny-litert-sidecar- \
-	$'--signer-workflow\tplurano/golusoris/.github/workflows/tiny-litert-sidecar-image.yml'
+check_publish_policy "$workflow" "$image" "$source_sha" "$source_ref" tiny-litert-sidecar-image.yml tiny-litert-sidecar-
 
 expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
@@ -86,10 +68,6 @@ expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
 	tiny-litert-sidecar-image.yml untrusted-prefix-
 
 # Planted negatives on mutated workflow copies
-without_contracts="$suite_root/without-contracts.yml"
-sed 's/needs: \[contracts, publish-policy\]/needs: [publish-policy]/' "$workflow" >"$without_contracts"
-expect_failure_msg 'publish must need contracts' check_workflow "$without_contracts"
-
 without_pillow="$suite_root/without-pillow.yml"
 sed '/pillow-vex-exception.sh/d' "$workflow" >"$without_pillow"
 expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$without_pillow"
@@ -104,18 +82,9 @@ for key in 'if: false' 'continue-on-error: true'; do
 	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
 done
 
-without_environment="$suite_root/without-environment.yml"
-sed '/environment: tiny-litert-sidecar-publish/d' "$workflow" >"$without_environment"
-expect_failure check_workflow "$without_environment"
-
 conditional_sign="$suite_root/conditional-sign.yml"
 awk '{ print } /name: Sign image digest/ { print "        if: always()" }' "$workflow" >"$conditional_sign"
 expect_failure check_workflow "$conditional_sign"
-
-bad_verifier_prefix="$suite_root/bad-verifier-prefix.yml"
-sed 's/tiny-litert-sidecar-image.yml tiny-litert-sidecar-/tiny-litert-sidecar-image.yml bad-prefix-/' \
-	"$workflow" >"$bad_verifier_prefix"
-expect_failure check_workflow "$bad_verifier_prefix"
 
 check_publish_mutations "$workflow"
 

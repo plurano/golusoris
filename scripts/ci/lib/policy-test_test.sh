@@ -152,8 +152,10 @@ check_step_order "$steps" First Last
 expect_failure_matching 'must order publish steps' check_step_order "$steps" Last First
 expect_failure_matching 'expected publish steps' check_step_order "$steps"
 expect_failure_matching 'expected a step name' check_step_order "$steps" '' Last
-for check in check_publish_policy check_publish_literals check_step_order check_publish_job_shape \
-	check_manifest_identity check_publish_exclusions check_publish_mutations; do
+for check in check_publish_policy check_publish_literals check_publish_release publish_job_block \
+	check_step_order check_publish_job_shape \
+	check_manifest_identity check_publish_exclusions \
+	check_release_mutations check_publish_mutations; do
 	expect_failure_matching 'expected a workflow file' "$check" ''
 done
 expect_failure_matching 'expected a deprecated command' check_publish_exclusions "$steps" ''
