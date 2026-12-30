@@ -28,10 +28,10 @@ require (
 	github.com/bartventer/httpcache v0.14.0
 	github.com/baruwa-enterprise/clamd v1.0.1
 	github.com/benbjohnson/hashfs v0.2.2
-	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/bmaupin/go-epub v1.1.0
 	github.com/bojanz/currency v1.5.1
-	github.com/brianvoe/gofakeit/v7 v7.20.1
+	github.com/brianvoe/gofakeit/v7 v7.20.5
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/casbin/casbin/v3 v3.12.0
 	github.com/cespare/xxhash/v2 v2.3.0
@@ -67,7 +67,7 @@ require (
 	github.com/hekmon/transmissionrpc/v3 v3.1.0
 	github.com/invopop/jsonschema v0.14.0
 	github.com/jackc/pglogrepl v0.0.0-20261204222550-53adf47f3b05
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/jonboulle/clockwork v0.5.0
 	github.com/jszwec/csvutil v1.10.2
 	github.com/leanovate/gopter v0.2.11
@@ -82,13 +82,13 @@ require (
 	github.com/nguyenthenguyen/docx v0.0.0-20230621112118-9c8e795a11db
 	github.com/nicksnyder/go-i18n/v2 v2.7.0
 	github.com/ogen-go/ogen v1.27.0
-	github.com/onsi/ginkgo/v2 v2.40.2
-	github.com/onsi/gomega v1.47.4
+	github.com/onsi/ginkgo/v2 v2.40.4
+	github.com/onsi/gomega v1.47.5
 	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	github.com/otiai10/copy v1.14.1
 	github.com/pgvector/pgvector-go v0.4.1
 	github.com/pgvector/pgvector-go/pgx v0.4.1
-	github.com/pion/webrtc/v4 v4.2.30
+	github.com/pion/webrtc/v4 v4.2.31
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.96.0
 	github.com/prometheus/client_golang v1.25.0
@@ -283,7 +283,7 @@ require (
 	github.com/jackc/pgio v1.0.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/josharian/intern v1.0.0 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
@@ -344,7 +344,7 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.34 // indirect
 	github.com/pion/datachannel v1.6.4 // indirect
 	github.com/pion/dtls/v3 v3.1.16 // indirect
-	github.com/pion/ice/v4 v4.4.10 // indirect
+	github.com/pion/ice/v4 v4.4.11 // indirect
 	github.com/pion/interceptor v0.1.53 // indirect
 	github.com/pion/logging v0.2.4 // indirect
 	github.com/pion/mdns/v2 v2.2.2 // indirect
@@ -356,7 +356,7 @@ require (
 	github.com/pion/srtp/v3 v3.1.3 // indirect
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.7 // indirect
-	github.com/pion/turn/v5 v5.1.4 // indirect
+	github.com/pion/turn/v5 v5.1.5 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect
