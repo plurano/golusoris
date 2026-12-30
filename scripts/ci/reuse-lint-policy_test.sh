@@ -114,7 +114,22 @@ expect_failure "missing licence: $unlicensed" "${lint[@]}" "$linked"
 rm "$linked/src/$unlicensed"
 "${lint[@]}" "$linked"
 
+# A conflicted file has several index entries; bsdtar refuses a hard-linked file named twice.
 mkdir "$suite_root/bin"
+cat >"$suite_root/bin/tar" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == -cf ]]; then
+	last="${*: -1}"
+	if [[ -n "$(tr '\0\n' '\n ' <"$last" | sort | uniq -d)" ]]; then exit 1; fi
+fi
+exec "$REAL_TAR" "$@"
+EOF
+chmod +x "$suite_root/bin/tar"
+blob="$(git -C "$linked" rev-parse 'HEAD:src/covered file.txt')"
+git -C "$linked" rm -q --cached 'src/covered file.txt'
+printf '100644 %s %s\tsrc/covered file.txt\n' "$blob" 2 "$blob" 3 | git -C "$linked" update-index --index-info
+REAL_TAR="$(command -v tar)" PATH="$suite_root/bin:$PATH" "${lint[@]}" "$linked"
+
 printf '#!/usr/bin/env bash\nexit 1\n' >"$suite_root/bin/tar"
 chmod +x "$suite_root/bin/tar"
 PATH="$suite_root/bin:$PATH" expect_failure 'failed to copy' "${lint[@]}" "$linked"
@@ -146,7 +161,7 @@ TMPDIR="$empty" expect_failure 'no files to scan' "${lint[@]}" "$empty"
 "${lint[@]}" "$primary"
 grep -Fq -- "-v $primary:/data:ro" "$fake_log"
 
-if [[ "$(wc -l <"$fake_log.mount")" -ne 5 ]]; then
+if [[ "$(wc -l <"$fake_log.mount")" -ne 6 ]]; then
 	printf 'expected one container call per scan and none on setup errors\n' >&2
 	exit 1
 fi

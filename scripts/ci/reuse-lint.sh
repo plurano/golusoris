@@ -48,7 +48,7 @@ if [[ -f "$scan_root/.git" ]]; then
 	mount_root="$stage/data"
 	mkdir "$mount_root"
 
-	if ! git -C "$scan_root" ls-files -z --cached --others --exclude-standard |
+	if ! git -C "$scan_root" ls-files -z --deduplicate --cached --others --exclude-standard |
 		while IFS= read -r -d '' path; do
 			# TMPDIR can be inside the worktree, making the list itself untracked.
 			if [[ "$scan_root/${path%/*}" -ef "$stage" ]]; then
