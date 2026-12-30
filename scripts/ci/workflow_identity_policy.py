@@ -7,7 +7,8 @@
 A helper checkout is a checkout step with a `repository` input. Each job that has one checks the
 identity directly after its own checkout, under the condition listed in CONDITIONS. A helper
 checkout may run only when that check runs, and takes the revision that check covers. The spectral
-job resolves and checks the identity in its own step. The YAML parser of the actor policy reads the
+job resolves and checks the identity in its own step, also directly after its checkout, so no
+earlier step can swap a tool that step calls. The YAML parser of the actor policy reads the
 file, so aliases, quotes and continued lines count as GitHub reads them.
 """
 
@@ -210,17 +211,19 @@ def check_shared(name: str, steps: list[Step], first_helper: int) -> str | None:
     return None
 
 
-def check_spectral(steps: list[Step], first_helper: int) -> str | None:
+def check_spectral(steps: list[Step]) -> str | None:
     """Return the finding for the job that resolves the identity in its own step."""
-    if SPECTRAL_STEP in steps[:first_helper]:
-        return None
-    return "spectral: no pinned identity check step in front of the helper checkout"
+    if SPECTRAL_STEP not in steps:
+        return "spectral: no pinned identity check step"
+    if steps[1] != SPECTRAL_STEP or not is_checkout(steps[0]) or is_helper(steps[0]):
+        return "spectral: identity check must directly follow the job's checkout"
+    return None
 
 
 def check_job(name: str, steps: list[Step], first_helper: int) -> str | None:
     """Return the first finding of one job that has a helper checkout."""
     if name == "spectral":
-        finding = check_spectral(steps, first_helper)
+        finding = check_spectral(steps)
         return finding or check_helpers(name, steps, None, SPECTRAL_REVISION)
     if name in CONDITIONS:
         finding = check_shared(name, steps, first_helper)
