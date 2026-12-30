@@ -557,16 +557,43 @@ def tiny_dockerfile_problem(content: str) -> str:
     return lines[0] if lines else ""
 
 
+TINY_VALUE_REPLACEMENTS = {
+    "FROM ${PYTHON_IMAGE}": "FROM alpine:latest",
+    'ARG VCS_REF="unknown"': "ARG UV_INDEX_URL=https://example.org/simple",
+    "USER ": "USER 0",
+    "WORKDIR ": "WORKDIR /work-dir",
+    "EXPOSE ": "EXPOSE 8501/tcp",
+}
+
+
+def tiny_instruction_mutations(content: str) -> dict[str, str]:
+    """Vary each complete instruction independently of the allow-list under test."""
+    instructions = list(re.finditer(r"(?m)^[A-Z]+ (?:.*\\\n)*.*$", content))
+    python_copies = [m for m in instructions if m[0].startswith("COPY ") and ".py " in m[0]]
+    cases = {}
+    for found in instructions:
+        before, after = content[: found.start()], content[found.end() :]
+        instruction = found[0]
+        keyword = instruction.split()[0]
+        location = f"{keyword} at {found.start()}"
+        cases[f"install in place of {location}"] = before + "RUN pip install extra" + after
+        for prefix, replacement in TINY_VALUE_REPLACEMENTS.items():
+            if instruction.startswith(prefix):
+                cases[replacement] = before + replacement + after
+        if found not in python_copies:
+            cases[f"repeat {location}"] = before + instruction + "\n" + instruction + after
+        elif found is python_copies[0]:
+            extra = (instruction + "\n") * (10 - len(python_copies))
+            cases["ten Python copies"] = before + extra + instruction + after
+        if keyword != "EXPOSE" and (found not in python_copies or len(python_copies) == 1):
+            cases[f"remove {location}"] = before + after
+    return cases
+
+
 def tiny_dockerfile_mutations(content: str) -> dict[str, str]:
     """Return broken variants of a valid tiny image Dockerfile, keyed by what is wrong."""
     lock = "COPY requirements.lock /tmp/requirements.lock"
-    replaced = {
-        f"install in place of {found[0].split()[0]} at {found.start()}": content[: found.start()]
-        + "RUN pip install extra"
-        + content[found.end() :]
-        for found in re.finditer(r"(?m)^[A-Z]+ (?:.*\\\n)*.*$", content)
-    }
-    return replaced | {
+    return tiny_instruction_mutations(content) | {
         "plain pip": content.replace("uv pip install", "python -m pip install"),
         "extra pip": content + "\nRUN pip install extra\n",
         "exec pip": content + '\nRUN ["python", "-m", "pip", "install", "extra"]\n',
@@ -618,15 +645,24 @@ def test_tiny_uv_installs(config: dict[str, object]) -> bool:
     if accepted:
         print("Renovate accepted missing sidecar coverage", file=sys.stderr)
         return False
+    missing = set(TINY_VALUE_REPLACEMENTS.values())
     for relative in TINY_DOCKERFILES:
         content = (ROOT / relative).read_text(encoding="utf-8")
         if problem := tiny_dockerfile_problem(content):
             print(f"{relative}: not in the allowed Dockerfile form: {problem}", file=sys.stderr)
             return False
-        for name, mutated in tiny_dockerfile_mutations(content).items():
-            if mutated == content or not tiny_dockerfile_problem(mutated):
+        mutations = tiny_dockerfile_mutations(content)
+        missing.difference_update(mutations)
+        for name, mutated in mutations.items():
+            if mutated == content:
+                print(f"{relative}: uv negative control {name} left content unchanged", file=sys.stderr)
+                return False
+            if not tiny_dockerfile_problem(mutated):
                 print(f"{relative}: accepted uv negative control {name}", file=sys.stderr)
                 return False
+    if missing:
+        print(f"No tiny Dockerfile exercised uv negative controls {sorted(missing)}", file=sys.stderr)
+        return False
     return True
 
 
