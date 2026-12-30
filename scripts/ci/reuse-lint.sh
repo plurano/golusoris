@@ -72,6 +72,7 @@ if [[ -f "$scan_root/.git" ]]; then
 	fi
 fi
 
+# --mount fails when the engine cannot see the folder; -v would mount an empty one, which lints clean.
 image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
 "$docker_bin" run --rm \
 	--network none \
@@ -80,6 +81,6 @@ image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
 	--security-opt no-new-privileges \
 	-u "$(id -u):$(id -g)" \
 	--tmpfs /tmp:rw,noexec,nosuid,size=32m \
-	-v "$mount_root:/data:ro" \
+	--mount "type=bind,src=$mount_root,dst=/data,readonly" \
 	-w /data \
 	"$image" lint

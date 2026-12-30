@@ -42,8 +42,9 @@ if [[ "${FAKE_FAIL:-false}" == true ]]; then
 	printf 'synthetic REUSE failure\n' >&2
 	exit 9
 fi
-while [[ $# -gt 0 && "$1" != -v ]]; do shift; done
-data="${2%:/data:ro}"
+while [[ $# -gt 0 && "$1" != --mount ]]; do shift; done
+data="${2#type=bind,src=}"
+data="${data%,dst=/data,readonly}"
 if [[ "${CHECK_SOURCES:-false}" == true ]]; then
 	printf '%s\n' "$data" >>"$FAKE_LOG.mount"
 	[[ -L "$data/src/dangling" && -f "$data/src/covered file.txt" && -f "$data/LICENSES/MIT.txt" ]]
@@ -61,7 +62,7 @@ fake_log="$suite_root/fake.log"
 FAKE_LOG="$fake_log" DOCKER_BIN="$fake" \
 	bash "$repo_root/scripts/ci/reuse-lint.sh" --root "$fixture"
 for required in \
-	"-v $fixture:/data:ro" \
+	"--mount type=bind,src=$fixture,dst=/data,readonly" \
 	'--network none' \
 	'--read-only' \
 	'fsfe/reuse:6.2.0@sha256:85462a75c0f8efda09ddd190b92816b70e7662577c8427429e11e1b9f25a992e' \
@@ -159,7 +160,7 @@ TMPDIR="$empty" expect_failure 'no files to scan' "${lint[@]}" "$empty"
 
 # A checkout with its own .git folder is mounted as it is: a runner's container engine may not see TMPDIR.
 "${lint[@]}" "$primary"
-grep -Fq -- "-v $primary:/data:ro" "$fake_log"
+grep -Fq -- "--mount type=bind,src=$primary,dst=/data,readonly" "$fake_log"
 
 if [[ "$(wc -l <"$fake_log.mount")" -ne 6 ]]; then
 	printf 'expected one container call per scan and none on setup errors\n' >&2
