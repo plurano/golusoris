@@ -593,6 +593,9 @@ assert_compile_write_refused "pip-audit compile failure" pip-audit fail
 		fail_audit_case "pip-audit header printf failure" "expected $MAX_LOCK_CONTEXTS headers, got $header_count"
 	fi
 )
+# Bash 3.2 ignores failed subshells under set -e, and attaching || would disable it inside.
+subshell_status=$?
+((subshell_status == 0)) || exit "$subshell_status"
 printf 'fixture==1.0\n' >"$suite_root/generated.lock"
 expect_failure add_spdx_header "$positive_fixture" "$suite_root"
 expect_failure materialize_lock --write "$suite_root/generated.lock" "$suite_root/missing-dir/requirements.lock"
@@ -657,8 +660,12 @@ assert_usage_refused --bogus
 			assert_main_status "$mismatch" 1 --write "$reason"
 			assert_main_status "$mismatch" 3 --audit "$reason"
 		)
+		subshell_status=$?
+		((subshell_status == 0)) || exit "$subshell_status"
 	done
 )
+subshell_status=$?
+((subshell_status == 0)) || exit "$subshell_status"
 
 # A full audit also refuses a missing Dockerfile before starting Docker.
 tiny_trainer_lock_tmp="$(mktemp -d "$suite_root/lock-tmp.XXXXXX")"
