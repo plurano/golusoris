@@ -23,8 +23,8 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
-	"github.com/golusoris/golusoris/container/registry/credentials/gar"
+	"github.com/plurano/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/container/registry/credentials/gar"
 )
 
 func TestIsGoogleHost(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"log/slog"
 	"runtime"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // errUnsupportedPlatform names the host so the fail-closed boot error is

@@ -13,7 +13,7 @@ import (
 	nristub "github.com/containerd/nri/pkg/stub"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options tunes plugin registration and hook execution. Config keys live

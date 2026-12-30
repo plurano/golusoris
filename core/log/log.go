@@ -24,8 +24,8 @@ import (
 	"github.com/mattn/go-isatty"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Format selects the handler.

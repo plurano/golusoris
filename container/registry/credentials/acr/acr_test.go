@@ -19,8 +19,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // fakeEntra is an [azcore.TokenCredential] returning a fixed token.

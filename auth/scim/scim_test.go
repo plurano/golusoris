@@ -18,7 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/scim"
+	"github.com/plurano/golusoris/auth/scim"
 )
 
 func TestHandlerPreservesLegacyFunctionType(t *testing.T) {

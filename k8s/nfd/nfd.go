@@ -35,7 +35,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
-	"github.com/golusoris/golusoris/internal/robustfs"
+	"github.com/plurano/golusoris/internal/robustfs"
 )
 
 // DefaultDir is the features.d directory nfd-worker reads.

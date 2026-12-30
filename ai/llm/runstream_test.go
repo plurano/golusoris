@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/ai/llm"
+	"github.com/plurano/golusoris/ai/llm"
 )
 
 // TestRunStream pins the contract every backend's Stream relies on.

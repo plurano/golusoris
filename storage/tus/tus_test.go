@@ -21,11 +21,11 @@ import (
 	"go.uber.org/fx/fxtest"
 	"go.uber.org/goleak"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/storage"
-	"github.com/golusoris/golusoris/storage/tus"
-	"github.com/golusoris/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/storage"
+	"github.com/plurano/golusoris/storage/tus"
+	"github.com/plurano/golusoris/testutil/configfile"
 )
 
 func TestMain(m *testing.M) {

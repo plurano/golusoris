@@ -15,12 +15,12 @@ this file; root test `capabilities_test.go` keeps it in sync with tree.
 
 ```yaml
 version: 1
-framework: github.com/golusoris/golusoris        # root module
+framework: github.com/plurano/golusoris        # root module
 builder_kits: [golusoris/golusoris, golusoris/goenvoy]  # <owner>/<name>, <= 8; [0] gets demand requests
-modules: [github.com/golusoris/golusoris/core]   # every published Go module
+modules: [github.com/plurano/golusoris/core]   # every published Go module
 packages:
-  - import: github.com/golusoris/golusoris/core/config
-    module: github.com/golusoris/golusoris/core  # omit for the root module
+  - import: github.com/plurano/golusoris/core/config
+    module: github.com/plurano/golusoris/core  # omit for the root module
     domain: config
     capabilities: [config.loader, config.env, config.watch]
     description: koanf v2 — env + file + YAML, hot reload

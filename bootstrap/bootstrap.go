@@ -12,7 +12,7 @@
 //	fx.New(
 //	    bootstrap.Core,
 //	    bootstrap.HTTP,
-//	    otel.Module, // github.com/golusoris/golusoris/otel
+//	    otel.Module, // github.com/plurano/golusoris/otel
 //	).Run()
 //
 // The root package's Core and HTTP are these same values.
@@ -21,14 +21,14 @@ package bootstrap
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/crypto"
-	"github.com/golusoris/golusoris/core/id"
-	"github.com/golusoris/golusoris/core/log"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/httpx/router"
-	"github.com/golusoris/golusoris/httpx/server"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/crypto"
+	"github.com/plurano/golusoris/core/id"
+	"github.com/plurano/golusoris/core/log"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/httpx/router"
+	"github.com/plurano/golusoris/httpx/server"
 )
 
 // Core bundles the foundational modules every app needs:

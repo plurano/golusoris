@@ -13,10 +13,10 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/ai/tiny/serve/fleet"
-	"github.com/golusoris/golusoris/jobs"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny/serve/fleet"
+	"github.com/plurano/golusoris/jobs"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 // chanSink unblocks a test once a prediction is stored.

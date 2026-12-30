@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // TestLoadOptionsHonorsEnvPrefix verifies the level/format come from the

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/singleflight"
+	"github.com/plurano/golusoris/cache/singleflight"
 )
 
 type deadlineFixture struct {

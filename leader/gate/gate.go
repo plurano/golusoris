@@ -27,10 +27,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // Loop is a periodic job with the lifecycle shape fx hooks use.

@@ -45,9 +45,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/cache/memory"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/httpx/client"
 )
 
 // maxResponseBytes caps how much of a response body we buffer, guarding

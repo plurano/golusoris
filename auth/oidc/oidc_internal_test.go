@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/testutil/configfile"
 )
 
 func TestOptions_withDefaults_addsDefaultScopes(t *testing.T) {

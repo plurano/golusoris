@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 // helperEnv turns the test binary into the "myapp" CLI so real shells can

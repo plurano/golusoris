@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/media/cv"
+	"github.com/plurano/golusoris/media/cv"
 )
 
 func TestNewAnalyzer_stubReturnsError(t *testing.T) {

@@ -28,8 +28,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/azure"
-	"github.com/golusoris/golusoris/container/registry/sign/kms/azure/internal/lowkeydev"
+	"github.com/plurano/golusoris/container/registry/sign/kms/azure"
+	"github.com/plurano/golusoris/container/registry/sign/kms/azure/internal/lowkeydev"
 )
 
 // #nosec G101 -- mock bearer token for the local emulator.

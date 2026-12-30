@@ -7,7 +7,7 @@
 //
 // This is a separate go.mod sub-module because Ebitengine pulls CGO + audio/
 // video drivers and platform-specific windowing libraries.
-// Import directly: github.com/golusoris/golusoris/media/game
+// Import directly: github.com/plurano/golusoris/media/game
 //
 // # Usage
 //

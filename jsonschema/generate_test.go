@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/jsonschema"
+	"github.com/plurano/golusoris/jsonschema"
 )
 
 // address is the nested struct used by generatePerson below.

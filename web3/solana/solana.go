@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module because solana-go's dependency graph is
 // large and specialised.
-// Import directly: github.com/golusoris/golusoris/web3/solana
+// Import directly: github.com/plurano/golusoris/web3/solana
 //
 // # Connection
 //

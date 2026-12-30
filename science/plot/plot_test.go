@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/science/plot"
+	"github.com/plurano/golusoris/science/plot"
 )
 
 func TestNew(t *testing.T) {

@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module because pact-go v2 embeds a Ruby
 // standalone binary (~40 MB) that is irrelevant in production builds.
-// Import directly: github.com/golusoris/golusoris/testutil/pact
+// Import directly: github.com/plurano/golusoris/testutil/pact
 //
 // # Consumer test (HTTP)
 //

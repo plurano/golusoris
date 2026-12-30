@@ -14,7 +14,7 @@ tag + digest updates. No local mutable image strings.
 ## Usage
 
 ```go
-import natstestutil "github.com/golusoris/golusoris/testutil/nats"
+import natstestutil "github.com/plurano/golusoris/testutil/nats"
 
 func TestFoo(t *testing.T) {
     url := natstestutil.Start(t) // "nats://127.0.0.1:<port>"

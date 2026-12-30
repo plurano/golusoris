@@ -13,7 +13,7 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // newPrometheusReader registers an OTel→Prometheus collector on reg (nil:

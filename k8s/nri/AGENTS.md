@@ -10,7 +10,7 @@ Opt-in fx module wrapping [containerd/nri](https://github.com/containerd/nri)'s
 plugin stub: register plugin under configurable name/index, implement pod/container lifecycle hooks fleet needs as plain functions, and get every
 call bounded by context timeout automatically.
 
-**Own `go.mod` sub-module** (`github.com/golusoris/golusoris/k8s/nri`) — see
+**Own `go.mod` sub-module** (`github.com/plurano/golusoris/k8s/nri`) — see
 "Why its own module" below.
 
 ## Wiring

@@ -10,8 +10,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/idempotency/internal/storetest"
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/internal/storetest"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 func newMemoryHarness(t *testing.T) storetest.Harness {

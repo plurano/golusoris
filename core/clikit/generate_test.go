@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 // goldenDir holds the checked-in output of buildTree; regenerate with

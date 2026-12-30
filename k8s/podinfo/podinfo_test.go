@@ -7,7 +7,7 @@ package podinfo_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/k8s/podinfo"
+	"github.com/plurano/golusoris/k8s/podinfo"
 )
 
 func TestNewReadsEnv(t *testing.T) {

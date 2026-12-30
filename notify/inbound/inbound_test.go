@@ -18,8 +18,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify/inbound"
-	postmarkauth "github.com/golusoris/golusoris/notify/postmark"
+	"github.com/plurano/golusoris/notify/inbound"
+	postmarkauth "github.com/plurano/golusoris/notify/postmark"
 )
 
 type sink struct {

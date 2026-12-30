@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"fmt"
 
-	"github.com/golusoris/golusoris/core/crypto"
+	"github.com/plurano/golusoris/core/crypto"
 )
 
 // ExampleHashPassword demonstrates hashing + verifying a password.

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/tenancy"
+	"github.com/plurano/golusoris/tenancy"
 )
 
 // stubStore resolves a fixed set of tenants.

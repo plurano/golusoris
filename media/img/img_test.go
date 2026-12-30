@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/media/img"
+	"github.com/plurano/golusoris/media/img"
 )
 
 func TestNewProcessor_stubReturnsError(t *testing.T) {

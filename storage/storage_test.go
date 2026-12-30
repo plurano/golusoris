@@ -17,7 +17,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 func TestLocalBucketRemainsComparable(t *testing.T) {

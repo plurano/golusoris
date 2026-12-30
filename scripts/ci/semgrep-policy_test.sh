@@ -216,7 +216,7 @@ credential_case() {
 	root="$(new_repo "credential-url-$1")"
 	{
 		printf '%s\n' 'package planted' '' 'import (' '	"bytes"' '	"context"' '	"fmt"' '	"net/http"' '	"net/url"' '	"strings"' '' \
-			'	"github.com/golusoris/golusoris/internal/requesterr"' ')' '' \
+			'	"github.com/plurano/golusoris/internal/requesterr"' ')' '' \
 			'type Sender struct {' '	client *http.Client' '	Token, APIKey, WebhookURL, Endpoint string' '}' '' \
 			'func (s *Sender) Send(ctx context.Context) error {'
 		cat

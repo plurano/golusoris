@@ -41,11 +41,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/jobs"
-	"github.com/golusoris/golusoris/k8s/keda/internal/externalscalerpb"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/jobs"
+	"github.com/plurano/golusoris/k8s/keda/internal/externalscalerpb"
 )
 
 // ScaledObject trigger metadata keys.

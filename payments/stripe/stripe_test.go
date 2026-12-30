@@ -23,7 +23,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // capturedRequest records what the stub Stripe server received.

@@ -27,7 +27,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 // AcceptOptions tunes the handshake.

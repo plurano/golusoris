@@ -23,7 +23,7 @@ import (
 	"go.uber.org/fx"
 	"golang.org/x/sys/unix"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // sockKey is the connection 4-tuple keying the sockhash. It mirrors the

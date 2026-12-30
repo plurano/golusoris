@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/scripts/ci/cmd/workflow_actor_parser. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/scripts/ci/cmd/workflow_actor_parser
+module github.com/plurano/golusoris/scripts/ci/cmd/workflow_actor_parser
 
 go 1.27.5
 

@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 ZFS and Btrfs snapshot helpers that shell out to `zfs` / `btrfs` CLI tools.
 Stateless utility — **no fx wiring**. Own go.mod sub-module; import directly:
-`github.com/golusoris/golusoris/hw/fssnap`.
+`github.com/plurano/golusoris/hw/fssnap`.
 
 ## API
 

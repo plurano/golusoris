@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/jobs"
-	"github.com/golusoris/golusoris/jobs/ui"
+	"github.com/plurano/golusoris/jobs"
+	"github.com/plurano/golusoris/jobs/ui"
 )
 
 type typedNilContext struct{ context.Context }

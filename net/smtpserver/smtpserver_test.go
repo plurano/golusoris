@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/net/smtpserver"
+	"github.com/plurano/golusoris/net/smtpserver"
 )
 
 func TestDefaultConfig(t *testing.T) {

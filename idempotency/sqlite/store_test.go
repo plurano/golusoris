@@ -11,9 +11,9 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/idempotency/internal/storetest"
-	"github.com/golusoris/golusoris/idempotency/sqlite"
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/internal/storetest"
+	"github.com/plurano/golusoris/idempotency/sqlite"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 func newSQLiteHarness(t *testing.T) storetest.Harness {

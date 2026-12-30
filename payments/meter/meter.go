@@ -34,8 +34,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Event is a single usage record.

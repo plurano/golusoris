@@ -18,9 +18,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/leader"
-	leaderk8s "github.com/golusoris/golusoris/leader/k8s"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/leader"
+	leaderk8s "github.com/plurano/golusoris/leader/k8s"
 )
 
 func TestRunRequiresName(t *testing.T) {

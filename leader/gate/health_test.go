@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/leader/gate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/leader/gate"
 )
 
 // runGate runs g in the background and returns a stop function that waits for Run.

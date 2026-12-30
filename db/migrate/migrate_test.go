@@ -10,10 +10,10 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 func TestNewRequiresDSN(t *testing.T) {

@@ -7,7 +7,7 @@ package robotics_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/hw/robotics"
+	"github.com/plurano/golusoris/hw/robotics"
 )
 
 func TestNewRobot(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/leader"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/leader"
 )
 
 func TestDefaultOptions(t *testing.T) {

@@ -16,8 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/postmark"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/postmark"
 )
 
 func TestNewBasicAuthVerifier(t *testing.T) {

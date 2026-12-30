@@ -10,7 +10,7 @@ import (
 
 	"go.uber.org/fx"
 
-	gfxtest "github.com/golusoris/golusoris/testutil/fxtest"
+	gfxtest "github.com/plurano/golusoris/testutil/fxtest"
 )
 
 func TestNew_startsAndStops(t *testing.T) {

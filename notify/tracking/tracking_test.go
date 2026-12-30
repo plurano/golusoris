@@ -18,8 +18,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	tokenhash "github.com/golusoris/golusoris/hash"
-	"github.com/golusoris/golusoris/notify/tracking"
+	tokenhash "github.com/plurano/golusoris/hash"
+	"github.com/plurano/golusoris/notify/tracking"
 )
 
 var testSecret = strings.Repeat("x", tokenhash.HMACSHA256MinKeyBytes)

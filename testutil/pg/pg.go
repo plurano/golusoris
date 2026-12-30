@@ -29,8 +29,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/golusoris/golusoris/internal/testimages"
-	"github.com/golusoris/golusoris/testutil/internal/startgate"
+	"github.com/plurano/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/testutil/internal/startgate"
 )
 
 // Defaults for the spawned container — kept small + deterministic.

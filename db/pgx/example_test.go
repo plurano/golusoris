@@ -7,8 +7,8 @@ package pgx_test
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 // Example shows the minimal wiring needed to get a *pgxpool.Pool. The

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 func TestWithDefaults_cookieName(t *testing.T) {

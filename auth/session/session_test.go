@@ -18,8 +18,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/auth/session"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/auth/session"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 func mustManager(t *testing.T, store session.Store, opts session.Options) *session.Manager {

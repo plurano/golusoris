@@ -9,7 +9,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/golusoris/golusoris/authz"
+	"github.com/plurano/golusoris/authz"
 )
 
 const testPolicy = `

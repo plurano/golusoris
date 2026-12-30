@@ -10,7 +10,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
-	"github.com/golusoris/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry"
 )
 
 // store is where a signed manifest and its signatures live: a registry

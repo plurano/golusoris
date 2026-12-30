@@ -49,9 +49,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 // secretReadTimeout bounds reading db.password_file when the migrator is built.

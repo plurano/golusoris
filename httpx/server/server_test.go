@@ -18,8 +18,8 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/httpx/server"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/httpx/server"
 )
 
 type typedNilHandler struct{ status int }

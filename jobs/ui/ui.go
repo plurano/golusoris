@@ -35,8 +35,8 @@ import (
 	"github.com/riverqueue/river"
 	riverui "riverqueue.com/riverui"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/jobs"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/jobs"
 )
 
 // Options configures the UI handler.

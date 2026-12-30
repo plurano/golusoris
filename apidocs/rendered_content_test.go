@@ -15,7 +15,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/golusoris/golusoris/apidocs"
+	"github.com/plurano/golusoris/apidocs"
 )
 
 const renderSpec = `openapi: 3.0.3

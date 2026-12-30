@@ -37,8 +37,8 @@ import (
 
 	"github.com/bmatcuk/doublestar/v4"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // maxWalkEntries bounds the fs.FS walk so a hostile or misconfigured tree can

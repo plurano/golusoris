@@ -8,7 +8,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/golusoris/golusoris/geoip"
+	"github.com/plurano/golusoris/geoip"
 )
 
 // These tests exercise the API surface without a real mmdb file.

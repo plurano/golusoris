@@ -12,11 +12,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/observability/statuspage"
-	"github.com/golusoris/golusoris/otel"
+	"github.com/plurano/golusoris"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/otel"
 )
 
 func main() {

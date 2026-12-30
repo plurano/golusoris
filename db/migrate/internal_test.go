@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestLoadOptions_empty(t *testing.T) {

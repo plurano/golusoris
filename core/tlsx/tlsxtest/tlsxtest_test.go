@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
 )
 
 // recordingTB captures Fatalf instead of stopping the test.

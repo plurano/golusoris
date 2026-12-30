@@ -21,7 +21,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // Policy configures [Do]. MaxAttempts is always required. Initial, Max and

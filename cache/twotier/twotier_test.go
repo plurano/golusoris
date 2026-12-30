@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/singleflight"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/singleflight"
 )
 
 // stubL2 is an in-memory [l2] for hermetic tests (no real Redis). It records

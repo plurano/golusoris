@@ -13,7 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/yaml"
 
-	"github.com/golusoris/golusoris/observability/rules"
+	"github.com/plurano/golusoris/observability/rules"
 )
 
 const runbook = "https://runbooks.example.org/node-down"

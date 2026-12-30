@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/integrations/goenvoy"
-	"github.com/golusoris/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/integrations/goenvoy"
+	"github.com/plurano/golusoris/testutil/configfile"
 )
 
 var _ = goenvoy.ServiceOptions{} == goenvoy.ServiceOptions{} //nolint:gocritic // WHY: public option structs stay comparable, HISS-14.

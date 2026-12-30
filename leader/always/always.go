@@ -23,9 +23,9 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/leader/internal/hook"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/leader/internal/hook"
 )
 
 // Options tunes the backend.

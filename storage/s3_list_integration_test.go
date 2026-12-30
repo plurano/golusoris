@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/storage"
-	"github.com/golusoris/golusoris/storage/storagetest"
+	"github.com/plurano/golusoris/storage"
+	"github.com/plurano/golusoris/storage/storagetest"
 )
 
 func TestS3Bucket_PagedListing(t *testing.T) {

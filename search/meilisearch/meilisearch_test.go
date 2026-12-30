@@ -15,9 +15,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	httpclient "github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/search"
-	"github.com/golusoris/golusoris/search/meilisearch"
+	httpclient "github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/search"
+	"github.com/plurano/golusoris/search/meilisearch"
 )
 
 func TestSearch_HappyPath(t *testing.T) {

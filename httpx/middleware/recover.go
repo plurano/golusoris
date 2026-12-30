@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"runtime/debug"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // Recover traps panics, writes an RFC 9457 internal-error response, and logs

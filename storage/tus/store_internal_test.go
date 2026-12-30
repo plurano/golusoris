@@ -19,7 +19,7 @@ import (
 
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 // newTestStore wires a bucketStore over a real LocalBucket + local scratch in

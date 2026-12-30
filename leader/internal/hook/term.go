@@ -8,7 +8,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/golusoris/golusoris/leader"
+	"github.com/plurano/golusoris/leader"
 )
 
 // Lead runs one leadership term: OnNewLeader, then OnStartedLeading with a

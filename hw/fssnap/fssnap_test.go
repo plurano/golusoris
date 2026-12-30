@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/hw/fssnap"
+	"github.com/plurano/golusoris/hw/fssnap"
 )
 
 func TestZFSVarNotNil(t *testing.T) {

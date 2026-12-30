@@ -18,7 +18,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
-	"github.com/golusoris/golusoris/k8s/podinfo"
+	"github.com/plurano/golusoris/k8s/podinfo"
 )
 
 func startClientEnvtest(t *testing.T) string {

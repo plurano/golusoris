@@ -18,7 +18,7 @@ import (
 
 	"code.dny.dev/ssrf"
 
-	"github.com/golusoris/golusoris/internal/requesterr"
+	"github.com/plurano/golusoris/internal/requesterr"
 )
 
 // Safety errors shared by bounded fetch and strip operations.

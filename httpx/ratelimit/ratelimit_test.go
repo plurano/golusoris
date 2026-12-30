@@ -14,7 +14,7 @@ import (
 	"github.com/ulule/limiter/v3"
 	"github.com/ulule/limiter/v3/drivers/store/memory"
 
-	"github.com/golusoris/golusoris/httpx/ratelimit"
+	"github.com/plurano/golusoris/httpx/ratelimit"
 )
 
 type recordingStore struct {

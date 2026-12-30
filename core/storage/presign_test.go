@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/storage"
+	"github.com/plurano/golusoris/core/storage"
 )
 
 func TestValidatePresignTTLBoundaries(t *testing.T) {

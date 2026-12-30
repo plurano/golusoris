@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/mcp"
+	"github.com/plurano/golusoris/core/mcp"
 )
 
 // blockingHandler publishes each request and holds it open until its context

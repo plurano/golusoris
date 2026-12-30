@@ -7,7 +7,7 @@ package health
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 func TestServing_empty(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
 )
 
 const (

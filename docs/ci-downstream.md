@@ -18,8 +18,8 @@ include it from your root `Makefile`.
 Vendor it (pin to the framework version you depend on):
 
 ```sh
-V=$(go list -m -f '{{.Version}}' github.com/golusoris/golusoris)
-cp "$(go env GOPATH)/pkg/mod/github.com/golusoris/golusoris@${V}/tools/Makefile.shared" tools/Makefile.shared
+V=$(go list -m -f '{{.Version}}' github.com/plurano/golusoris)
+cp "$(go env GOPATH)/pkg/mod/github.com/plurano/golusoris@${V}/tools/Makefile.shared" tools/Makefile.shared
 ```
 
 ```makefile
@@ -31,7 +31,7 @@ Or include it straight from the module cache, no copy:
 
 ```makefile
 # myapp/Makefile
-GOLUSORIS ?= $(shell go env GOPATH)/pkg/mod/github.com/golusoris/golusoris@$(shell go list -m -f '{{.Version}}' github.com/golusoris/golusoris)
+GOLUSORIS ?= $(shell go env GOPATH)/pkg/mod/github.com/plurano/golusoris@$(shell go list -m -f '{{.Version}}' github.com/plurano/golusoris)
 include $(GOLUSORIS)/tools/Makefile.shared
 ```
 

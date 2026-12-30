@@ -28,8 +28,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // getTimeout bounds one Cluster read when the caller's deadline is later.

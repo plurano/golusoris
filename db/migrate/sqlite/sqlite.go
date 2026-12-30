@@ -22,8 +22,8 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/database/sqlite" // registers the sqlite:// scheme
 	"go.uber.org/fx"
 
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbsqlite "github.com/golusoris/golusoris/db/sqlite"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbsqlite "github.com/plurano/golusoris/db/sqlite"
 )
 
 // ErrMemoryDatabase is returned for db/sqlite's MemoryPath: the migrator's own

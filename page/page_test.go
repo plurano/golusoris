@@ -7,7 +7,7 @@ package page_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/page"
+	"github.com/plurano/golusoris/page"
 )
 
 func TestCursorPage_hasMore(t *testing.T) {

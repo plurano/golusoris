@@ -16,7 +16,7 @@ import (
 	"github.com/grafana/grafana-foundation-sdk/go/stat"
 	"github.com/grafana/grafana-foundation-sdk/go/timeseries"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 // Threshold is one colour step at or above Value; the green base step

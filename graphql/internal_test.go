@@ -7,7 +7,7 @@ package graphql
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestWithDefaults_zeroFillsDefaults(t *testing.T) {

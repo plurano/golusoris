@@ -13,8 +13,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/linking"
-	gerr "github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/auth/linking"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 func TestService_LinkLookup(t *testing.T) {

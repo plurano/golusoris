@@ -30,7 +30,7 @@ Run:
 export APP_HTTP_ADDR=":8080"
 export APP_DB_DSN="postgres://..."
 export APP_K8S_KUBECONFIG="/path/to/kubeconfig" # outside a cluster
-go run github.com/golusoris/golusoris/examples/minimal
+go run github.com/plurano/golusoris/examples/minimal
 ```
 
 ## Notes

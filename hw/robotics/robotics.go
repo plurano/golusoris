@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module because gobot pulls CGO adapters for
 // various hardware platforms (Arduino, Raspberry Pi, drones).
-// Import directly: github.com/golusoris/golusoris/hw/robotics
+// Import directly: github.com/plurano/golusoris/hw/robotics
 //
 // Usage:
 //

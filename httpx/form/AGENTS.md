@@ -12,7 +12,7 @@ Decodes HTML form submissions into Go structs via go-playground/form/v4.
 
 - App code calls `r.ParseForm()` then `dec.Decode(&req, r.PostForm)`.
 - Struct tags: `form:"field_name"`. Missing-field errors flow through as `*gerr.Error` with `CodeBadRequest` — app handlers can return them directly through ogenkit / JSON error path.
-- Validation is separate step: after Decode, run struct through `validate.Validator` in `github.com/golusoris/golusoris/core/validate`.
+- Validation is separate step: after Decode, run struct through `validate.Validator` in `github.com/plurano/golusoris/core/validate`.
 
 ## Don't
 

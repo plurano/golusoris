@@ -20,7 +20,7 @@ import (
 
 	"github.com/pact-foundation/pact-go/v2/consumer"
 
-	"github.com/golusoris/golusoris/testutil/pact"
+	"github.com/plurano/golusoris/testutil/pact"
 )
 
 const (

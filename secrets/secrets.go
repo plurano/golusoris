@@ -25,7 +25,7 @@ import (
 	"os"
 	"strings"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // MaxFileBytes is the largest secret file accepted by [File].

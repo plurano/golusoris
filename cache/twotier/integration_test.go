@@ -14,10 +14,10 @@ import (
 	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/realtime/pubsub/redis"
-	dragonflytest "github.com/golusoris/golusoris/testutil/dragonfly"
-	redistest "github.com/golusoris/golusoris/testutil/redis"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/realtime/pubsub/redis"
+	dragonflytest "github.com/plurano/golusoris/testutil/dragonfly"
+	redistest "github.com/plurano/golusoris/testutil/redis"
 )
 
 // TestRedisL2_DelPrefix_RealRedis is the positive case: DelPrefix removes

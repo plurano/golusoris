@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
 )
 
 // FuzzUnmarshalStructured checks that any accepted event re-encodes to a

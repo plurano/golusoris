@@ -17,10 +17,10 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/ai/tiny"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 // newPGRegistry boots a Postgres container, applies the tiny migrations,

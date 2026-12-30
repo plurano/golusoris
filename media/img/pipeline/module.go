@@ -13,11 +13,11 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/storage"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/media/img"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/storage"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/media/img"
 )
 
 // bucketSource adapts a storage.Bucket to the narrow [Source] the pipeline

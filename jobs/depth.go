@@ -17,8 +17,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 const (

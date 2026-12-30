@@ -38,7 +38,7 @@ import (
 
 	"github.com/stripe/stripe-go/v87"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // MaxBodyBytes is the maximum body size read for signature verification.

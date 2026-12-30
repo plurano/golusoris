@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module so that applications without
 // peripheral hardware do not pull periph.io into their module graph.
-// Import directly: github.com/golusoris/golusoris/hw/gpio
+// Import directly: github.com/plurano/golusoris/hw/gpio
 //
 // # Initialization
 //

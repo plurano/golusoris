@@ -21,7 +21,7 @@ These are **reference modules, not a framework**. Real infra varies enough that 
 
 ```hcl
 module "app_bucket" {
-  source = "github.com/golusoris/golusoris//deploy/terraform/modules/bucket?ref=v0.12.0"
+  source = "github.com/plurano/golusoris//deploy/terraform/modules/bucket?ref=v0.12.0"
 
   name            = "myapp-storage"
   versioning      = true

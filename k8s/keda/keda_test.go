@@ -24,12 +24,12 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	dbsqlite "github.com/golusoris/golusoris/db/sqlite"
-	"github.com/golusoris/golusoris/jobs"
-	jobsqlite "github.com/golusoris/golusoris/jobs/sqlite"
-	"github.com/golusoris/golusoris/k8s/keda/internal/externalscalerpb"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	dbsqlite "github.com/plurano/golusoris/db/sqlite"
+	"github.com/plurano/golusoris/jobs"
+	jobsqlite "github.com/plurano/golusoris/jobs/sqlite"
+	"github.com/plurano/golusoris/k8s/keda/internal/externalscalerpb"
 )
 
 // fakeSource returns depth per queue; unknown queues return jobs.ErrUnknownQueue.

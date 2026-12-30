@@ -14,8 +14,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/crypto/receipt"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/crypto/receipt"
 )
 
 // 0xab keeps the hex form non-numeric so a YAML reader cannot mistake it for an int.

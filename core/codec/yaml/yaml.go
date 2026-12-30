@@ -22,7 +22,7 @@ import (
 
 	yamlv4 "go.yaml.in/yaml/v4"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 // MaxDocumentSize bounds a single decode (Power-of-10 rule 2: no unbounded

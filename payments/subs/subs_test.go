@@ -13,8 +13,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/payments/subs"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/payments/subs"
 )
 
 func newSvc(t *testing.T) (*subs.Service, *subs.MemoryStore, clock.Clock) {

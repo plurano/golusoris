@@ -19,15 +19,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/discord"
-	"github.com/golusoris/golusoris/notify/gotify"
-	"github.com/golusoris/golusoris/notify/ntfy"
-	"github.com/golusoris/golusoris/notify/slack"
-	"github.com/golusoris/golusoris/notify/teams"
-	"github.com/golusoris/golusoris/notify/telegram"
-	"github.com/golusoris/golusoris/webhooks/out"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/discord"
+	"github.com/plurano/golusoris/notify/gotify"
+	"github.com/plurano/golusoris/notify/ntfy"
+	"github.com/plurano/golusoris/notify/slack"
+	"github.com/plurano/golusoris/notify/teams"
+	"github.com/plurano/golusoris/notify/telegram"
+	"github.com/plurano/golusoris/webhooks/out"
 )
 
 // Kind identifies the notification delivery channel.

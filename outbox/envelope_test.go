@@ -19,11 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
 
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	"github.com/golusoris/golusoris/outbox"
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	"github.com/plurano/golusoris/outbox"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 const sampleTraceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"

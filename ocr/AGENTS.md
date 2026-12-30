@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Extracts text from images using Tesseract via
 [gosseract](https://github.com/otiai10/gosseract) (**CGO**). Separate Go module
-(`github.com/golusoris/golusoris/ocr`) so its CGO/system-dep weight doesn't
+(`github.com/plurano/golusoris/ocr`) so its CGO/system-dep weight doesn't
 pull into core build.
 
 Ships no-op stub by default: `NewReader` returns `ErrCGORequired` until real implementation is activated. There is no fx module — construct `Reader`

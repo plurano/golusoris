@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
 )
 
 func validEvent() cloudevents.Event {

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/container/registry/sign"
+	"github.com/plurano/golusoris/container/registry/sign"
 )
 
 const githubBearer = "runtime-bearer-secret"

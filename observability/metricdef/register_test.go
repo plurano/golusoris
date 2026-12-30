@@ -15,7 +15,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 func sampled(ctx context.Context) context.Context {

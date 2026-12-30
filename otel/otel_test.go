@@ -19,9 +19,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
-	golusoris_otel "github.com/golusoris/golusoris/otel"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
+	golusoris_otel "github.com/plurano/golusoris/otel"
 )
 
 func TestDisabledIsNoop(t *testing.T) {

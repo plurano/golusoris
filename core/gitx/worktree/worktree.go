@@ -18,7 +18,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/golusoris/golusoris/core/gitx"
+	"github.com/plurano/golusoris/core/gitx"
 )
 
 // Defaults and bounds.

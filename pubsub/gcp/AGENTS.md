@@ -75,7 +75,7 @@ import (
 
     pubsub "cloud.google.com/go/pubsub/v2"
     "cloud.google.com/go/pubsub/v2/pstest"
-    "github.com/golusoris/golusoris/pubsub/gcp"
+    "github.com/plurano/golusoris/pubsub/gcp"
 )
 
 func TestSomething(t *testing.T) {

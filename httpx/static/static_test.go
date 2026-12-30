@@ -13,7 +13,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/golusoris/golusoris/httpx/static"
+	"github.com/plurano/golusoris/httpx/static"
 )
 
 type typedNilFS struct{}

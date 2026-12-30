@@ -18,9 +18,9 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/pkg/sockmap"
-	"github.com/golusoris/golusoris/testutil/configfile"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/pkg/sockmap"
+	"github.com/plurano/golusoris/testutil/configfile"
 )
 
 // newConfig builds a watch-disabled *config.Config from a YAML body.

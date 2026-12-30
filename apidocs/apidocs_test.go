@@ -17,7 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/golusoris/golusoris/apidocs"
+	"github.com/plurano/golusoris/apidocs"
 )
 
 const minimalSpec = `openapi: 3.0.3

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage/safety"
+	"github.com/plurano/golusoris/storage/safety"
 )
 
 type cleanKeyTestCase struct {

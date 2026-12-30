@@ -17,13 +17,13 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	"github.com/golusoris/golusoris/db/migrate/internal/upcount"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	"github.com/plurano/golusoris/db/migrate/internal/upcount"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 const moduleQueryTimeout = 30 * time.Second

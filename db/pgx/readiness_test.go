@@ -13,11 +13,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/observability/statuspage"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/clock"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/observability/statuspage"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 func readiness(t *testing.T, reg *statuspage.Registry) statuspage.Result {

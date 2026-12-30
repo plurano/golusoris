@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/golusoris/golusoris/archive"
+	"github.com/plurano/golusoris/archive"
 )
 
 // buildZipBytes builds an in-memory zip whose entries are exactly the given

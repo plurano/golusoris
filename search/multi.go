@@ -11,7 +11,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // ErrAllBackendsFailed is returned by [MultiSearcher.Search] when every

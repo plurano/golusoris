@@ -17,7 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/clikit"
 )
 
 func manPages(t *testing.T, root *cobra.Command, opts clikit.ManOptions) map[string]string {

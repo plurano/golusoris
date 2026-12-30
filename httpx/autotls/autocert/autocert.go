@@ -22,7 +22,7 @@ import (
 	"go.uber.org/fx"
 	stdacme "golang.org/x/crypto/acme/autocert"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options configures autocert.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/container/registry/sign/signtest"
+	"github.com/plurano/golusoris/container/registry/sign/signtest"
 )
 
 func TestNewRegistryImage(t *testing.T) {

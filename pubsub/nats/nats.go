@@ -33,8 +33,8 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/tlsx"
 )
 
 const (

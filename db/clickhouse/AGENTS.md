@@ -52,7 +52,7 @@ _ = batch.Send()
 Integration tests require Docker. Use `testutil/clickhouse.Start(t)` to boot container:
 
 ```go
-import chtestutil "github.com/golusoris/golusoris/testutil/clickhouse"
+import chtestutil "github.com/plurano/golusoris/testutil/clickhouse"
 
 func TestMyQuery(t *testing.T) {
     conn := chtestutil.Start(t)               // boots clickhouse/clickhouse-server:24

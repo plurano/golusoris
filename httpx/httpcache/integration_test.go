@@ -15,10 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/cache/twotier"
-	"github.com/golusoris/golusoris/testutil/dragonfly"
-	"github.com/golusoris/golusoris/testutil/redis"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/testutil/dragonfly"
+	"github.com/plurano/golusoris/testutil/redis"
 )
 
 func TestCacheSharedL2_RealRedis(t *testing.T) {

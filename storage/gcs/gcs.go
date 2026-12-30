@@ -37,8 +37,8 @@ import (
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/storage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/storage"
 )
 
 const (

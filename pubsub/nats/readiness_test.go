@@ -17,12 +17,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/observability/statuspage"
-	"github.com/golusoris/golusoris/pubsub/nats"
-	natstestutil "github.com/golusoris/golusoris/testutil/nats"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/pubsub/nats"
+	natstestutil "github.com/plurano/golusoris/testutil/nats"
 )
 
 func readiness(t *testing.T, reg *statuspage.Registry) statuspage.Result {

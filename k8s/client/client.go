@@ -44,8 +44,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/k8s/podinfo"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/k8s/podinfo"
 )
 
 // Options tunes the client.

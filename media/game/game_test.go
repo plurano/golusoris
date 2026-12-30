@@ -7,7 +7,7 @@ package game_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/media/game"
+	"github.com/plurano/golusoris/media/game"
 )
 
 type newImageTestCase struct {

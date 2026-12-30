@@ -7,7 +7,7 @@ package id_test
 import (
 	"fmt"
 
-	"github.com/golusoris/golusoris/core/id"
+	"github.com/plurano/golusoris/core/id"
 )
 
 // ExampleNew shows obtaining the default generator and producing both flavors.

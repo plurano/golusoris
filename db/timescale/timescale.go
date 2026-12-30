@@ -32,7 +32,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/internal/pgxpoolstate"
+	"github.com/plurano/golusoris/internal/pgxpoolstate"
 )
 
 // querier is the pgx surface the helpers use; tests substitute a fake.

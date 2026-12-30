@@ -1,9 +1,6 @@
-// Deprecated: this module moves to github.com/plurano/golusoris. The old path gets no versions after the move.
-module github.com/golusoris/golusoris
+module github.com/plurano/golusoris
 
 go 1.27.5
-
-replace github.com/golusoris/golusoris/core => ./core
 
 require (
 	charm.land/bubbletea/v2 v2.4.1
@@ -57,7 +54,6 @@ require (
 	github.com/golusoris/goenvoy/metadata/anime/anilist v1.3.9
 	github.com/golusoris/goenvoy/metadata/tracking/trakt v1.3.11
 	github.com/golusoris/goenvoy/metadata/video/tmdb v1.3.9
-	github.com/golusoris/golusoris/core v0.14.1
 	github.com/google/uuid v1.6.0
 	github.com/grafana/grafana-foundation-sdk/go v0.0.22
 	github.com/grafana/pyroscope-go v1.5.0
@@ -89,6 +85,7 @@ require (
 	github.com/pgvector/pgvector-go v0.4.1
 	github.com/pgvector/pgvector-go/pgx v0.4.1
 	github.com/pion/webrtc/v4 v4.2.30
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.96.0
 	github.com/prometheus/client_golang v1.25.0
@@ -440,3 +437,5 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
+
+replace github.com/plurano/golusoris/core => ./core

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 type user struct {

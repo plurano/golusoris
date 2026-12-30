@@ -20,7 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/testutil/httpclient"
+	"github.com/plurano/golusoris/testutil/httpclient"
 )
 
 func TestCacheSingleflight(t *testing.T) {

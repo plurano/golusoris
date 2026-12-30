@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 // Defaults defines one adapter's bounded HTTP defaults.

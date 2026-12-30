@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/leader"
+	"github.com/plurano/golusoris/leader"
 )
 
 func TestStatus_zeroValueIsNotLeader(t *testing.T) {

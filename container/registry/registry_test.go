@@ -20,7 +20,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
-	"github.com/golusoris/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry"
 )
 
 // newTestRegistry starts an in-process OCI/Docker registry

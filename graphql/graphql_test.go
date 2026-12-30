@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	ourgql "github.com/golusoris/golusoris/graphql"
+	ourgql "github.com/plurano/golusoris/graphql"
 )
 
 func TestDefaultConfig(t *testing.T) {

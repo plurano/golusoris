@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/jobs"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	"github.com/plurano/golusoris/jobs"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 type blockArgs struct{}

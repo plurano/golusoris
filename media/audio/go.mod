@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/media/audio. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/media/audio
+module github.com/plurano/golusoris/media/audio
 
 go 1.27.5
 
@@ -8,10 +7,10 @@ require (
 	github.com/go-audio/aiff v1.1.0
 	github.com/go-audio/audio v1.0.0
 	github.com/go-audio/wav v1.1.0
-	github.com/golusoris/golusoris/core v0.12.1
 	github.com/hajimehoshi/go-mp3 v0.3.4
 	github.com/jfreymuth/oggvorbis v1.0.6
 	github.com/mewkiz/flac v1.0.14
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 
@@ -40,4 +39,4 @@ require (
 	golang.org/x/sys v0.51.0 // indirect
 )
 
-replace github.com/golusoris/golusoris/core => ../../core
+replace github.com/plurano/golusoris/core => ../../core

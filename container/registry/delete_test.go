@@ -20,7 +20,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
-	"github.com/golusoris/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry"
 )
 
 // present reports whether repo holds manifest h. The ggcr test registry

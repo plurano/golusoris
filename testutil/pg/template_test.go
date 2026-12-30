@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 
-	"github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 const scenarioEnv = "TESTUTIL_PG_SCENARIO"

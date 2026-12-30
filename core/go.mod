@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/core. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/core
+module github.com/plurano/golusoris/core
 
 go 1.27.5
 

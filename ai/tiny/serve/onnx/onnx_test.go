@@ -20,9 +20,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/ai/tiny/serve/onnx"
-	"github.com/golusoris/golusoris/internal/fileuri"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny/serve/onnx"
+	"github.com/plurano/golusoris/internal/fileuri"
 )
 
 type runnerInstruction struct {

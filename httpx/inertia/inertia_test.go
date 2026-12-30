@@ -20,8 +20,8 @@ import (
 
 	gonertia "github.com/romsar/gonertia/v3"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/httpx/inertia"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/httpx/inertia"
 )
 
 type typedNilRootFS struct{}

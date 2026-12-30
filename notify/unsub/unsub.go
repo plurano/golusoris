@@ -35,8 +35,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/golusoris/golusoris/core/validate"
-	tokenhash "github.com/golusoris/golusoris/hash"
+	"github.com/plurano/golusoris/core/validate"
+	tokenhash "github.com/plurano/golusoris/hash"
 )
 
 // maxUnsubBytes caps form-encoded request bodies on the unsubscribe

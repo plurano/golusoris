@@ -15,10 +15,10 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/log"
-	"github.com/golusoris/golusoris/core/retry"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/log"
+	"github.com/plurano/golusoris/core/retry"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 func retryOptions() dbpgx.Options {

@@ -16,8 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/twilio"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/twilio"
 )
 
 func TestSender_SendSingle(t *testing.T) {

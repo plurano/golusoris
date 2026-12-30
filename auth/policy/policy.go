@@ -27,7 +27,7 @@ import (
 
 	zxcvbn "github.com/nbutton23/zxcvbn-go"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
+	gerr "github.com/plurano/golusoris/core/errors"
 )
 
 const (

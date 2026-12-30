@@ -18,7 +18,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
-	"github.com/golusoris/golusoris/container/registry"
+	"github.com/plurano/golusoris/container/registry"
 )
 
 // TestClient_Copy_crossRegistry pushes an image into one in-process registry

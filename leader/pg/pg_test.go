@@ -18,11 +18,11 @@ import (
 	"github.com/jonboulle/clockwork"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/leader"
-	leaderpg "github.com/golusoris/golusoris/leader/pg"
-	"github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/leader"
+	leaderpg "github.com/plurano/golusoris/leader/pg"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 func TestRunRequiresName(t *testing.T) {

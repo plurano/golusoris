@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Version is the receipt schema version written into every receipt.

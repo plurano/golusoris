@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/leader/gate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/leader/gate"
 )
 
 const (

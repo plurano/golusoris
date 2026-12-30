@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 // RateInterval is Grafana's scrape-aware rate window.

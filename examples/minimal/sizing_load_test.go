@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // maxKeptErrors bounds the request errors kept for the failure message.

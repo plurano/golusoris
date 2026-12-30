@@ -20,7 +20,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/container/registry/credentials"
 )
 
 // Scope is the OAuth2 scope Artifact Registry accepts.

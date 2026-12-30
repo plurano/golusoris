@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/net/dnsserver"
+	"github.com/plurano/golusoris/net/dnsserver"
 )
 
 func TestDefaultConfig(t *testing.T) {

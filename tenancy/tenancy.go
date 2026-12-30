@@ -25,7 +25,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Tenant represents a single tenant in a multi-tenant application.

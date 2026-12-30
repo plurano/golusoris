@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/tlsx"
 )
 
 const (

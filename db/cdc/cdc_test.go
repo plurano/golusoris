@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/db/cdc"
+	"github.com/plurano/golusoris/db/cdc"
 )
 
 func TestDefaultConfig(t *testing.T) {

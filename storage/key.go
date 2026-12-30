@@ -7,7 +7,7 @@ package storage
 import (
 	"strings"
 
-	corestorage "github.com/golusoris/golusoris/core/storage"
+	corestorage "github.com/plurano/golusoris/core/storage"
 )
 
 // ErrUnsafeKey is returned when an object key fails validation.

@@ -11,8 +11,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // SeedKey is the config key holding the hex-encoded 32-byte Ed25519 seed.

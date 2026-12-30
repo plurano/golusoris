@@ -20,9 +20,9 @@ import (
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/storage"
 )
 
 // newTestParams builds newHandler params over a real local bucket + lifecycle.

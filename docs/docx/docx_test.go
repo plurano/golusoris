@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/docs/docx"
+	"github.com/plurano/golusoris/docs/docx"
 )
 
 func createTestDOCX(t *testing.T) []byte {

@@ -37,10 +37,10 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
-	tokenhash "github.com/golusoris/golusoris/hash"
-	"github.com/golusoris/golusoris/internal/ptr"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
+	tokenhash "github.com/plurano/golusoris/hash"
+	"github.com/plurano/golusoris/internal/ptr"
 )
 
 const (

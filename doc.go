@@ -13,13 +13,13 @@
 // This root package is the full-framework umbrella: importing it links every
 // subsystem its groupings reference, so the module graph and govulncheck see
 // all of them even when an app wires only [Core]. New services can start from
-// [github.com/golusoris/golusoris/bootstrap], which holds the same [Core] and
+// [github.com/plurano/golusoris/bootstrap], which holds the same [Core] and
 // [HTTP] groupings without the rest, and add the subpackage modules they need:
 //
 //	fx.New(
-//	    bootstrap.Core, // github.com/golusoris/golusoris/bootstrap
+//	    bootstrap.Core, // github.com/plurano/golusoris/bootstrap
 //	    bootstrap.HTTP,
-//	    otel.Module,    // github.com/golusoris/golusoris/otel
+//	    otel.Module,    // github.com/plurano/golusoris/otel
 //	).Run()
 //
 // Apps that import this root package pick the groupings they need:
@@ -36,35 +36,35 @@
 // # Subpackages
 //
 // Foundational capabilities live in the lean core sub-module
-// (github.com/golusoris/golusoris/core) and root subpackages. Packages with
+// (github.com/plurano/golusoris/core) and root subpackages. Packages with
 // configuration or lifecycle state expose an [fx.Module]; stateless packages
 // expose constructors and functions directly:
 //
-//   - [github.com/golusoris/golusoris/core/config] — koanf v2 loader for env
+//   - [github.com/plurano/golusoris/core/config] — koanf v2 loader for env
 //     and files, with file-watch and SIGHUP reload
-//   - [github.com/golusoris/golusoris/core/log] — slog factory (colored tint
+//   - [github.com/plurano/golusoris/core/log] — slog factory (colored tint
 //     output in terminals, JSON in production)
-//   - [github.com/golusoris/golusoris/core/errors] — typed error codes with
+//   - [github.com/plurano/golusoris/core/errors] — typed error codes with
 //     HTTP status and RFC 9457 mapping (no Fx module)
-//   - [github.com/golusoris/golusoris/core/crypto] — argon2id password
+//   - [github.com/plurano/golusoris/core/crypto] — argon2id password
 //     hashing, AES-GCM encryption and random tokens
-//   - [github.com/golusoris/golusoris/core/clock] — mockable wall clock for
+//   - [github.com/plurano/golusoris/core/clock] — mockable wall clock for
 //     testable time-dependent code
-//   - [github.com/golusoris/golusoris/core/id] — UUIDv7 and KSUID generators
-//   - [github.com/golusoris/golusoris/core/validate] — go-playground/validator
+//   - [github.com/plurano/golusoris/core/id] — UUIDv7 and KSUID generators
+//   - [github.com/plurano/golusoris/core/validate] — go-playground/validator
 //     wrapper mapping failures to validation errors
-//   - [github.com/golusoris/golusoris/i18n] — go-i18n message bundle with HTTP
+//   - [github.com/plurano/golusoris/i18n] — go-i18n message bundle with HTTP
 //     locale negotiation
 //
 // More modules are documented in their own packages.
 //
 // # Conventions
 //
-// All time uses [github.com/golusoris/golusoris/core/clock.Clock] (never
+// All time uses [github.com/plurano/golusoris/core/clock.Clock] (never
 // [time.Now] outside the clock package). Errors use
-// [github.com/golusoris/golusoris/core/errors] or wrap with
+// [github.com/plurano/golusoris/core/errors] or wrap with
 // fmt.Errorf("pkg: op: %w", err). Logs use [*log/slog.Logger] from
-// [github.com/golusoris/golusoris/core/log]. Outside generated code, packages
+// [github.com/plurano/golusoris/core/log]. Outside generated code, packages
 // define no init() functions; startup and shutdown run through
 // [go.uber.org/fx] lifecycle hooks.
 //

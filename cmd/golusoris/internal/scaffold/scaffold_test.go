@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/cmd/golusoris/internal/scaffold"
+	"github.com/plurano/golusoris/cmd/golusoris/internal/scaffold"
 )
 
 func TestInitCmd_noArgs(t *testing.T) {
@@ -124,6 +124,7 @@ func TestAddCmd_listModules(t *testing.T) {
 	}
 }
 
+// TestAddCmd_knownModule checks that adding a known module prints its import and option.
 func TestAddCmd_knownModule(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer
@@ -134,7 +135,7 @@ func TestAddCmd_knownModule(t *testing.T) {
 		t.Fatalf("unexpected error for known module: %v", err)
 	}
 	got := buf.String()
-	wantImport := `import "github.com/golusoris/golusoris"`
+	wantImport := `import "github.com/plurano/golusoris"`
 	if !strings.Contains(got, wantImport) {
 		t.Errorf("output does not contain %s; got:\n%s", wantImport, got)
 	}

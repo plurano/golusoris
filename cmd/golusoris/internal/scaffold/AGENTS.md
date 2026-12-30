@@ -24,7 +24,7 @@ scaffold.BumpCmd()  // golusoris bump [version]               — go get + go mo
 - **add** looks up short name (`db`, `http`, `otel`, `cache`, `jobs`,
  `auth-oidc`, `authz`, `k8s`) in `knownModules` and prints import + fx var;
  bare `add` lists them.
-- **bump** runs `go get github.com/golusoris/golusoris@<version>` then
+- **bump** runs `go get github.com/plurano/golusoris@<version>` then
  `go mod tidy` via `internal/scaffold.Runner` (5m timeout, 64 KiB diagnostic
  cap, 1s post-cancel wait, Git repo-local env stripped) and points at
  `docs/migrations/` for breaking-change notes.

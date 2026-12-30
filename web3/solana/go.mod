@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/web3/solana. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/web3/solana
+module github.com/plurano/golusoris/web3/solana
 
 go 1.27.5
 

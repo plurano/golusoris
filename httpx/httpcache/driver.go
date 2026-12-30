@@ -17,7 +17,7 @@ import (
 	"github.com/bartventer/httpcache/store"
 	"github.com/bartventer/httpcache/store/driver"
 
-	"github.com/golusoris/golusoris/cache/twotier"
+	"github.com/plurano/golusoris/cache/twotier"
 )
 
 const driverScheme = "golusoris-httpcache"

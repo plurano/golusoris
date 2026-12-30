@@ -7,7 +7,7 @@ package id_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/core/id"
+	"github.com/plurano/golusoris/core/id"
 )
 
 func BenchmarkNewUUID(b *testing.B) {

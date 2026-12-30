@@ -155,7 +155,7 @@ References:
 | --- | --- |
 | **EditorConfig** | `.editorconfig` at repo root; tabs/spaces/line endings consistent across editors |
 | **gofumpt** | Stricter gofmt — standalone v0.12.0 pin in `tools/tool-versions.env`, enforced by hooks and CI |
-| **gci** | Grouped imports: standard / external / `prefix(github.com/golusoris/golusoris)` |
+| **gci** | Grouped imports: standard / external / `prefix(github.com/plurano/golusoris)` |
 | **golines** | Line-length cap at 120 chars; long lines broken at safe points |
 | **Conventional Commits 1.0** | CI PR-title check; release-please reads commit history |
 | **Semantic Versioning 2.0** | release-please creates the version tag on [GitHub](https://github.com/plurano/golusoris) when the release pull request merges, and release.yml waits for green CI before building and publishing (the `.gitea/` workflows are an internal mirror lane that fast-forwards validated refs from Gitea to GitHub); breaking changes force major bump via `!` / `BREAKING CHANGE:` |
@@ -225,7 +225,7 @@ Open the guide for the task you want to perform. Each guide lists the steps and 
 | Pattern | Why | Alternative |
 | --- | --- | --- |
 | `time.Now()` outside `clock/` | Breaks testability (non-deterministic) | `clock.Now()` via `clockwork.Clock` |
-| `fmt.Println` / `log.Printf` | Bypasses structured logging | `slog.InfoContext(ctx, ...)` via `github.com/golusoris/golusoris/core/log` |
+| `fmt.Println` / `log.Printf` | Bypasses structured logging | `slog.InfoContext(ctx, ...)` via `github.com/plurano/golusoris/core/log` |
 | `init()` side effects | Breaks fx lifecycle ordering | `fx.Provide` / `fx.Invoke` hooks |
 | Bare `errors.New` returned across packages | Loses context chain | `fmt.Errorf("pkg: op: %w", err)` or `gerr.Wrap` |
 | `//nolint` without justification | Silently hides real issues | Add inline comment explaining why |

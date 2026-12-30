@@ -16,7 +16,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 // deploy/observability/prometheus-rules.yaml filters on the Prometheus

@@ -17,7 +17,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 type registerArgs struct{}

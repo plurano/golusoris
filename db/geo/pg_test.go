@@ -12,9 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/golusoris/golusoris/db/geo"
-	"github.com/golusoris/golusoris/internal/testimages"
-	"github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/db/geo"
+	"github.com/plurano/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 func TestPostGISPoint_Integration(t *testing.T) {

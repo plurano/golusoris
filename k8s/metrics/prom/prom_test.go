@@ -14,9 +14,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/k8s/metrics/prom"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/k8s/metrics/prom"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 func TestHandlerExposesGoMetrics(t *testing.T) {

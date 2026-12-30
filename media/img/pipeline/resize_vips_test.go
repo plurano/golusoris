@@ -31,8 +31,8 @@ import (
 	"github.com/davidbyttow/govips/v2/vips"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/media/img"
-	"github.com/golusoris/golusoris/media/img/pipeline"
+	"github.com/plurano/golusoris/media/img"
+	"github.com/plurano/golusoris/media/img/pipeline"
 )
 
 // vipsProcessor is a minimal test-only libvips-backed img.Processor.

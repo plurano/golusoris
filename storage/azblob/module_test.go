@@ -15,10 +15,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/storage"
-	"github.com/golusoris/golusoris/storage/azblob"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/storage"
+	"github.com/plurano/golusoris/storage/azblob"
 )
 
 func configFrom(t *testing.T, body string) *config.Config {

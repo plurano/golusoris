@@ -39,9 +39,9 @@ timeout_log="$suite_root/timeout log"
 printf '%s\n' 'panic: test timed out after 10m0s' $'\trunning tests:' \
 	$'\t\tTestA (9m58s)' $'\t\tTestB (1m2s)' '' 'goroutine 123 [running]:' \
 	$'\tstack detail omitted' \
-	'FAIL github.com/golusoris/golusoris/storage/storagetest 600.154s' >"$timeout_log"
+	'FAIL github.com/plurano/golusoris/storage/storagetest 600.154s' >"$timeout_log"
 expect_output timeout_names_and_durations "$timeout_log" \
-	$'FAIL lines:\nFAIL github.com/golusoris/golusoris/storage/storagetest 600.154s\nGo test timeouts:\npanic: test timed out after 10m0s\n\trunning tests:\n\t\tTestA (9m58s)\n\t\tTestB (1m2s)\nPackage results (slowest first):\nFAIL github.com/golusoris/golusoris/storage/storagetest 600.154s'
+	$'FAIL lines:\nFAIL github.com/plurano/golusoris/storage/storagetest 600.154s\nGo test timeouts:\npanic: test timed out after 10m0s\n\trunning tests:\n\t\tTestA (9m58s)\n\t\tTestB (1m2s)\nPackage results (slowest first):\nFAIL github.com/plurano/golusoris/storage/storagetest 600.154s'
 
 ok_log="$suite_root/ok.log"
 printf '%s\n' $'ok\tpkg/fast\t2.001s' 'ok pkg/slow 12.100s coverage: 80.0% of statements' \

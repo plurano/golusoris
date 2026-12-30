@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 // CheckPagedListing verifies that b satisfies paged listing, Walk ordering,

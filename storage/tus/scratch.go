@@ -22,9 +22,9 @@ import (
 
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/internal/dirsync"
-	"github.com/golusoris/golusoris/internal/robustfs"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/internal/dirsync"
+	"github.com/plurano/golusoris/internal/robustfs"
 )
 
 // scratchEntry is the append-capable, offset-tracking view of one in-progress

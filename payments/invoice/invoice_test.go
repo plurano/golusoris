@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/money"
-	"github.com/golusoris/golusoris/payments/invoice"
+	"github.com/plurano/golusoris/money"
+	"github.com/plurano/golusoris/payments/invoice"
 )
 
 func sampleInvoice(t *testing.T) invoice.Invoice {

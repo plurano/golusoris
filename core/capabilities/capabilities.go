@@ -18,7 +18,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/golusoris/golusoris/core/codec/yaml"
+	"github.com/plurano/golusoris/core/codec/yaml"
 )
 
 // SchemaVersion is the only `version` this package accepts.

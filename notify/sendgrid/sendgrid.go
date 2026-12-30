@@ -25,9 +25,9 @@ import (
 	"io"
 	"net/http"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/notify"
+	gerr "github.com/plurano/golusoris/core/errors"
+	httpclient "github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/notify"
 )
 
 // DefaultEndpoint is SendGrid's v3 mail/send endpoint.

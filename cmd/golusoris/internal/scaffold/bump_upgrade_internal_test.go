@@ -135,19 +135,19 @@ func TestBump_negativeMissingVersion(t *testing.T) {
 
 	err = executeBump(t, "v0.9.9")
 	require.Error(t, err)
-	require.ErrorContains(t, err, "go get github.com/golusoris/golusoris@v0.9.9")
+	require.ErrorContains(t, err, "go get github.com/plurano/golusoris@v0.9.9")
 
 	currentMod, err := os.ReadFile("go.mod")
 	require.NoError(t, err)
 	require.Equal(t, initialMod, currentMod)
-	require.Contains(t, string(currentMod), "github.com/golusoris/golusoris v0.1.0")
+	require.Contains(t, string(currentMod), "github.com/plurano/golusoris v0.1.0")
 }
 
 //nolint:paralleltest // Mutates environment and process working directory.
 func TestBump_negativeTidyFailure(t *testing.T) {
 	requireGoTool(t)
 	proxyURL := setupBumpProxy(t)
-	consumerDir := setupConsumerModule(t, "github.com/golusoris/golusoris/missing")
+	consumerDir := setupConsumerModule(t, "github.com/plurano/golusoris/missing")
 	configureBumpEnv(t, proxyURL, consumerDir)
 
 	err := executeBump(t, "v0.2.0")
@@ -179,10 +179,10 @@ func TestBumpGetWaitDelay(t *testing.T) {
 	err = executeBump(t, "v0.2.0")
 
 	require.ErrorIs(t, err, exec.ErrWaitDelay)
-	require.ErrorContains(t, err, "go get github.com/golusoris/golusoris@v0.2.0")
+	require.ErrorContains(t, err, "go get github.com/plurano/golusoris@v0.2.0")
 	calls, err := os.ReadFile("calls.log")
 	require.NoError(t, err)
-	require.Equal(t, "get github.com/golusoris/golusoris@v0.2.0\n", string(calls))
+	require.Equal(t, "get github.com/plurano/golusoris@v0.2.0\n", string(calls))
 }
 
 func requireGoTool(t *testing.T) {
@@ -192,17 +192,18 @@ func requireGoTool(t *testing.T) {
 	}
 }
 
+// setupBumpProxy writes a file-based module proxy with two framework versions and returns its URL.
 func setupBumpProxy(t *testing.T) string {
 	t.Helper()
 	proxyDir := filepath.Join(t.TempDir(), "proxy")
-	modDir := filepath.Join(proxyDir, "github.com", "golusoris", "golusoris", "@v")
+	modDir := filepath.Join(proxyDir, "github.com", "plurano", "golusoris", "@v")
 	require.NoError(t, os.MkdirAll(modDir, 0o750))
 
 	require.NoError(t, os.WriteFile(filepath.Join(modDir, "list"), []byte("v0.1.0\nv0.2.0\n"), 0o600))
 	for _, v := range []string{"v0.1.0", "v0.2.0"} {
 		info := `{"Version":"` + v + `","Time":"2026-01-01T00:00:00Z"}` + "\n"
 		require.NoError(t, os.WriteFile(filepath.Join(modDir, v+".info"), []byte(info), 0o600))
-		mod := "module github.com/golusoris/golusoris\n\ngo 1.22\n"
+		mod := "module github.com/plurano/golusoris\n\ngo 1.22\n"
 		require.NoError(t, os.WriteFile(filepath.Join(modDir, v+".mod"), []byte(mod), 0o600))
 		zipBytes, err := createModuleZip(v)
 		require.NoError(t, err)
@@ -215,11 +216,12 @@ func setupBumpProxy(t *testing.T) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
+// createModuleZip returns the module archive the proxy serves for one version.
 func createModuleZip(version string) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
-	prefix := "github.com/golusoris/golusoris@" + version + "/"
-	modContent := "module github.com/golusoris/golusoris\n\ngo 1.22\n"
+	prefix := "github.com/plurano/golusoris@" + version + "/"
+	modContent := "module github.com/plurano/golusoris\n\ngo 1.22\n"
 	pkgContent := "package golusoris\n\nconst Version = \"" + version + "\"\n"
 	if err := writeZipEntry(zw, prefix+"go.mod", modContent); err != nil {
 		return nil, err
@@ -242,15 +244,16 @@ func writeZipEntry(zw *zip.Writer, name, content string) error {
 	return err
 }
 
+// setupConsumerModule writes an application that requires v0.1.0, plus extraImport when it is not empty.
 func setupConsumerModule(t *testing.T, extraImport string) string {
 	t.Helper()
 	consumerDir := filepath.Join(t.TempDir(), "consumer")
 	require.NoError(t, os.MkdirAll(consumerDir, 0o750))
 
-	modContent := "module example.com/consumer\n\ngo 1.22\n\nrequire github.com/golusoris/golusoris v0.1.0\n"
+	modContent := "module example.com/consumer\n\ngo 1.22\n\nrequire github.com/plurano/golusoris v0.1.0\n"
 	require.NoError(t, os.WriteFile(filepath.Join(consumerDir, "go.mod"), []byte(modContent), 0o600))
 
-	mainContent := "package main\n\nimport (\n\t\"fmt\"\n\n\t\"github.com/golusoris/golusoris\"\n"
+	mainContent := "package main\n\nimport (\n\t\"fmt\"\n\n\t\"github.com/plurano/golusoris\"\n"
 	if extraImport != "" {
 		mainContent += "\t_ \"" + extraImport + "\"\n"
 	}
@@ -286,13 +289,13 @@ func assertBumpedToV020(t *testing.T) {
 	t.Helper()
 	modData, err := os.ReadFile("go.mod")
 	require.NoError(t, err)
-	require.Contains(t, string(modData), "github.com/golusoris/golusoris v0.2.0")
+	require.Contains(t, string(modData), "github.com/plurano/golusoris v0.2.0")
 
 	sumData, err := os.ReadFile("go.sum")
 	require.NoError(t, err)
 	sumStr := string(sumData)
-	require.Contains(t, sumStr, "github.com/golusoris/golusoris v0.2.0 h1:")
-	require.Contains(t, sumStr, "github.com/golusoris/golusoris v0.2.0/go.mod h1:")
+	require.Contains(t, sumStr, "github.com/plurano/golusoris v0.2.0 h1:")
+	require.Contains(t, sumStr, "github.com/plurano/golusoris v0.2.0/go.mod h1:")
 }
 
 // TestCommandErrorKeepsBumpWording verifies the runner prefix never reaches the user's message.

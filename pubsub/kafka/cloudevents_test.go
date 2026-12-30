@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kgo"
 
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	"github.com/golusoris/golusoris/pubsub/kafka"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/kafka"
 )
 
 func sampleEvent(id string) cloudevents.Event {

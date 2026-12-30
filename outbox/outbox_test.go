@@ -16,12 +16,12 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/riverqueue/river"
 
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
-	"github.com/golusoris/golusoris/jobs"
-	"github.com/golusoris/golusoris/outbox"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
-	rivertest "github.com/golusoris/golusoris/testutil/river"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
+	"github.com/plurano/golusoris/jobs"
+	"github.com/plurano/golusoris/outbox"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
+	rivertest "github.com/plurano/golusoris/testutil/river"
 )
 
 // orderArgs + orderWorker exercise an end-to-end outbox → river flow.

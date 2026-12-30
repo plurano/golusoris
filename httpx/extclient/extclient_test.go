@@ -25,9 +25,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/httpx/extclient"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/httpx/extclient"
 )
 
 type user struct {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	redistest "github.com/golusoris/golusoris/testutil/redis"
+	redistest "github.com/plurano/golusoris/testutil/redis"
 )
 
 // TestNewClient_RealRedis connects newClient to a real Redis container and

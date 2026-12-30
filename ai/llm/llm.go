@@ -42,8 +42,8 @@ import (
 	"strings"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	gerr "github.com/plurano/golusoris/core/errors"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 // Role is the speaker role in a conversation.

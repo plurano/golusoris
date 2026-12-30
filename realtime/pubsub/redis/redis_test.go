@@ -14,8 +14,8 @@ import (
 
 	"github.com/redis/rueidis"
 
-	"github.com/golusoris/golusoris/realtime/pubsub"
-	redistest "github.com/golusoris/golusoris/testutil/redis"
+	"github.com/plurano/golusoris/realtime/pubsub"
+	redistest "github.com/plurano/golusoris/testutil/redis"
 )
 
 type typedNilClient struct{ rueidis.Client }

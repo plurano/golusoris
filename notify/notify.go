@@ -29,7 +29,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // DefaultRequestTimeout bounds outbound HTTP sender requests when options supply no positive timeout.

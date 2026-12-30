@@ -14,8 +14,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 // Defaults mirror taskCPU and taskMemory in deploy/pulumi/app.go; pulumi-sizing-budget.sh fails on drift.

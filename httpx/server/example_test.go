@@ -7,9 +7,9 @@ package server_test
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris"
-	"github.com/golusoris/golusoris/httpx/router"
-	"github.com/golusoris/golusoris/httpx/server"
+	"github.com/plurano/golusoris"
+	"github.com/plurano/golusoris/httpx/router"
+	"github.com/plurano/golusoris/httpx/server"
 )
 
 // Example wires the server with a router so routes can be registered

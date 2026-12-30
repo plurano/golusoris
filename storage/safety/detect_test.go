@@ -11,7 +11,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage/safety"
+	"github.com/plurano/golusoris/storage/safety"
 )
 
 // Real magic-byte fixtures, verified against github.com/h2non/filetype's own

@@ -17,8 +17,8 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/k8s/cnpg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/k8s/cnpg"
 )
 
 func setupKind(t *testing.T) (dynamic.Interface, clock.Clock, string, string, string) {

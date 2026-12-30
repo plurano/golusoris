@@ -7,7 +7,7 @@ package hash_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/hash"
+	"github.com/plurano/golusoris/hash"
 )
 
 var benchSizes = []struct {

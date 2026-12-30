@@ -27,8 +27,8 @@ import (
 	"go.uber.org/fx"
 	"golang.org/x/net/idna"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 const (

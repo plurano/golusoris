@@ -8,7 +8,7 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 Linux device-event monitoring over libudev (via jochenvg/go-udev, CGO).
 Stateless utility — **no fx wiring**. Own go.mod sub-module; import directly:
-`github.com/golusoris/golusoris/hw/udev`.
+`github.com/plurano/golusoris/hw/udev`.
 
 ## API
 

@@ -9,7 +9,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/container/registry/credentials"
 )
 
 func fixed(host string, cred credentials.Credential) credentials.Provider {

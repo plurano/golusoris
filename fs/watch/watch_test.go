@@ -13,7 +13,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/fs/watch"
+	"github.com/plurano/golusoris/fs/watch"
 )
 
 func TestWatcher_detects_change(t *testing.T) {

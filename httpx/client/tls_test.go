@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
-	"github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/httpx/client"
 )
 
 // mtlsServer starts an HTTPS server that requires a client certificate from

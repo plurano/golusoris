@@ -1,11 +1,10 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/k8s/nri. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/k8s/nri
+module github.com/plurano/golusoris/k8s/nri
 
 go 1.27.5
 
 require (
 	github.com/containerd/nri v0.12.5
-	github.com/golusoris/golusoris/core v0.12.1
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 
@@ -36,4 +35,4 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 )
 
-replace github.com/golusoris/golusoris/core => ../../core
+replace github.com/plurano/golusoris/core => ../../core

@@ -49,8 +49,8 @@ import (
 	"github.com/Khan/genqlient/graphql"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/core/config"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 const defaultTimeout = 30 * time.Second

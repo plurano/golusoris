@@ -12,7 +12,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 // seedLocalKeys writes keys as plain files under dir, bypassing Put's

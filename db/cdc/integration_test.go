@@ -16,7 +16,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 // TestConsumer_StreamsWAL exercises the full decode path against a real

@@ -11,7 +11,7 @@ import (
 	"github.com/leanovate/gopter/gen"
 	goprop "github.com/leanovate/gopter/prop"
 
-	"github.com/golusoris/golusoris/testutil/prop"
+	"github.com/plurano/golusoris/testutil/prop"
 )
 
 func TestNew_deterministic(t *testing.T) {

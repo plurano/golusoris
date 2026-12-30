@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/storage/azblob"
-	"github.com/golusoris/golusoris/storage/storagetest"
+	"github.com/plurano/golusoris/storage/azblob"
+	"github.com/plurano/golusoris/storage/storagetest"
 )
 
 // TestBucket_PagedListing seeds MaxListLimit+1 blobs under walk/ plus

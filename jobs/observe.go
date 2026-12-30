@@ -11,7 +11,7 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
-	"github.com/golusoris/golusoris/internal/riverclientstate"
+	"github.com/plurano/golusoris/internal/riverclientstate"
 )
 
 // Observer receives job lifecycle signals so apps can record metrics (enqueue

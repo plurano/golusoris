@@ -48,10 +48,10 @@ import (
 	"github.com/redis/rueidis"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/httpx/middleware"
 )
 
 // Store backends selectable by idempotency.store.

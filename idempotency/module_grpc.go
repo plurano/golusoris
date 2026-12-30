@@ -7,7 +7,7 @@ package idempotency
 import (
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/grpc"
+	"github.com/plurano/golusoris/grpc"
 )
 
 // GRPCModule chains [UnaryServerInterceptor] into the golusoris gRPC server

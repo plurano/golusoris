@@ -37,8 +37,8 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options is the koanf-bound config under the httpx.extclient prefix. Each

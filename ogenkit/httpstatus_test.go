@@ -20,8 +20,8 @@ import (
 	"github.com/ogen-go/ogen/ogenerrors"
 	"github.com/ogen-go/ogen/validate"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/ogenkit"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/ogenkit"
 )
 
 var (

@@ -18,9 +18,9 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/internal/testimages"
-	"github.com/golusoris/golusoris/storage/scan"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/internal/testimages"
+	"github.com/plurano/golusoris/storage/scan"
 )
 
 // startClamd boots a real clamd container and returns its host:port address.

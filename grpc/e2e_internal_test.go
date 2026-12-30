@@ -18,9 +18,9 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/status"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
 )
 
 const sleepMethod = "/golusoris.test.Slow/Sleep"

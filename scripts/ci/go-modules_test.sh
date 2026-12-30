@@ -67,7 +67,7 @@ if (
 	# shellcheck disable=SC2329 # build_module invokes this injected Go seam indirectly.
 	go() {
 		if [[ "${1:-}" == "list" ]]; then
-			printf 'github.com/golusoris/golusoris\n'
+			printf 'github.com/plurano/golusoris\n'
 			return 23
 		fi
 		command go "$@"

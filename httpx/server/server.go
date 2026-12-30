@@ -47,11 +47,11 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/drain"
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/drain"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 var (

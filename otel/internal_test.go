@@ -14,7 +14,7 @@ import (
 	otelapi "go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/sdk/resource"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestPartialProviderFailureNeverPublishesGlobals(t *testing.T) {

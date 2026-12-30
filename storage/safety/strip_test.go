@@ -20,7 +20,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage/safety"
+	"github.com/plurano/golusoris/storage/safety"
 )
 
 func newTestStripper(t *testing.T, opts safety.StripOptions) safety.Stripper {

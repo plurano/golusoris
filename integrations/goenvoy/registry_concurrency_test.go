@@ -13,8 +13,8 @@ import (
 
 	"github.com/golusoris/goenvoy/metadata/video/tmdb"
 
-	"github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/integrations/goenvoy"
+	"github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/integrations/goenvoy"
 )
 
 type tmdbLookupResult struct {

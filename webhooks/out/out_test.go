@@ -18,7 +18,7 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/webhooks/out"
+	"github.com/plurano/golusoris/webhooks/out"
 )
 
 // memStore is a minimal in-memory Store for tests.

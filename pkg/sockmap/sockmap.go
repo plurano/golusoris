@@ -59,7 +59,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // minKernelDefault is the CO-RE/BTF baseline the issue mandates (>= 5.10).

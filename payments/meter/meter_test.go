@@ -12,8 +12,8 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/payments/meter"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/payments/meter"
 )
 
 func TestNewRecorderHandlesTypedNilDependencies(t *testing.T) {

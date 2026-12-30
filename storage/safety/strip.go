@@ -16,7 +16,7 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/golusoris/golusoris/storage/safety/internal/exif"
+	"github.com/plurano/golusoris/storage/safety/internal/exif"
 )
 
 // Stripping errors.

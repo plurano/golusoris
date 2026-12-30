@@ -18,11 +18,11 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/log"
-	"github.com/golusoris/golusoris/httpx/middleware"
-	"github.com/golusoris/golusoris/k8s/metrics/prom"
-	golusoris_otel "github.com/golusoris/golusoris/otel"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/log"
+	"github.com/plurano/golusoris/httpx/middleware"
+	"github.com/plurano/golusoris/k8s/metrics/prom"
+	golusoris_otel "github.com/plurano/golusoris/otel"
 )
 
 const sampledTraceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"

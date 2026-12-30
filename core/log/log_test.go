@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/log"
+	"github.com/plurano/golusoris/core/log"
 )
 
 func TestJSONFormatProducesJSON(t *testing.T) {

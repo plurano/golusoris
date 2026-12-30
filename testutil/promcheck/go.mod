@@ -1,11 +1,10 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/testutil/promcheck. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/testutil/promcheck
+module github.com/plurano/golusoris/testutil/promcheck
 
 go 1.27.5
 
 require (
-	github.com/golusoris/golusoris v0.18.0
-	github.com/golusoris/golusoris/core v0.14.1
+	github.com/plurano/golusoris v0.23.3-0.20261230103756-21cbe84644e7
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
 	github.com/prometheus/common v0.75.0
@@ -100,6 +99,6 @@ require (
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
 
-replace github.com/golusoris/golusoris => ../..
+replace github.com/plurano/golusoris => ../..
 
-replace github.com/golusoris/golusoris/core => ../../core
+replace github.com/plurano/golusoris/core => ../../core

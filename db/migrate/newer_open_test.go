@@ -12,8 +12,8 @@ import (
 
 	_ "github.com/golang-migrate/migrate/v4/database/stub" // registers the stub:// database
 
-	"github.com/golusoris/golusoris/core/log"
-	dbmigrate "github.com/golusoris/golusoris/db/migrate"
+	"github.com/plurano/golusoris/core/log"
+	dbmigrate "github.com/plurano/golusoris/db/migrate"
 )
 
 // TestOpenToleratesNewerCleanDatabase runs the previous build against a

@@ -7,7 +7,7 @@ package secretparam_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/httpx/internal/secretparam"
+	"github.com/plurano/golusoris/httpx/internal/secretparam"
 )
 
 func TestSharedSet(t *testing.T) {

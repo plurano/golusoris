@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/webhooks/in"
+	"github.com/plurano/golusoris/webhooks/in"
 )
 
 func okHandler() http.Handler {

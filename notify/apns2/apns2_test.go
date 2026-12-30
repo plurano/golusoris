@@ -20,8 +20,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/apns2"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/apns2"
 )
 
 func fakeP8(t *testing.T) []byte {

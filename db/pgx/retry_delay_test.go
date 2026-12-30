@@ -16,8 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/core/clock"
-	dbpgx "github.com/golusoris/golusoris/db/pgx"
+	"github.com/plurano/golusoris/core/clock"
+	dbpgx "github.com/plurano/golusoris/db/pgx"
 )
 
 // A larger budget distinguishes the successful attempt from the retry limit.

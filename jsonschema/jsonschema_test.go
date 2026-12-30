@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/jsonschema"
+	"github.com/plurano/golusoris/jsonschema"
 )
 
 const userSchema = `{

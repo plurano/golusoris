@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	dbsqlite "github.com/golusoris/golusoris/db/sqlite"
+	dbsqlite "github.com/plurano/golusoris/db/sqlite"
 )
 
 // Windows CI runners outlast the 5s default on a cold open (#778); applications keep the default.

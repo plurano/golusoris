@@ -23,9 +23,9 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	httpclient "github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/fcm"
+	httpclient "github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/fcm"
 )
 
 // fakeSA builds a ServiceAccount with a freshly-generated RSA private

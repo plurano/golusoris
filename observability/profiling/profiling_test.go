@@ -7,7 +7,7 @@ package profiling_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/observability/profiling"
+	"github.com/plurano/golusoris/observability/profiling"
 )
 
 func TestDisabledIsNoop(t *testing.T) {

@@ -16,7 +16,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/httpx/internal/secretparam"
+	"github.com/plurano/golusoris/httpx/internal/secretparam"
 )
 
 type attributeCountingSpan struct {

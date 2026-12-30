@@ -18,7 +18,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"google.golang.org/api/option"
 
-	"github.com/golusoris/golusoris/core/storage"
+	"github.com/plurano/golusoris/core/storage"
 )
 
 // stubListBucket serves every object listing with names and records the

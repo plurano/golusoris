@@ -16,8 +16,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/retry"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/retry"
 )
 
 // Retry budget: waits double from 1ms to 32ms, about 1.9s over all

@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/fx"
 
-	dbcdc "github.com/golusoris/golusoris/db/cdc"
-	"github.com/golusoris/golusoris/outbox"
+	dbcdc "github.com/plurano/golusoris/db/cdc"
+	"github.com/plurano/golusoris/outbox"
 )
 
 type recordingSink struct {

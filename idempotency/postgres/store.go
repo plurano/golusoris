@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/idempotency/internal/sqlstore"
-	"github.com/golusoris/golusoris/idempotency/store"
+	"github.com/plurano/golusoris/idempotency/internal/sqlstore"
+	"github.com/plurano/golusoris/idempotency/store"
 )
 
 // MigrationsFS holds the PostgreSQL schema for [Store]; apply it

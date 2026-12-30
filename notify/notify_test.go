@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/notify"
 )
 
 type mockSender struct {

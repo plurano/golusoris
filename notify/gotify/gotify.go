@@ -27,10 +27,10 @@ import (
 	"net/url"
 	"strings"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
-	"github.com/golusoris/golusoris/internal/requesterr"
-	"github.com/golusoris/golusoris/notify"
+	gerr "github.com/plurano/golusoris/core/errors"
+	httpclient "github.com/plurano/golusoris/httpx/client"
+	"github.com/plurano/golusoris/internal/requesterr"
+	"github.com/plurano/golusoris/notify"
 )
 
 // Options configures the Gotify sender.

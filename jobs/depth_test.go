@@ -16,7 +16,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 type fakeQuerier struct {

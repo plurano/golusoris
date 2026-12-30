@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/cache/memory"
+	"github.com/plurano/golusoris/cache/memory"
 )
 
 // typedViewModes builds the same typed-view contract over a stub L2 and over

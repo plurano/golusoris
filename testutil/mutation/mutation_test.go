@@ -7,7 +7,7 @@ package mutation_test
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/mutation"
+	"github.com/plurano/golusoris/testutil/mutation"
 )
 
 func TestParseReport_validOutput(t *testing.T) {

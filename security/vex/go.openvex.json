@@ -3,7 +3,7 @@
   "@id": "https://github.com/golusoris/golusoris/blob/main/security/vex/go.openvex.json",
   "author": "golusoris maintainers",
   "timestamp": "2026-10-31T18:29:12Z",
-  "version": 1,
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -132,6 +132,134 @@
         },
         {
           "@id": "pkg:golang/github.com/golusoris/golusoris/web3/solana",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/container/registry",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/container/registry/sign",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/container/registry/sign/kms/aws",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/container/registry/sign/kms/azure",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/container/registry/sign/kms/gcp",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/container/registry/sign/kms/vault",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/core",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/deploy",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/media/img",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/pdf",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/storage/azblob",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/storage/gcs",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/testutil/promcheck",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/web3/evm",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/golang.org/x/crypto"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:golang/github.com/plurano/golusoris/web3/solana",
           "subcomponents": [
             {
               "@id": "pkg:golang/golang.org/x/crypto"

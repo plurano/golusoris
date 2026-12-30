@@ -1,5 +1,4 @@
-// Deprecated: this module moves to github.com/plurano/golusoris/storage/azblob. The old path gets no versions after the move.
-module github.com/golusoris/golusoris/storage/azblob
+module github.com/plurano/golusoris/storage/azblob
 
 go 1.27.5
 
@@ -7,9 +6,9 @@ require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
 	github.com/Azure/azure-sdk-for-go/sdk/storage/azblob v1.8.4
-	github.com/golusoris/golusoris v0.18.0
-	github.com/golusoris/golusoris/core v0.14.1
 	github.com/jonboulle/clockwork v0.5.0
+	github.com/plurano/golusoris v0.23.3-0.20261230103756-21cbe84644e7
+	github.com/plurano/golusoris/core v0.14.3-0.20261230015839-43799e730b48
 	go.uber.org/fx v1.24.0
 )
 
@@ -115,6 +114,6 @@ require (
 	golang.org/x/text v0.45.0 // indirect
 )
 
-replace github.com/golusoris/golusoris => ../..
+replace github.com/plurano/golusoris => ../..
 
-replace github.com/golusoris/golusoris/core => ../../core
+replace github.com/plurano/golusoris/core => ../../core

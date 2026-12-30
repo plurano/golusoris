@@ -18,7 +18,7 @@ import (
 
 	transmissionrpc "github.com/hekmon/transmissionrpc/v3"
 
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 // transmissionBackend adapts hekmon/transmissionrpc/v3 to [Client]. The

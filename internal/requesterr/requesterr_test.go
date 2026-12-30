@@ -18,7 +18,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/internal/requesterr"
+	"github.com/plurano/golusoris/internal/requesterr"
 )
 
 const (

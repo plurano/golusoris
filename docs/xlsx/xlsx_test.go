@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/docs/xlsx"
+	"github.com/plurano/golusoris/docs/xlsx"
 )
 
 func TestWriteRead(t *testing.T) {

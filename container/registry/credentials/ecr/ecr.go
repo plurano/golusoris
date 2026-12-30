@@ -22,7 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecr"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/container/registry/credentials"
 )
 
 // loadTimeout bounds reading the shared AWS config at construction.

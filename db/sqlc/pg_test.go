@@ -13,9 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	dbsqlc "github.com/golusoris/golusoris/db/sqlc"
-	"github.com/golusoris/golusoris/testutil/pg"
+	gerr "github.com/plurano/golusoris/core/errors"
+	dbsqlc "github.com/plurano/golusoris/db/sqlc"
+	"github.com/plurano/golusoris/testutil/pg"
 )
 
 func TestWithTx_RealPg(t *testing.T) {

@@ -25,7 +25,7 @@ import (
 	"go.uber.org/fx"
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // DriverName is the database/sql driver registered by modernc.org/sqlite.

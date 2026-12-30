@@ -33,8 +33,8 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/golusoris/golusoris/core/validate"
-	tokenhash "github.com/golusoris/golusoris/hash"
+	"github.com/plurano/golusoris/core/validate"
+	tokenhash "github.com/plurano/golusoris/hash"
 )
 
 // Event is a recorded open/click.

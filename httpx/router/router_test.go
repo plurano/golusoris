@@ -11,7 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/golusoris/golusoris/httpx/router"
+	"github.com/plurano/golusoris/httpx/router"
 )
 
 func TestNewRoutesRequests(t *testing.T) {

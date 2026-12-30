@@ -10,7 +10,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/golusoris/golusoris/notify/unsub"
+	"github.com/plurano/golusoris/notify/unsub"
 )
 
 type typedNilStore struct{ unsub.Store }

@@ -14,8 +14,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"github.com/golusoris/golusoris/jobs"
-	"github.com/golusoris/golusoris/jobs/cron"
+	"github.com/plurano/golusoris/jobs"
+	"github.com/plurano/golusoris/jobs/cron"
 )
 
 type registerArgs struct{}

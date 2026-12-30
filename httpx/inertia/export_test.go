@@ -7,7 +7,7 @@ package inertia
 import (
 	"log/slog"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // LoadOptionsForTest exposes loadOptions to the external test package.

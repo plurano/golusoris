@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/gitx"
-	"github.com/golusoris/golusoris/core/gitx/worktree"
+	"github.com/plurano/golusoris/core/gitx"
+	"github.com/plurano/golusoris/core/gitx/worktree"
 )
 
 func TestNewIgnoresNilOption(t *testing.T) {

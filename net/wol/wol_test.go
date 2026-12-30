@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/net/wol"
+	"github.com/plurano/golusoris/net/wol"
 )
 
 func TestMagicPacket_valid(t *testing.T) {

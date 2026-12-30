@@ -11,7 +11,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 const (

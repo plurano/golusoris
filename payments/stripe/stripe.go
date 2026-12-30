@@ -29,7 +29,7 @@ import (
 	sdk "github.com/stripe/stripe-go/v87"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // Options configures the Stripe client.

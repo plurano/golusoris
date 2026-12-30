@@ -15,7 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/singleflight"
+	"github.com/plurano/golusoris/cache/singleflight"
 )
 
 type collidingKey struct{ id int }

@@ -11,7 +11,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // DefaultDependencyTimeout bounds one dependency probe; it stays below the

@@ -677,9 +677,9 @@ def own_module_names_covered(names: object) -> bool:
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
         return False
     targets = (
-        "github.com/golusoris/golusoris",
-        "github.com/golusoris/golusoris/core",
-        "github.com/golusoris/golusoris/container/registry/sign",
+        "github.com/plurano/golusoris",
+        "github.com/plurano/golusoris/core",
+        "github.com/plurano/golusoris/container/registry/sign",
     )
     for target in targets:
         if not any(target == pat or fnmatch.fnmatch(target, pat) for pat in names):
@@ -724,11 +724,11 @@ def parse_go_mod_own_requires(content: str) -> set[str]:
             in_block = False
         elif (
             in_block or line.startswith("require ")
-        ) and "github.com/golusoris/golusoris" in line:
+        ) and "github.com/plurano/golusoris" in line:
             tokens = line.removeprefix("require ").strip().split()
             if tokens and (
-                tokens[0] == "github.com/golusoris/golusoris"
-                or tokens[0].startswith("github.com/golusoris/golusoris/")
+                tokens[0] == "github.com/plurano/golusoris"
+                or tokens[0].startswith("github.com/plurano/golusoris/")
             ):
                 requires.add(tokens[0])
     return requires
@@ -739,13 +739,13 @@ def parse_go_mod_own_replaces(content: str) -> dict[str, str]:
     replaces: dict[str, str] = {}
     for raw in content.splitlines():
         line = raw.split("//")[0].strip()
-        if "=>" not in line or "github.com/golusoris/golusoris" not in line:
+        if "=>" not in line or "github.com/plurano/golusoris" not in line:
             continue
         left, right = line.removeprefix("replace ").strip().split("=>", 1)
         tokens = left.strip().split()
         if tokens and (
-            tokens[0] == "github.com/golusoris/golusoris"
-            or tokens[0].startswith("github.com/golusoris/golusoris/")
+            tokens[0] == "github.com/plurano/golusoris"
+            or tokens[0].startswith("github.com/plurano/golusoris/")
         ):
             replaces[tokens[0]] = right.strip()
     return replaces
@@ -817,7 +817,7 @@ def own_module_negative_controls(config: dict[str, object]) -> bool:
     synthetic_unreplaced = (
         "module example.com/synthetic\n\n"
         "go 1.27\n\n"
-        "require github.com/golusoris/golusoris/core v0.12.1\n"
+        "require github.com/plurano/golusoris/core v0.12.1\n"
     )
     if go_mod_own_requires_replaced(synthetic_unreplaced):
         print("synthetic go.mod without replace negative control was accepted", file=sys.stderr)
@@ -839,7 +839,7 @@ def test_own_module_worktree_ignored() -> bool:
     """Prove a git-ignored go.mod is skipped and the same file at a tracked path is refused."""
     unreplaced = (
         "module example.com/unreplaced\n\ngo 1.22\n\n"
-        "require github.com/golusoris/golusoris/core v0.12.1\n"
+        "require github.com/plurano/golusoris/core v0.12.1\n"
     )
     with fixture_repo("golusoris-renovate-worktree-") as tmp:
         (tmp / ".gitignore").write_text("/ignored/\n", encoding="utf-8")

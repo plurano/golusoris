@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/golusoris/golusoris/httpx/internal/secretparam"
+	"github.com/plurano/golusoris/httpx/internal/secretparam"
 )
 
 // SecretParams holds immutable extra names; its comparable zero value adds none.

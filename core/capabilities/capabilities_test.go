@@ -12,35 +12,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/capabilities"
+	"github.com/plurano/golusoris/core/capabilities"
 )
 
 const valid = `version: 1
-framework: github.com/golusoris/golusoris
+framework: github.com/plurano/golusoris
 builder_kits: [golusoris/golusoris, golusoris/goenvoy]
 modules:
-  - github.com/golusoris/golusoris/core
+  - github.com/plurano/golusoris/core
 packages:
-  - import: github.com/golusoris/golusoris/core/config
-    module: github.com/golusoris/golusoris/core
+  - import: github.com/plurano/golusoris/core/config
+    module: github.com/plurano/golusoris/core
     domain: config
     capabilities: [config.loader, config.env]
     description: koanf-backed configuration
     replaces: [github.com/spf13/viper]
-  - import: github.com/golusoris/golusoris/db/pgx
+  - import: github.com/plurano/golusoris/db/pgx
     domain: db
     capabilities: [db.postgres]
     status: stable
     replaces: [github.com/jackc/pgx, github.com/lib/pq, github.com/spf13/viper]
 `
 
+// checkCapabilitiesAndKeys checks the lookup by capability and the sorted key list.
 func checkCapabilitiesAndKeys(t *testing.T, idx *capabilities.Index) {
 	t.Helper()
 	if !idx.Covers("db.postgres") || idx.Covers("db.orm") {
 		t.Fatal("Covers mismatch")
 	}
 	by := idx.ByCapability()
-	if got := by["config.env"]; len(got) != 1 || got[0] != "github.com/golusoris/golusoris/core/config" {
+	if got := by["config.env"]; len(got) != 1 || got[0] != "github.com/plurano/golusoris/core/config" {
 		t.Fatalf("ByCapability: %v", by)
 	}
 	if got := strings.Join(idx.Keys(), ","); got != "config.env,config.loader,db.postgres" {
@@ -48,18 +49,19 @@ func checkCapabilitiesAndKeys(t *testing.T, idx *capabilities.Index) {
 	}
 }
 
+// checkReplacements checks that a library with two providers lists both of them.
 func checkReplacements(t *testing.T, idx *capabilities.Index) {
 	t.Helper()
 	legacyReplacements := requireLegacyReplacements(idx.Replacements)
 	legacy := legacyReplacements()
-	if got := legacy["github.com/spf13/viper"]; got != "github.com/golusoris/golusoris/db/pgx" {
+	if got := legacy["github.com/spf13/viper"]; got != "github.com/plurano/golusoris/db/pgx" {
 		t.Fatalf("legacy Replacements last provider = %q", got)
 	}
 	rep := idx.ReplacementCandidates()
-	if got := rep["github.com/lib/pq"]; len(got) != 1 || got[0] != "github.com/golusoris/golusoris/db/pgx" {
+	if got := rep["github.com/lib/pq"]; len(got) != 1 || got[0] != "github.com/plurano/golusoris/db/pgx" {
 		t.Fatalf("Replacements: %v", rep)
 	}
-	if got := strings.Join(rep["github.com/spf13/viper"], ","); got != "github.com/golusoris/golusoris/core/config,github.com/golusoris/golusoris/db/pgx" {
+	if got := strings.Join(rep["github.com/spf13/viper"], ","); got != "github.com/plurano/golusoris/core/config,github.com/plurano/golusoris/db/pgx" {
 		t.Fatalf("shared Replacements: %v", rep)
 	}
 	if len(rep) != 3 {
@@ -67,9 +69,10 @@ func checkReplacements(t *testing.T, idx *capabilities.Index) {
 	}
 }
 
+// checkLookupsAndKits checks the lookup by import path and the builder kit list.
 func checkLookupsAndKits(t *testing.T, idx *capabilities.Index) {
 	t.Helper()
-	if p, ok := idx.Lookup("github.com/golusoris/golusoris/db/pgx"); !ok || p.Domain != "db" {
+	if p, ok := idx.Lookup("github.com/plurano/golusoris/db/pgx"); !ok || p.Domain != "db" {
 		t.Fatalf("Lookup: %+v %v", p, ok)
 	}
 	if _, ok := idx.Lookup("nope"); ok {
@@ -124,20 +127,20 @@ func TestParseRejects(t *testing.T) {
 		want error
 	}{
 		{"wrong version", strings.Replace(valid, "version: 1", "version: 2", 1), capabilities.ErrSchemaVersion},
-		{"missing framework", strings.Replace(valid, "framework: github.com/golusoris/golusoris\n", "", 1), capabilities.ErrInvalid},
-		{"duplicate import", valid + "  - import: github.com/golusoris/golusoris/db/pgx\n    domain: db\n    capabilities: [db.x]\n", capabilities.ErrInvalid},
+		{"missing framework", strings.Replace(valid, "framework: github.com/plurano/golusoris\n", "", 1), capabilities.ErrInvalid},
+		{"duplicate import", valid + "  - import: github.com/plurano/golusoris/db/pgx\n    domain: db\n    capabilities: [db.x]\n", capabilities.ErrInvalid},
 		{"foreign import", valid + "  - import: github.com/other/x\n    domain: x\n    capabilities: [x.y]\n", capabilities.ErrInvalid},
-		{"sibling framework prefix", strings.Replace(valid, "github.com/golusoris/golusoris/db/pgx", "github.com/golusoris/golusoris-evil/db/pgx", 1), capabilities.ErrInvalid},
-		{"no capabilities", valid + "  - import: github.com/golusoris/golusoris/z\n    domain: z\n    capabilities: []\n", capabilities.ErrInvalid},
-		{"bad key", valid + "  - import: github.com/golusoris/golusoris/z\n    domain: z\n    capabilities: [NoDot]\n", capabilities.ErrInvalid},
+		{"sibling framework prefix", strings.Replace(valid, "github.com/plurano/golusoris/db/pgx", "github.com/plurano/golusoris-evil/db/pgx", 1), capabilities.ErrInvalid},
+		{"no capabilities", valid + "  - import: github.com/plurano/golusoris/z\n    domain: z\n    capabilities: []\n", capabilities.ErrInvalid},
+		{"bad key", valid + "  - import: github.com/plurano/golusoris/z\n    domain: z\n    capabilities: [NoDot]\n", capabilities.ErrInvalid},
 		{"duplicate capability", strings.Replace(valid, "[db.postgres]", "[db.postgres, db.postgres]", 1), capabilities.ErrInvalid},
 		{"duplicate replacement", strings.Replace(valid, "[github.com/jackc/pgx, github.com/lib/pq, github.com/spf13/viper]", "[github.com/jackc/pgx, github.com/lib/pq, github.com/lib/pq]", 1), capabilities.ErrInvalid},
-		{"undeclared module", valid + "  - import: github.com/golusoris/golusoris/z\n    module: github.com/golusoris/golusoris/zz\n    domain: z\n    capabilities: [z.a]\n", capabilities.ErrInvalid},
-		{"wrong module owner", strings.Replace(valid, "    domain: db\n    capabilities: [db.postgres]", "    module: github.com/golusoris/golusoris/core\n    domain: db\n    capabilities: [db.postgres]", 1), capabilities.ErrInvalid},
-		{"nested module omitted", strings.Replace(valid, "    module: github.com/golusoris/golusoris/core\n    domain: config", "    domain: config", 1), capabilities.ErrInvalid},
-		{"duplicate module", strings.Replace(valid, "modules:\n  - github.com/golusoris/golusoris/core", "modules:\n  - github.com/golusoris/golusoris/core\n  - github.com/golusoris/golusoris/core", 1), capabilities.ErrInvalid},
-		{"foreign module", strings.Replace(valid, "github.com/golusoris/golusoris/core", "github.com/golusoris/golusoris-evil/core", 1), capabilities.ErrInvalid},
-		{"unknown status", valid + "  - import: github.com/golusoris/golusoris/z\n    domain: z\n    capabilities: [z.a]\n    status: alpha\n", capabilities.ErrInvalid},
+		{"undeclared module", valid + "  - import: github.com/plurano/golusoris/z\n    module: github.com/plurano/golusoris/zz\n    domain: z\n    capabilities: [z.a]\n", capabilities.ErrInvalid},
+		{"wrong module owner", strings.Replace(valid, "    domain: db\n    capabilities: [db.postgres]", "    module: github.com/plurano/golusoris/core\n    domain: db\n    capabilities: [db.postgres]", 1), capabilities.ErrInvalid},
+		{"nested module omitted", strings.Replace(valid, "    module: github.com/plurano/golusoris/core\n    domain: config", "    domain: config", 1), capabilities.ErrInvalid},
+		{"duplicate module", strings.Replace(valid, "modules:\n  - github.com/plurano/golusoris/core", "modules:\n  - github.com/plurano/golusoris/core\n  - github.com/plurano/golusoris/core", 1), capabilities.ErrInvalid},
+		{"foreign module", strings.Replace(valid, "github.com/plurano/golusoris/core", "github.com/plurano/golusoris-evil/core", 1), capabilities.ErrInvalid},
+		{"unknown status", valid + "  - import: github.com/plurano/golusoris/z\n    domain: z\n    capabilities: [z.a]\n    status: alpha\n", capabilities.ErrInvalid},
 		{"merge marker status", strings.Replace(valid, "status: stable", "status: <<", 1), capabilities.ErrInvalid},
 		{"list status", strings.Replace(valid, "status: stable", "status: [stable]", 1), nil},
 		{"unknown field (strict yaml)", valid + "extra: 1\n", nil},
@@ -184,7 +187,7 @@ func TestParseStatus(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%q: %v", line, err)
 		}
-		if p, _ := idx.Lookup("github.com/golusoris/golusoris/db/pgx"); p.Status != want {
+		if p, _ := idx.Lookup("github.com/plurano/golusoris/db/pgx"); p.Status != want {
 			t.Fatalf("%q: got status %q, want %q", line, p.Status, want)
 		}
 	}

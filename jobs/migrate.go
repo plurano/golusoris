@@ -15,8 +15,8 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
 
-	"github.com/golusoris/golusoris/core/validate"
-	"github.com/golusoris/golusoris/internal/pgxpoolstate"
+	"github.com/plurano/golusoris/core/validate"
+	"github.com/plurano/golusoris/internal/pgxpoolstate"
 )
 
 // migrateLockKey is a fixed Postgres advisory-lock key ("river" in hex) so all

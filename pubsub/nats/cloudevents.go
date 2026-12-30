@@ -13,7 +13,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
 )
 
 const (

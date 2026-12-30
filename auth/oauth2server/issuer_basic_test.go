@@ -19,7 +19,7 @@ import (
 	"github.com/jonboulle/clockwork"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/oauth2server"
+	"github.com/plurano/golusoris/auth/oauth2server"
 )
 
 const (

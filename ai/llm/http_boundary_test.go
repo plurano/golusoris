@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/ai/llm"
-	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/ai/llm"
+	httpclient "github.com/plurano/golusoris/httpx/client"
 )
 
 type deadlineTransport struct {

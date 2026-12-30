@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	bio "github.com/golusoris/golusoris/science/bio"
+	bio "github.com/plurano/golusoris/science/bio"
 )
 
 func TestParseFASTACompatibility(t *testing.T) {

@@ -27,7 +27,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"github.com/golusoris/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/errors"
 )
 
 // File wraps an excelize.File with convenience methods.

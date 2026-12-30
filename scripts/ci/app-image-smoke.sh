@@ -33,12 +33,13 @@ require_tools() {
 	done
 }
 
+# scaffold_app creates an application with the CLI and vendors the local core module into it.
 scaffold_app() {
 	local repo_root="$1"
 	local work="$2"
 	local go_version core_version app_dir
 	go_version="$(awk '$1 == "go" { print $2; exit }' "$repo_root/go.mod")"
-	core_version="$(cd "$repo_root" && GOWORK=off go list -m -f '{{.Version}}' github.com/golusoris/golusoris/core)"
+	core_version="$(cd "$repo_root" && GOWORK=off go list -m -f '{{.Version}}' github.com/plurano/golusoris/core)"
 	printf 'go %s\nuse (\n\t%s\n\t%s/core\n)\n' "$go_version" "$repo_root" "$repo_root" >"$work/cli.work"
 	(
 		cd "$work"
@@ -52,16 +53,16 @@ scaffold_app() {
 		cd "$app_dir"
 		export GOWORK=off
 		go mod edit \
-			-require="github.com/golusoris/golusoris/core@${core_version}" \
-			-replace="github.com/golusoris/golusoris/core=${repo_root}/core"
+			-require="github.com/plurano/golusoris/core@${core_version}" \
+			-replace="github.com/plurano/golusoris/core=${repo_root}/core"
 		go mod tidy
 		go mod vendor
 		# tools/Dockerfile.template runs `go mod download` before `COPY . .`, so drop the local replace after vendoring.
-		go mod edit -dropreplace=github.com/golusoris/golusoris/core
+		go mod edit -dropreplace=github.com/plurano/golusoris/core
 	)
 	sed -i -E \
-		-e 's|^(# github\.com/golusoris/golusoris/core v[^[:space:]]+)[[:space:]]+=>[[:space:]]+.*$|\1|' \
-		-e '/^# github\.com\/golusoris\/golusoris\/core[[:space:]]+=>[[:space:]]+/d' \
+		-e 's|^(# github\.com/plurano/golusoris/core v[^[:space:]]+)[[:space:]]+=>[[:space:]]+.*$|\1|' \
+		-e '/^# github\.com\/plurano\/golusoris\/core[[:space:]]+=>[[:space:]]+/d' \
 		"$app_dir/vendor/modules.txt"
 }
 

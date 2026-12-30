@@ -8,7 +8,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/golusoris/golusoris/storage"
+	"github.com/plurano/golusoris/storage"
 )
 
 func numberedKeys(prefix string, n int) []string {

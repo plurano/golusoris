@@ -16,10 +16,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/pubsub/cloudevents"
-	"github.com/golusoris/golusoris/pubsub/kafka"
-	kafkatest "github.com/golusoris/golusoris/testutil/kafka"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/pubsub/cloudevents"
+	"github.com/plurano/golusoris/pubsub/kafka"
+	kafkatest "github.com/plurano/golusoris/testutil/kafka"
 )
 
 // pollRecords polls until n records arrived or ctx ends.

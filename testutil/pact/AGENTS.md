@@ -30,7 +30,7 @@ All helpers `t.Fatalf` on error.
 
 ## Notes
 
-- **Own go.mod sub-module** (`github.com/golusoris/golusoris/testutil/pact`):
+- **Own go.mod sub-module** (`github.com/plurano/golusoris/testutil/pact`):
   pact-go v2 uses native Pact FFI, kept out of production builds. Import
   sub-module path directly. CI installs reviewed FFI version; verifies
   checked-in release-asset SHA-256 before build, vet, and test. Update

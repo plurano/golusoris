@@ -19,7 +19,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 const addrInUseMarker = "address already in use"

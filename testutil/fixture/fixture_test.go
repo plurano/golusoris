@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/testutil/fixture"
+	"github.com/plurano/golusoris/testutil/fixture"
 )
 
 type account struct {

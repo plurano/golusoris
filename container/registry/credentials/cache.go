@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golusoris/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/clock"
 )
 
 // maxCacheEntries bounds the per-host cache; a registry fleet larger than

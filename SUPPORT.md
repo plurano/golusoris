@@ -34,7 +34,7 @@ private advisory flow or email <lusoris@pm.me>.
 
 Include:
 
-- golusoris version (`go list -m github.com/golusoris/golusoris`) and Go version
+- golusoris version (`go list -m github.com/plurano/golusoris`) and Go version
   (`go version`).
 - The set of `golusoris.*` modules you compose in your `fx.New(...)`.
 - A minimal reproducer: the smallest `fx` graph + config that shows the

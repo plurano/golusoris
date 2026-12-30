@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/search"
-	"github.com/golusoris/golusoris/search/pgfts"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/search"
+	"github.com/plurano/golusoris/search/pgfts"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 func TestSearch_RealPostgres(t *testing.T) {

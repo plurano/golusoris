@@ -16,7 +16,7 @@ import (
 	otlpmetric "go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	otlptrace "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 
-	corelog "github.com/golusoris/golusoris/core/log"
+	corelog "github.com/plurano/golusoris/core/log"
 )
 
 // defaultServiceName derives a service.name when the operator did not set

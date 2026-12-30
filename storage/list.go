@@ -7,7 +7,7 @@ package storage
 import (
 	"context"
 
-	corestorage "github.com/golusoris/golusoris/core/storage"
+	corestorage "github.com/plurano/golusoris/core/storage"
 )
 
 // ErrListOrder is returned when a listing yields a key that does not sort

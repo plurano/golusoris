@@ -6,7 +6,7 @@
 //
 // This is a separate go.mod sub-module because g3n pulls CGO + OpenGL/GLFW
 // drivers that require a GPU and display server.
-// Import directly: github.com/golusoris/golusoris/media/3d
+// Import directly: github.com/plurano/golusoris/media/3d
 //
 // # Usage
 //

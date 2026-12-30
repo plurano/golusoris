@@ -15,11 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/leader"
-	"github.com/golusoris/golusoris/leader/internal/hook"
-	leaderpg "github.com/golusoris/golusoris/leader/pg"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/leader"
+	"github.com/plurano/golusoris/leader/internal/hook"
+	leaderpg "github.com/plurano/golusoris/leader/pg"
 )
 
 // LoopsGroup is the fx value group name that periodic loops register in.

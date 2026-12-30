@@ -17,8 +17,8 @@ import (
 	"github.com/go-playground/validator/v10"
 	"go.uber.org/fx"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate/nilcheck"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate/nilcheck"
 )
 
 // Validator wraps *validator.Validate.

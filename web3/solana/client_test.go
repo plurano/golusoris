@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/web3/solana"
+	"github.com/plurano/golusoris/web3/solana"
 )
 
 // systemProgram is a valid base58 public key.

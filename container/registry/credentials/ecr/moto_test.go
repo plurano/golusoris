@@ -21,8 +21,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
-	"github.com/golusoris/golusoris/container/registry/credentials/ecr/internal/motodev"
+	"github.com/plurano/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/container/registry/credentials/ecr/internal/motodev"
 )
 
 const motoDefaultAccount = "123456789012"

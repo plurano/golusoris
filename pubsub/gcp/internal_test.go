@@ -13,7 +13,7 @@ import (
 
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/core/config"
 )
 
 // TestNewFromConfig_MissingProjectID is the negative case: an empty

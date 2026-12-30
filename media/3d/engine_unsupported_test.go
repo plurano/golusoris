@@ -10,7 +10,7 @@ import (
 	"errors"
 	"testing"
 
-	threed "github.com/golusoris/golusoris/media/3d"
+	threed "github.com/plurano/golusoris/media/3d"
 )
 
 func TestRendererReportsUnsupported(t *testing.T) {

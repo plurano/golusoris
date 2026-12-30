@@ -15,7 +15,7 @@
 // Usage:
 //
 //	import (
-//	    "github.com/golusoris/golusoris/testutil/prop"
+//	    "github.com/plurano/golusoris/testutil/prop"
 //	    "github.com/leanovate/gopter/gen"
 //	    "github.com/leanovate/gopter/prop"
 //	)

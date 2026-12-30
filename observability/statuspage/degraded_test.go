@@ -8,8 +8,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 func TestDegradedResultAndDetails(t *testing.T) {

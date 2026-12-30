@@ -16,7 +16,7 @@ import (
 	"github.com/golang-migrate/migrate/v4/database/stub"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 
-	"github.com/golusoris/golusoris/core/log"
+	"github.com/plurano/golusoris/core/log"
 )
 
 const newerWarning = "database is newer than this build"

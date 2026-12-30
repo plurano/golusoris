@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/plugin"
+	"github.com/plurano/golusoris/plugin"
 )
 
 type greeter interface{ Greet() string }

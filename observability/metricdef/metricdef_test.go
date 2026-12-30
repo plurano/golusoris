@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 var (

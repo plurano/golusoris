@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/codec/jcs"
+	"github.com/plurano/golusoris/core/codec/jcs"
 )
 
 func TestRejects(t *testing.T) {

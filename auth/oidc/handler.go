@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/golusoris/golusoris/auth/session"
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/auth/session"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 const (

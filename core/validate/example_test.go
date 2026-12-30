@@ -7,8 +7,8 @@ package validate_test
 import (
 	"fmt"
 
-	"github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 type Signup struct {

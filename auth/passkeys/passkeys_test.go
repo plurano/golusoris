@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/passkeys"
+	"github.com/plurano/golusoris/auth/passkeys"
 )
 
 func TestNew_Validates(t *testing.T) {

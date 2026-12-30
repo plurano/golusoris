@@ -7,7 +7,7 @@ package pgfts
 import (
 	"testing"
 
-	"github.com/golusoris/golusoris/search"
+	"github.com/plurano/golusoris/search"
 )
 
 func TestIsSafeIdent_valid(t *testing.T) {

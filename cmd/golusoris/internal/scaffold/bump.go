@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
-	"github.com/golusoris/golusoris/internal/scaffold"
+	"github.com/plurano/golusoris/core/clikit"
+	"github.com/plurano/golusoris/internal/scaffold"
 )
 
 // BumpCmd returns the `golusoris bump <version>` command.
@@ -36,7 +36,7 @@ func bumpGolusoris(cmd *cobra.Command, version string) error {
 	if err != nil {
 		return err //nolint:wrapcheck // internal/scaffold already wraps once with "scaffold: ...".
 	}
-	pkg := "github.com/golusoris/golusoris"
+	pkg := "github.com/plurano/golusoris"
 	if version != "latest" && !strings.HasPrefix(version, "v") {
 		version = "v" + version
 	}

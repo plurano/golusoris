@@ -6,10 +6,10 @@
 // annotation or Prometheus rule queries a metric or label that nothing
 // emits. It parses every expression with the upstream PromQL parser and
 // resolves each selector against a
-// [github.com/golusoris/golusoris/observability/metricdef] catalog — written
+// [github.com/plurano/golusoris/observability/metricdef] catalog — written
 // by hand, or built from real emission with [CatalogFromGatherer].
 //
-// Import directly: github.com/golusoris/golusoris/testutil/promcheck (own
+// Import directly: github.com/plurano/golusoris/testutil/promcheck (own
 // go.mod, so the prometheus/prometheus dependency tree never reaches the
 // framework root module).
 package promcheck
@@ -21,7 +21,7 @@ import (
 
 	"github.com/prometheus/prometheus/promql/parser"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/metricdef"
 )
 
 // Expr is one PromQL expression and where it came from.

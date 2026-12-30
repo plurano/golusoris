@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/ai/tiny/serve/internal/httpoptions"
+	"github.com/plurano/golusoris/ai/tiny/serve/internal/httpoptions"
 )
 
 type normalizeTestCase struct {

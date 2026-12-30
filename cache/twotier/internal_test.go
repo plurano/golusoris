@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/cache/memory"
-	"github.com/golusoris/golusoris/core/config"
+	"github.com/plurano/golusoris/cache/memory"
+	"github.com/plurano/golusoris/core/config"
 )
 
 func TestNewTwoTier_DoesNotRetainNilL1(t *testing.T) {

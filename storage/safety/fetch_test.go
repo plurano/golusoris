@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/storage/safety"
+	"github.com/plurano/golusoris/storage/safety"
 )
 
 func defaultFetchOpts() safety.FetchOptions {

@@ -9,7 +9,7 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/golusoris/golusoris/internal/ptr"
+	"github.com/plurano/golusoris/internal/ptr"
 )
 
 // MemoryStore is an in-memory [Store] for tests and local dev.

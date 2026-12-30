@@ -13,7 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/clikit/tui"
+	"github.com/plurano/golusoris/clikit/tui"
 )
 
 type quitModel struct{}

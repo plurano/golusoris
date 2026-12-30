@@ -17,8 +17,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/auth/jwt"
-	"github.com/golusoris/golusoris/auth/oauth2server"
+	"github.com/plurano/golusoris/auth/jwt"
+	"github.com/plurano/golusoris/auth/oauth2server"
 )
 
 // errStore is returned by failingCodeStore to exercise the /authorize

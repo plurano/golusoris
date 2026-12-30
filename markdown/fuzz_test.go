@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/markdown"
+	"github.com/plurano/golusoris/markdown"
 )
 
 // FuzzRender asserts the markdown renderer never panics on arbitrary input and

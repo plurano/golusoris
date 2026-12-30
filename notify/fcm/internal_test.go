@@ -17,7 +17,7 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/jwt"
 
-	"github.com/golusoris/golusoris/notify"
+	"github.com/plurano/golusoris/notify"
 )
 
 func TestNewSenderClonesAndBoundsInjectedClient(t *testing.T) {

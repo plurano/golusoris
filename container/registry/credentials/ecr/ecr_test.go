@@ -20,7 +20,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/container/registry/credentials"
+	"github.com/plurano/golusoris/container/registry/credentials"
 )
 
 func TestRegion(t *testing.T) {

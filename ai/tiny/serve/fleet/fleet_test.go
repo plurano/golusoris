@@ -18,8 +18,8 @@ import (
 	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/ai/tiny/serve/fleet"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/ai/tiny/serve/fleet"
 )
 
 // fakeInserter records the last insert and returns a canned job ID.

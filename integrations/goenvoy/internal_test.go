@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/httpx/client"
+	"github.com/plurano/golusoris/httpx/client"
 )
 
 func TestNewRegistry_NilLoggerDoesNotPanic(t *testing.T) {

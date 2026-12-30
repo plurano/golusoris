@@ -35,8 +35,8 @@ import (
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivermigrate"
 
-	"github.com/golusoris/golusoris/jobs"
-	pgtest "github.com/golusoris/golusoris/testutil/pg"
+	"github.com/plurano/golusoris/jobs"
+	pgtest "github.com/plurano/golusoris/testutil/pg"
 )
 
 // Options tunes the harness.

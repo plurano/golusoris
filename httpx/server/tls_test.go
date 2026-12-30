@@ -16,10 +16,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	"github.com/golusoris/golusoris/core/tlsx"
-	"github.com/golusoris/golusoris/core/tlsx/tlsxtest"
-	"github.com/golusoris/golusoris/httpx/server"
+	"github.com/plurano/golusoris/core/config"
+	"github.com/plurano/golusoris/core/tlsx"
+	"github.com/plurano/golusoris/core/tlsx/tlsxtest"
+	"github.com/plurano/golusoris/httpx/server"
 )
 
 func tlsModuleOptions(t *testing.T, opts server.TLSOptions, extra ...fx.Option) ([]fx.Option, *startAddrHandler) {

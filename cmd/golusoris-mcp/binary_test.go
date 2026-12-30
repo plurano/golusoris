@@ -12,10 +12,10 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/internal/testbin"
+	"github.com/plurano/golusoris/internal/testbin"
 )
 
-const pkg = "github.com/golusoris/golusoris/cmd/golusoris-mcp"
+const pkg = "github.com/plurano/golusoris/cmd/golusoris-mcp"
 
 func TestBinaryReportsReleaseVersion(t *testing.T) {
 	t.Parallel()

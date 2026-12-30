@@ -8,7 +8,7 @@ import (
 	"crypto/rand"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/crypto"
+	"github.com/plurano/golusoris/core/crypto"
 )
 
 // BenchmarkHashPassword measures the argon2id cost (intentionally expensive —

@@ -18,10 +18,10 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
-	"github.com/golusoris/golusoris/core/config"
-	dbsqlite "github.com/golusoris/golusoris/db/sqlite"
-	"github.com/golusoris/golusoris/jobs"
-	"github.com/golusoris/golusoris/jobs/sqlite"
+	"github.com/plurano/golusoris/core/config"
+	dbsqlite "github.com/plurano/golusoris/db/sqlite"
+	"github.com/plurano/golusoris/jobs"
+	"github.com/plurano/golusoris/jobs/sqlite"
 )
 
 type encodeArgs struct {

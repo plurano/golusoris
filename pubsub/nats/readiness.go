@@ -14,8 +14,8 @@ import (
 	"github.com/nats-io/nats.go"
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/k8s/health"
-	"github.com/golusoris/golusoris/observability/statuspage"
+	"github.com/plurano/golusoris/k8s/health"
+	"github.com/plurano/golusoris/observability/statuspage"
 )
 
 // ReadinessCheckName names the check that [ReadinessModule] registers.

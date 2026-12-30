@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/storage/scan"
+	"github.com/plurano/golusoris/storage/scan"
 )
 
 // eicar is the standard, safe, non-malicious AV test vector. No real malware.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/observability/sentry"
+	"github.com/plurano/golusoris/observability/sentry"
 )
 
 func TestEmptyDSNIsNoop(t *testing.T) {

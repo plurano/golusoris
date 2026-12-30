@@ -14,7 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/storage/safety"
+	"github.com/plurano/golusoris/storage/safety"
 )
 
 const fakeSignature = "fake-token-value"

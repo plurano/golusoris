@@ -23,7 +23,7 @@ handler, stores bounded outcome; completed retry replays it without handler.
 | `internal/storeutil/` | Argument validation + typed-nil check; standard library only |
 | `internal/storetest/` | Shared contract / replay fixtures; test imports only |
 
-Store-only consumers -> `github.com/golusoris/golusoris/idempotency/store`.
+Store-only consumers -> `github.com/plurano/golusoris/idempotency/store`.
 Existing umbrella names retain type / sentinel identity through compatibility aliases.
 
 ## Core types

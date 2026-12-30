@@ -22,8 +22,8 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/golusoris/golusoris/observability/metricdef"
-	golusoris_otel "github.com/golusoris/golusoris/otel"
+	"github.com/plurano/golusoris/observability/metricdef"
+	golusoris_otel "github.com/plurano/golusoris/otel"
 )
 
 func prometheusMeter(t *testing.T) (*prometheus.Registry, metric.Meter) {

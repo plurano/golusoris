@@ -18,8 +18,8 @@ import (
 	"path/filepath"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/internal/dirsync"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/internal/dirsync"
 )
 
 const (

@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/golusoris/golusoris/container/registry/sign/kms/azure"
+	"github.com/plurano/golusoris/container/registry/sign/kms/azure"
 )
 
 const (

@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/jsonschema"
-	"github.com/golusoris/golusoris/testutil/snapshot"
+	"github.com/plurano/golusoris/jsonschema"
+	"github.com/plurano/golusoris/testutil/snapshot"
 )
 
 type fixtureRetry struct {

@@ -50,8 +50,8 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
-	"github.com/golusoris/golusoris/ai/tiny"
-	"github.com/golusoris/golusoris/core/validate"
+	"github.com/plurano/golusoris/ai/tiny"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // capabilityRe restricts a (normalized) capability to river's queue-name

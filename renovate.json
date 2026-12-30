@@ -841,8 +841,8 @@
         "gomod"
       ],
       "matchPackageNames": [
-        "github.com/golusoris/golusoris",
-        "github.com/golusoris/golusoris/**"
+        "github.com/plurano/golusoris",
+        "github.com/plurano/golusoris/**"
       ],
       "enabled": false
     }

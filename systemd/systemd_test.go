@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/systemd"
+	"github.com/plurano/golusoris/systemd"
 )
 
 func TestAvailableFalseWhenUnset(t *testing.T) {

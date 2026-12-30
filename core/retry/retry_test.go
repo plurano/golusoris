@@ -15,8 +15,8 @@ import (
 
 	"github.com/jonboulle/clockwork"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/core/retry"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/core/retry"
 )
 
 var errFlaky = errors.New("flaky")

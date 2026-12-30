@@ -27,8 +27,8 @@ import (
 	"strings"
 	"time"
 
-	gerr "github.com/golusoris/golusoris/core/errors"
-	"github.com/golusoris/golusoris/core/validate"
+	gerr "github.com/plurano/golusoris/core/errors"
+	"github.com/plurano/golusoris/core/validate"
 )
 
 // Endpoints for each shipped provider.

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/ci/windows-panic-rescan.py"
 CRASH = (
     "panic: runtime error: invalid memory address or nil pointer dereference\n"
-    "FAIL\tgithub.com/golusoris/golusoris/db/bun\t0.054s\n"
+    "FAIL\tgithub.com/plurano/golusoris/db/bun\t0.054s\n"
 )
 STUB = """#!/usr/bin/env bash
 set -euo pipefail
@@ -107,7 +107,7 @@ class WindowsPanicRescanTest(TestCase):
         self.assertNotIn("issue reopen", self.calls_text())
 
     def test_bun_failure_without_nil_panic_is_no_hit(self) -> None:
-        rc, out = self.run_scan("--- FAIL: TestX\nFAIL\tgithub.com/golusoris/golusoris/db/bun\t1.2s\n", "--reopen")
+        rc, out = self.run_scan("--- FAIL: TestX\nFAIL\tgithub.com/plurano/golusoris/db/bun\t1.2s\n", "--reopen")
         self.assertEqual(rc, 0, out)
 
     def test_bun_subpackage_is_no_hit(self) -> None:

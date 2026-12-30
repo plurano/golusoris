@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/idempotency"
-	"github.com/golusoris/golusoris/tenancy"
+	"github.com/plurano/golusoris/idempotency"
+	"github.com/plurano/golusoris/tenancy"
 )
 
 func TestMiddleware_ConcurrentRequestConflicts(t *testing.T) {

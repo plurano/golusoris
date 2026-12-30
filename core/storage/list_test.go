@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/storage"
+	"github.com/plurano/golusoris/core/storage"
 )
 
 func TestNormalizeListLimit(t *testing.T) {

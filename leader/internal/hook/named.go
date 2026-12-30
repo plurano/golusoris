@@ -11,7 +11,7 @@ import (
 
 	"go.uber.org/fx"
 
-	"github.com/golusoris/golusoris/leader"
+	"github.com/plurano/golusoris/leader"
 )
 
 // keyPattern keeps election keys usable as one koanf path segment and one

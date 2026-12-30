@@ -7,7 +7,7 @@ package threed_test
 import (
 	"testing"
 
-	threed "github.com/golusoris/golusoris/media/3d"
+	threed "github.com/plurano/golusoris/media/3d"
 )
 
 func TestNewScene(t *testing.T) {

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/golusoris/junit"
+	"github.com/plurano/golusoris/junit"
 )
 
 // schema is the Jenkins xUnit plugin's junit-10.xsd, pinned at

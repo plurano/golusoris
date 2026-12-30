@@ -8,7 +8,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/golusoris/golusoris/flags"
+	"github.com/plurano/golusoris/flags"
 )
 
 type typedNilProvider struct{ flags.Provider }

@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/docs/epub"
+	"github.com/plurano/golusoris/docs/epub"
 )
 
 func TestWriteTo(t *testing.T) {

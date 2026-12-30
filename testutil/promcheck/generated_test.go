@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/observability/grafana"
-	"github.com/golusoris/golusoris/observability/metricdef"
-	"github.com/golusoris/golusoris/observability/rules"
-	"github.com/golusoris/golusoris/testutil/promcheck"
+	"github.com/plurano/golusoris/observability/grafana"
+	"github.com/plurano/golusoris/observability/metricdef"
+	"github.com/plurano/golusoris/observability/rules"
+	"github.com/plurano/golusoris/testutil/promcheck"
 )
 
 const genRunbook = "https://runbooks.example.org/jobs"

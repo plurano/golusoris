@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/core/clock"
-	"github.com/golusoris/golusoris/storage/scan"
+	"github.com/plurano/golusoris/core/clock"
+	"github.com/plurano/golusoris/storage/scan"
 )
 
 // TestClamdScanner_Verdict drives the full clamd backend against a fake clamd

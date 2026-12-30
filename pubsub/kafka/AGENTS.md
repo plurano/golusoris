@@ -90,8 +90,8 @@ For tests that need `*kafka.Client` without full fx stack:
 ```go
 import (
     "github.com/twmb/franz-go/pkg/kgo"
-    "github.com/golusoris/golusoris/pubsub/kafka"
-    kafkatest "github.com/golusoris/golusoris/testutil/kafka"
+    "github.com/plurano/golusoris/pubsub/kafka"
+    kafkatest "github.com/plurano/golusoris/testutil/kafka"
 )
 
 func TestSomething(t *testing.T) {

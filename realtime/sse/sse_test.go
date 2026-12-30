@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/realtime/sse"
+	"github.com/plurano/golusoris/realtime/sse"
 )
 
 func newHub() *sse.Hub {

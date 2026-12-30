@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/golusoris/golusoris/k8s/client"
+	"github.com/plurano/golusoris/k8s/client"
 )
 
 const sampleKubeconfig = `apiVersion: v1

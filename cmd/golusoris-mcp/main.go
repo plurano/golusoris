@@ -36,8 +36,8 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 
-	"github.com/golusoris/golusoris/core/clikit"
-	"github.com/golusoris/golusoris/core/mcp"
+	"github.com/plurano/golusoris/core/clikit"
+	"github.com/plurano/golusoris/core/mcp"
 )
 
 const serverName = "golusoris-mcp"

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	oureBPF "github.com/golusoris/golusoris/ebpf"
+	oureBPF "github.com/plurano/golusoris/ebpf"
 )
 
 func TestBytesProvider(t *testing.T) {

@@ -15,8 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/golusoris/golusoris/notify"
-	"github.com/golusoris/golusoris/notify/mailgun"
+	"github.com/plurano/golusoris/notify"
+	"github.com/plurano/golusoris/notify/mailgun"
 )
 
 func TestSender_Send(t *testing.T) {
