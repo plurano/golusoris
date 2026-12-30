@@ -7,14 +7,19 @@
 set -euo pipefail
 
 # Print one line per stage: base image, then its pinned packages.
+# Allow-list reader: a line outside the forms below stops the check, so no stage is skipped in silence.
 stage_packages() {
-	awk '
+	LC_ALL=C awk '
 		function reject(message) {
 			print FILENAME ":" FNR ": " message > "/dev/stderr"
 			failed = 1
 			exit 1
 		}
+		tolower($0) ~ /^[[:space:]]*#[[:space:]]*(escape|syntax)[[:space:]]*=/ { reject("unsupported parser directive") }
 		/^[[:space:]]*(#|$)/ { next }
+		/[^\t -~]/ { reject("unsupported character") }
+		/<</ { reject("unsupported heredoc") }
+		/[^[:space:]]\\[[:space:]]*$/ { reject("line continuation attached to a word") }
 		!reading && !continued && /^RUN apk add / {
 			if (image == "") reject("apk before FROM")
 			sub(/^RUN apk add /, "")
@@ -34,14 +39,14 @@ stage_packages() {
 			next
 		}
 		/(^|[^[:alnum:]_])apk([^[:alnum:]_]|$)/ { reject("unsupported apk instruction") }
-		!continued && tolower($0) ~ /^[[:space:]]*from([[:space:]]|$)/ && !/^FROM +[^[:space:]-]/ {
-			reject("unsupported FROM instruction")
-		}
-		!continued && /^FROM / {
+		!continued && tolower($0) ~ /^[[:space:]]*from([[:space:]]|$)/ {
+			if (!/^FROM +[[:alnum:]][[:alnum:]_.\/:@-]*( +AS +[[:alnum:]_.-]+)? *$/) reject("unsupported FROM instruction")
 			if (image != "") print image packages
 			image = $2
 			packages = ""
+			next
 		}
+		!continued && !/^(ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|LABEL|RUN|USER|WORKDIR) / { reject("unsupported instruction") }
 		{ continued = /\\[[:space:]]*$/ }
 		END {
 			if (failed) exit 1

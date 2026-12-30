@@ -14,6 +14,7 @@ cat >"$work/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 printf -v args ' %q' "$@"
 printf '%s\n' "${args# }" >>"$STUB_LOG"
+cat >/dev/null # docker run reads stdin: the next stage must not be lost to it
 [[ "$*" != *withdrawn=* ]]
 STUB
 chmod +x "$work/bin/docker"
@@ -112,6 +113,21 @@ reject "tab after FROM" $'FROM\tbase:2\nRUN apk add missed=1' 'unsupported FROM'
 reject "indented FROM" $' FROM base:2\nRUN apk add missed=1' 'unsupported FROM'
 reject "flag before the image" $'FROM --platform=linux/arm64 base:2\nRUN apk add missed=1' 'unsupported FROM'
 reject "FROM without image" 'FROM ' 'unsupported FROM'
+reject "image from a variable" "FROM \${BASE}" 'unsupported FROM'
+reject "continued FROM" $'FROM \\\n    base:2\nRUN apk add missed=1' 'unsupported FROM'
+reject "FROM with an attached backslash" $'FROM\\\n base:2\nRUN apk add missed=1' 'line continuation attached'
+reject "split FROM" $'FR\\\nOM base:2\nRUN apk add missed=1' 'line continuation attached'
+reject "split apk" $'RUN ap\\\nk add missed=1' 'line continuation attached'
+reject "double backslash" $'RUN echo x\\\\\nFROM base:2\nRUN apk add missed=1' 'line continuation attached'
+reject "joined packages" $'RUN apk add one=1\\\ntwo=2' 'line continuation attached'
+reject "escape directive" $'# Escape = `\nFROM base:2\nRUN apk add missed=1' 'unsupported parser directive'
+reject "syntax directive" '#syntax=example.test/frontend' 'unsupported parser directive'
+reject "heredoc" $'COPY <<EOF /x\nFROM base:9\nEOF\nRUN apk add missed=1' 'unsupported heredoc'
+reject "no-break space before FROM" $'\xc2\xa0FROM base:2\nRUN apk add missed=1' 'unsupported character'
+reject "carriage return" $'FROM base:2\r\nRUN apk add missed=1' 'unsupported character'
+reject "unknown instruction" 'ONBUILD RUN true' 'unsupported instruction'
+reject "indented instruction" ' RUN true' 'unsupported instruction'
+reject "version range" 'RUN apk add one<2' 'invalid apk entry: one<2'
 
 check "continued line that starts with FROM, spaces after a backslash" 0 1 <<T
 FROM base:1
@@ -125,8 +141,10 @@ diff -u - "$STUB_LOG" <<'T'
 run --rm --platform linux/amd64 --user 0 --entrypoint apk base:1 add --no-cache --simulate one=1 two=2
 T
 
-if bash "$here/media-template-packages.sh" linux/amd64 >"$work/out" 2>&1; then
-	printf 'media-template-packages_test: a missing argument was accepted\n' >&2
+status=0
+bash "$here/media-template-packages.sh" linux/amd64 >"$work/out" 2>&1 || status=$?
+if ((status != 2)); then
+	printf 'media-template-packages_test: a missing argument gave exit %s, want 2\n' "$status" >&2
 	exit 1
 fi
 grep -Fq 'usage: media-template-packages.sh' "$work/out"
