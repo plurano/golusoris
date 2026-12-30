@@ -251,6 +251,18 @@ linters:
         linters:
           - forbidigo   # godoc examples must use fmt.Println for output comment
       # praetor:generated-exceptions begin (praetorctl linters exceptions; never edit by hand)
+      # category D, entered 2026-11-30, expires 2027-03-30, #1619
+      - path: ^db/migrate/internal/pgx5atomic/atomic\.go$
+        linters:
+          - goheader
+      # category D, entered 2026-11-30, expires 2027-03-30, #1619
+      - path: ^db/migrate/internal/pgx5atomic/atomic_test\.go$
+        linters:
+          - goheader
+      # category D, entered 2026-11-30, expires 2027-03-30, #1619
+      - path: ^db/migrate/internal/pgx5atomic/pgx\.go$
+        linters:
+          - goheader
       # praetor:generated-exceptions end
       - path: testutil/
         linters:
