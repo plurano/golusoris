@@ -17,15 +17,21 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
-PACT_GO_VERSION = "2.8.0"
-FFI_VERSION = "0.5.8"
+from download_retry import (
+    DOWNLOAD_ATTEMPTS,
+    is_transient_download_error,
+    require_complete_body,
+    retry_download,
+)
+
+PACT_GO_VERSION = "2.9.2"
+FFI_VERSION = "0.5.12"
 RELEASE_BASE = (
     "https://github.com/pact-foundation/pact-reference/releases/download/"
     f"libpact_ffi-v{FFI_VERSION}"
@@ -33,8 +39,6 @@ RELEASE_BASE = (
 MAX_ARCHIVE_BYTES = 16 << 20
 MAX_LIBRARY_BYTES = 64 << 20
 CHUNK_BYTES = 64 << 10
-DOWNLOAD_ATTEMPTS = 3
-RETRY_DELAYS = (2.0, 4.0)
 SLEEP: Callable[[float], None] = time.sleep
 
 
@@ -55,36 +59,36 @@ class Asset:
     library: str
 
 
-# Digests are GitHub release-asset SHA-256 values for libpact_ffi-v0.5.8.
+# Digests are GitHub release-asset SHA-256 values for libpact_ffi-v0.5.12.
 ASSETS = {
     ("Linux", "x86_64"): Asset(
         "libpact_ffi-linux-x86_64.so.gz",
-        "2e4e234bac79be7d934df7111f72d98c289c66e56ceda6ef568145ff73af20f4",
+        "b2a985ae39646fb103a2592862e6d86291a28de6b1e109bd6a77bd8032cf3336",
         "libpact_ffi.so",
     ),
     ("Linux", "aarch64"): Asset(
         "libpact_ffi-linux-aarch64.so.gz",
-        "d5a9516d5e2937ae04e436b4e8ad61a8ebceb780359d79670c7e50b8501476d3",
+        "338fe4bbde955ec066e9e61306a6dd437ddd900bd3c258c3c9432e85e49d809e",
         "libpact_ffi.so",
     ),
     ("Darwin", "x86_64"): Asset(
         "libpact_ffi-macos-x86_64.dylib.gz",
-        "72a1bab279738a63931db0c13f3fcdf806c5fa17590a611c34330c3f881f6fd4",
+        "e5bab65b627a9820ef0b711482cbf4d37ca1e14dd1e880f7a277d401b1a22353",
         "libpact_ffi.dylib",
     ),
     ("Darwin", "aarch64"): Asset(
         "libpact_ffi-macos-aarch64.dylib.gz",
-        "56eff246b0a72493d514dcc8a0d9ed9b8faf2745800dcf0689f5816a4206b472",
+        "02b0f11b1462067246a71e86ed1f659ff81a7981c0b0bb52662d54230d6424f1",
         "libpact_ffi.dylib",
     ),
     ("Windows", "x86_64"): Asset(
         "pact_ffi-windows-x86_64.dll.gz",
-        "ed5d6614a18645d7b1a7244f16c50033f1555b0150a7bf25548adf1175af0094",
+        "bf21f3ec5ce6fd267c84c6a3f3cff2842cc2f16f67591c5ac953597a3ecd2202",
         "pact_ffi.dll",
     ),
     ("Windows", "aarch64"): Asset(
         "pact_ffi-windows-aarch64.dll.gz",
-        "d3c11914d5eba5c9b78ea94aa681413fe517ec14c3eafe577aa818bff3e0a265",
+        "e2a71645092c69843aa3641b0d26be4c85fecbe3ddf5bba36f51b3bcd2e52858",
         "pact_ffi.dll",
     ),
 }
@@ -132,14 +136,14 @@ def verify_pact_go_pin(module: Path) -> None:
         )
 
 
-def copy_bounded(source: BinaryIO, target: BinaryIO, limit: int, label: str) -> None:
-    """Copy through a scalar byte and iteration bound."""
+def copy_bounded(source: BinaryIO, target: BinaryIO, limit: int, label: str) -> int:
+    """Copy through a scalar byte and iteration bound and return bytes copied."""
     total = 0
     chunks = (limit // CHUNK_BYTES) + 2
     for _ in range(chunks):
         chunk = source.read(CHUNK_BYTES)
         if not chunk:
-            return
+            return total
         total += len(chunk)
         if total > limit:
             raise InstallError(f"Pact FFI {label} exceeds {limit} bytes")
@@ -163,17 +167,6 @@ def archive_digest(archive: Path) -> str:
     raise InstallError("Pact FFI archive exceeded bounded hash iterations")
 
 
-def is_transient_download_error(error: BaseException) -> bool:
-    """Allow-list transient network errors eligible for download retry."""
-    if isinstance(error, urllib.error.HTTPError):
-        return error.code == 408 or error.code == 429 or error.code >= 500
-    if isinstance(error, urllib.error.URLError):
-        return True
-    return isinstance(
-        error, (TimeoutError, ConnectionError, http.client.HTTPException)
-    )
-
-
 def download_attempt(asset: Asset, directory: Path) -> Path:
     """Execute one bounded download attempt and verify the asset digest."""
     temporary = tempfile.NamedTemporaryFile(
@@ -186,14 +179,17 @@ def download_attempt(asset: Asset, directory: Path) -> Path:
         url = f"{RELEASE_BASE}/{asset.filename}"
         with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed HTTPS release origin and locked asset names.  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- RELEASE_BASE is a fixed HTTPS origin and asset names come from the lock
             with temporary:
-                copy_bounded(response, temporary, MAX_ARCHIVE_BYTES, "archive")
+                received = copy_bounded(
+                    response, temporary, MAX_ARCHIVE_BYTES, "archive"
+                )
+            require_complete_body(response.headers.get("Content-Length"), received)
         actual = archive_digest(archive)
         if actual != asset.sha256:
             raise InstallError(
                 f"Pact FFI digest mismatch: expected {asset.sha256}, got {actual}"
             )
         complete = True
-    except (InstallError, OSError, http.client.HTTPException) as error:
+    except (InstallError, OSError, ValueError, http.client.HTTPException) as error:
         failure = error
     except BaseException:
         cleanup_temporary(temporary, archive, remove=True)
@@ -206,23 +202,18 @@ def download_attempt(asset: Asset, directory: Path) -> Path:
 def download_archive(asset: Asset, directory: Path) -> Path:
     """Download one bounded archive with bounded retries for transient failures."""
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    last_error: Exception | None = None
-    for attempt in range(DOWNLOAD_ATTEMPTS):
-        try:
-            return download_attempt(asset, directory)
-        except (OSError, http.client.HTTPException) as error:
-            if not is_transient_download_error(error):
-                raise InstallError(f"Pact FFI download failed: {error}") from error
-            last_error = error
-            if attempt + 1 < DOWNLOAD_ATTEMPTS:
-                delay = RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
-                sys.stderr.write(
-                    f"pact-ffi: download attempt {attempt + 1}/{DOWNLOAD_ATTEMPTS} failed: {error}; retrying in {delay:g}s\n"
-                )
-                SLEEP(delay)
-    raise InstallError(
-        f"Pact FFI download failed after {DOWNLOAD_ATTEMPTS} attempts: {last_error}"
-    )
+    try:
+        return retry_download(
+            lambda: download_attempt(asset, directory),
+            "pact-ffi",
+            SLEEP,
+        )
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        if is_transient_download_error(error):
+            raise InstallError(
+                f"Pact FFI download failed after {DOWNLOAD_ATTEMPTS} attempts: {error}"
+            ) from error
+        raise InstallError(f"Pact FFI download failed: {error}") from error
 
 
 def extract_archive(

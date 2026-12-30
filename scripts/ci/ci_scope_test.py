@@ -22,6 +22,7 @@ CI_SCOPE_SCRIPT = REPO_ROOT / "scripts" / "ci" / "ci_scope.py"
 # WHY: Path insert allows importing ci_scope directly when tests run outside scripts/ci.
 sys.path.insert(0, str(CI_SCOPE_SCRIPT.parent))
 import ci_scope  # noqa: E402 - path insert required before importing script module.
+import repo_git  # noqa: E402 - path insert required before importing script module.
 
 SCOPE_RUN_TIMEOUT_SECONDS = ci_scope.COMMAND_TIMEOUT_SECONDS + 60
 
@@ -30,6 +31,8 @@ class CiScopeTest(unittest.TestCase):
     """Test suite covering positive, negative, and boundary cases for ci_scope.py."""
 
     def setUp(self) -> None:
+        # WHY: in-process ci_scope calls run git with os.environ; hook-exported GIT_* must not reach them.
+        self.enterContext(mock.patch.dict(os.environ, repo_git.fixture_environ(), clear=True))
         self.test_dir = tempfile.mkdtemp(prefix="golusoris-ci-scope-test-")
         self.repo = Path(self.test_dir)
 
@@ -80,12 +83,13 @@ class CiScopeTest(unittest.TestCase):
         shutil.rmtree(self.test_dir, ignore_errors=True)
 
     def _git(self, *args: str) -> str:
-        proc = subprocess.run(  # noqa: S603 - fixed git command in test repository.
+        proc = subprocess.run(  # noqa: S603 - fixed git command in test repository. # nosec B603 B607
             ["git", "-C", str(self.repo), *args],  # noqa: S607 - git executable on runner PATH.
             capture_output=True,
             text=True,
             check=True,
             timeout=30,
+            env=repo_git.fixture_environ(),
         )
         return proc.stdout
 
@@ -94,13 +98,13 @@ class CiScopeTest(unittest.TestCase):
         *args: str,
         base: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        env = os.environ.copy()
+        env = repo_git.fixture_environ()
         if base is not None:
             env["CI_SCOPE_BASE"] = base
         else:
             env.pop("CI_SCOPE_BASE", None)
 
-        return subprocess.run(  # noqa: S603 - fixed interpreter and repository script.
+        return subprocess.run(  # noqa: S603 - fixed interpreter and repository script. # nosec B603
             [sys.executable, str(CI_SCOPE_SCRIPT), *args],
             cwd=self.repo,
             env=env,
@@ -111,16 +115,31 @@ class CiScopeTest(unittest.TestCase):
             timeout=SCOPE_RUN_TIMEOUT_SECONDS,
         )
 
+    def test_decoy_git_environment_preserves_fixture_and_index(self) -> None:
+        """Hook variables cannot redirect fixture git commands or scope selection."""
+        baseline = self._git("ls-files")
+        scope = self._run_scope("modules", base=self.base_sha)
+        with repo_git.decoy_environ():
+            self._git("add", "main.go")
+            self.assertEqual(self._git("ls-files"), baseline)
+            result = self._run_scope("modules", base=self.base_sha)
+            self.assertEqual(result.returncode, scope.returncode, result.stderr)
+            self.assertEqual(result.stdout, scope.stdout)
+
+    def _selected_modules(self, changed: int) -> list[str]:
+        """Run the diff-aware modules scope over `changed` files and return its module list."""
+        proc = self._run_scope("modules", base=self.base_sha)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn(f"ci-scope: diff-aware, {changed} changed files vs", proc.stderr)
+        return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
     def test_positive_one_file_in_nested_module_selects_that_module_only(self) -> None:
         """Touching one file in nested module selects only that module."""
         (self.repo / "k8s" / "nri" / "new.go").write_text("package nri\n", encoding="utf-8")
         self._git("add", ".")
         self._git("commit", "-m", "touch k8s/nri")
 
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 1 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(1)
         self.assertEqual(lines, ["k8s/nri"])
 
     def test_positive_core_file_selects_dependents(self) -> None:
@@ -128,10 +147,7 @@ class CiScopeTest(unittest.TestCase):
         (self.repo / "core" / "core.go").write_text("package core\n// modified\n", encoding="utf-8")
         self._git("commit", "-am", "touch core")
 
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 1 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(1)
 
         # core changed -> selects core
         self.assertIn("core", lines)
@@ -228,10 +244,7 @@ class CiScopeTest(unittest.TestCase):
 
     def test_boundary_empty_diff_returns_empty_and_count_zero(self) -> None:
         """Zero changed files yields count 0 and empty module list."""
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 0 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(0)
         self.assertEqual(lines, [])
 
     def test_boundary_root_file_selects_root(self) -> None:
@@ -239,10 +252,7 @@ class CiScopeTest(unittest.TestCase):
         (self.repo / "main.go").write_text("package main\n// update\n", encoding="utf-8")
         self._git("commit", "-am", "update main.go")
 
-        proc = self._run_scope("modules", base=self.base_sha)
-        self.assertEqual(proc.returncode, 0)
-        self.assertIn("ci-scope: diff-aware, 1 changed files vs", proc.stderr)
-        lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+        lines = self._selected_modules(1)
         self.assertIn(".", lines)
         self.assertNotIn("k8s/nri", lines)
 
@@ -297,6 +307,23 @@ class CiScopeTest(unittest.TestCase):
         self.assertEqual(decision, "skip")
         self.assertIn("skip-safe", reason)
 
+    def test_negative_inherited_hook_git_dir_cannot_redirect_in_process_gate(self) -> None:
+        """A suite started under hook GIT_* variables still runs the in-process gate on its fixture."""
+        with repo_git.decoy_environ():
+            proc = subprocess.run(  # noqa: S603 - fixed interpreter and this test file. # nosec B603
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve()),
+                    "CiScopeTest.test_negative_gate_unaffected_by_malformed_go_mod",
+                ],
+                env=dict(os.environ),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=SCOPE_RUN_TIMEOUT_SECONDS,
+            )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
     def test_negative_malformed_go_mod_selects_all_modules(self) -> None:
         """A broken replace cannot silently remove reverse dependency edges."""
         self._write("go.mod", "module example.com/root\nreplace example.com/core =>\n")
@@ -312,6 +339,32 @@ class CiScopeTest(unittest.TestCase):
         )
         self.assertIn("ci-scope: full", proc.stderr)
         self.assertIn("go.mod", proc.stderr)
+
+    def test_portability_queue_base_is_only_used_for_the_gate(self) -> None:
+        """A mixed group must still build all modules on every platform."""
+        path = REPO_ROOT / ".github/workflows/portability.yml"
+        workflow = path.read_text(encoding="utf-8")
+        gate, build = workflow.split(
+            "- name: Build, vet, and short-test every Go module"
+        )
+        pr = "github.event_name == 'pull_request' && github.event.pull_request.base.sha"
+        queue = "github.event_name == 'merge_group' && github.event.merge_group.head_sha == github.sha"
+        expected = pr + " || " + queue + " && github.event.merge_group.base_sha"
+        pattern = r"(?m)^ +CI_SCOPE_BASE: \$\{\{ (.+) \|\| '' \}\}$"
+        self.assertEqual(re.findall(pattern, gate), [expected])
+        self.assertEqual(re.findall(pattern, build), [pr])
+
+    def test_queue_gate_includes_changes_before_the_last_commit(self) -> None:
+        """A documentation commit cannot hide a code change earlier in the group."""
+        self._write("core/core.go", "package core\n// changed\n")
+        self._git("add", ".")
+        self._git("commit", "-m", "change code")
+        last = self._git("rev-parse", "HEAD").strip()
+        self._write("docs/guide.md")
+        self._git("add", ".")
+        self._git("commit", "-m", "change docs")
+        self.assertEqual(self._run_scope("gate", base=last).stdout.strip(), "skip")
+        self.assertEqual(self._gate()[0], "run")
 
     def test_negative_gate_go_file_runs(self) -> None:
         """One Go file next to docs runs the gated jobs."""
@@ -376,11 +429,12 @@ class SkipSafeEmbedTest(unittest.TestCase):
         import ci_scope
 
         directive = re.compile(r"^//go:embed\s+(.+)$", re.MULTILINE)
-        listed = subprocess.run(  # noqa: S603 - fixed git command in this repository.
+        listed = subprocess.run(  # noqa: S603 - fixed git command in this repository. # nosec B603 B607
             ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", "*.go"],  # noqa: S607 - git on PATH.
             capture_output=True,
             check=True,
             timeout=60,
+            env=repo_git.fixture_environ(),
         ).stdout.decode()
         embedded: list[str] = []
         for rel in filter(None, listed.split("\0")):

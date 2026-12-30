@@ -237,6 +237,7 @@ func TestQBittorrent_GetNotFound(t *testing.T) {
 	}
 }
 
+// TestMapQBittorrentState pins the shared state behind each qBittorrent state name.
 func TestMapQBittorrentState(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -253,6 +254,7 @@ func TestMapQBittorrentState(t *testing.T) {
 		{"stalledUP", StateSeeding},
 		{"downloading", StateDownloading},
 		{"metaDL", StateDownloading},
+		{"forcedMetaDL", StateDownloading},
 		{"moving", StateUnknown},
 	}
 	for _, tc := range cases {

@@ -143,7 +143,7 @@ neg_inline="$suite_root/inline-block.yml"
 python3 - "$repo_root/.github/workflows/ci.yml" "$neg_inline" <<'PY'
 import sys
 text = open(sys.argv[1], encoding="utf-8").read()
-marker = "uses: golusoris/golusoris/.github/actions/stop-on-draft@"
+marker = "uses: plurano/golusoris/.github/actions/stop-on-draft@"
 block = "env:\n          TITLE: Gate not run on a draft\n        " + marker
 open(sys.argv[2], "w", encoding="utf-8").write(text.replace(marker, block, 1))
 PY
@@ -163,15 +163,17 @@ expect_failure 'pinned to a full 40-character SHA' check_stop_on_draft_usage "$n
 python3 -B "$repo_root/scripts/ci/stop_on_draft_jobs_test.py"
 
 # Negative case 7: one job drops the step; the other calls in ci.yml must not mask it.
-neg_job_missing="$suite_root/job-missing.yml"
-python3 - "$repo_root/.github/workflows/ci.yml" "$neg_job_missing" <<'PY'
+# policy-tests-expanded.sh runs this file on workflows that have no alias to drop.
+if [[ "${WORKFLOWS_EXPANDED:-}" != 1 ]]; then
+	neg_job_missing="$suite_root/job-missing.yml"
+	python3 - "$repo_root/.github/workflows/ci.yml" "$neg_job_missing" <<'PY'
 import sys
 lines = open(sys.argv[1], encoding="utf-8").read().splitlines(keepends=True)
-first = next(i for i, line in enumerate(lines) if "/stop-on-draft@" in line)
-del lines[first - 1 : first + 1]
+del lines[lines.index("      - *stop-on-draft\n")]
 open(sys.argv[2], "w", encoding="utf-8").writelines(lines)
 PY
-expect_failure 'must run the stop-on-draft action as its first step' check_stop_on_draft_usage "$neg_job_missing"
+	expect_failure 'must run the stop-on-draft action as its first step' check_stop_on_draft_usage "$neg_job_missing"
+fi
 
 # Negative case 8: the step runs after checkout.
 neg_after_checkout="$suite_root/after-checkout.yml"
@@ -184,7 +186,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Stop on a draft pull request
-        uses: golusoris/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553
+        uses: plurano/golusoris/.github/actions/stop-on-draft@e601567f4e1acb72525f361f80dac6d89cbad553
 YAML
 expect_failure 'job build must run the stop-on-draft action as its first step' \
 	check_stop_on_draft_usage "$neg_after_checkout"

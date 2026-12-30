@@ -1,0 +1,7 @@
+# Depth evidence for core/v0.14.0: one row per user-visible first-parent commit.
+# base: core/v0.13.0
+# Proof against untagged main 92a2f98b; module target core v0.13.1-0.20261226054225-92a2f98b3c06 from proxy.golang.org; go1.27.5.
+# CI rows: run 51908819916 on main 92a2f98b (the module race job tests root and core).
+f85ecd6	1728	go test -race -count=1 -v -run '^TestE2E_(YAMLv4|RetryHooks)$' . (e2e-core consumer module, core from the proxy)	PASS
+3e9b8f2	1691	CI run 51908819916 on main: Test (race + coverage) (module), core: test	PASS
+92a2f98	1746	go test -race -count=1 -v -run '^TestE2E_(YAMLv4|RetryHooks)$' . (e2e-core consumer module, core from the proxy)	PASS

@@ -49,6 +49,7 @@ import (
 
 	"github.com/golusoris/golusoris/core/clock"
 	"github.com/golusoris/golusoris/core/config"
+	"github.com/golusoris/golusoris/core/retry"
 	"github.com/golusoris/golusoris/core/validate"
 )
 
@@ -169,11 +170,18 @@ func validateOptions(opts Options) error {
 	if err := validatePoolOptions(opts.Pool); err != nil {
 		return err
 	}
-	if opts.ConnectTimeout <= 0 {
-		return errors.New("db/pgx: connect timeout must be positive")
+	if err := validateConnectOptions(opts); err != nil {
+		return err
 	}
 	if opts.Tracing.Slow < 0 {
 		return errors.New("db/pgx: slow-query threshold must not be negative")
+	}
+	return nil
+}
+
+func validateConnectOptions(opts Options) error {
+	if opts.ConnectTimeout <= 0 {
+		return errors.New("db/pgx: connect timeout must be positive")
 	}
 	return validateRetryOptions(opts.Retry)
 }
@@ -296,40 +304,88 @@ func connectWithRetry(
 	logger *slog.Logger,
 	clk clock.Clock,
 ) (*pgxpool.Pool, error) {
-	delay := opts.Retry.Initial
-	var lastErr error
-	for attempt := 1; attempt <= opts.Retry.Attempts; attempt++ {
-		attemptCtx, cancel := context.WithTimeout(ctx, opts.ConnectTimeout)
-		pool, err := pgxpool.NewWithConfig(attemptCtx, cfg)
-		if err == nil {
-			err = pool.Ping(attemptCtx)
-			if err == nil {
-				cancel()
-				logger.InfoContext(ctx, "db/pgx: connected", slog.Int("attempt", attempt))
-				return pool, nil
-			}
-			pool.Close()
+	var pool *pgxpool.Pool
+	err := Retry(ctx, opts, logger, clk, func(attemptCtx context.Context) error {
+		candidate, err := pgxpool.NewWithConfig(attemptCtx, cfg)
+		if err != nil {
+			return err //nolint:wrapcheck // WHY: Retry wraps failures once, preserving pool logs and errors.
 		}
-		cancel()
-		lastErr = err
-		if attempt == opts.Retry.Attempts {
-			break
+		if err = candidate.Ping(attemptCtx); err != nil {
+			candidate.Close()
+			return err //nolint:wrapcheck // WHY: Retry wraps failures once, preserving pool logs and errors.
 		}
-		logger.WarnContext(
-			ctx, "db/pgx: connect failed, will retry",
-			slog.Int("attempt", attempt),
-			slog.Int("max_attempts", opts.Retry.Attempts),
-			slog.Duration("next_delay", delay),
-			slog.String("error", err.Error()),
-		)
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("db/pgx: connect canceled: %w", ctx.Err())
-		case <-clk.After(delay):
-		}
-		delay = nextRetryDelay(delay, opts.Retry.Max)
+		pool = candidate
+		return nil
+	})
+	return pool, err
+}
+
+// Retry runs connect under the pool's start-up retry policy, for connections
+// opened outside the pool, such as the migrator's. It defaults options, runs
+// opts.Retry.Attempts tries with opts.ConnectTimeout per try and backoff on clk,
+// and bounds the whole run by the connect budget.
+func Retry(ctx context.Context, opts Options, logger *slog.Logger, clk clock.Clock, connect func(context.Context) error) error {
+	opts = opts.withDefaults()
+	if err := validateRetryInputs(opts, logger, clk, connect); err != nil {
+		return err
 	}
-	return nil, fmt.Errorf("db/pgx: connect failed after %d attempts: %w", opts.Retry.Attempts, lastErr)
+	ctx, cancel := context.WithTimeout(ctx, opts.connectBudget())
+	defer cancel()
+	var lastErr error
+	attempts := 0
+	attempt := func(runCtx context.Context) error {
+		attempts++
+		attemptCtx, attemptCancel := context.WithTimeout(runCtx, opts.ConnectTimeout)
+		defer attemptCancel()
+		lastErr = connect(attemptCtx)
+		return lastErr
+	}
+	err := retry.Do(ctx, attempt, retryPolicy(ctx, opts.Retry, logger), clk)
+	switch {
+	case err == nil:
+		logger.InfoContext(ctx, "db/pgx: connected", slog.Int("attempt", attempts))
+		return nil
+	case attempts == opts.Retry.Attempts: // connect itself can wrap retry.ErrExhausted.
+		return fmt.Errorf("db/pgx: connect failed after %d attempts: %w", opts.Retry.Attempts, lastErr)
+	case ctx.Err() != nil:
+		return fmt.Errorf("db/pgx: connect canceled: %w", ctx.Err())
+	}
+	return fmt.Errorf("db/pgx: connect retry: %w", err)
+}
+
+// retryPolicy doubles the delay up to Max without jitter and logs each retry.
+func retryPolicy(ctx context.Context, opts RetryOptions, logger *slog.Logger) retry.Policy {
+	return retry.Policy{
+		Initial:     opts.Initial,
+		Max:         opts.Max,
+		Multiplier:  2,
+		MaxAttempts: opts.Attempts,
+		OnRetry: func(attempt int, err error, delay time.Duration) {
+			logger.WarnContext(
+				ctx, "db/pgx: connect failed, will retry",
+				slog.Int("attempt", attempt),
+				slog.Int("max_attempts", opts.Attempts),
+				slog.Duration("next_delay", delay),
+				slog.String("error", err.Error()),
+			)
+		},
+	}
+}
+
+func validateRetryInputs(opts Options, logger *slog.Logger, clk clock.Clock, connect func(context.Context) error) error {
+	if err := validateConnectOptions(opts); err != nil {
+		return err
+	}
+	if logger == nil {
+		return errors.New("db/pgx: nil logger")
+	}
+	if validate.IsNil(clk) {
+		return errors.New("db/pgx: nil clock")
+	}
+	if connect == nil {
+		return errors.New("db/pgx: nil connect")
+	}
+	return nil
 }
 
 // connectBudget bounds the whole start-up connect: every attempt's timeout
@@ -341,13 +397,6 @@ func (o Options) connectBudget() time.Duration {
 		return time.Duration(math.MaxInt64)
 	}
 	return time.Duration(o.Retry.Attempts) * perAttempt
-}
-
-func nextRetryDelay(delay, maximum time.Duration) time.Duration {
-	if delay >= maximum || delay > maximum/2 {
-		return maximum
-	}
-	return delay * 2
 }
 
 // Module provides a [*pgxpool.Pool] built from config.Config["db"], with

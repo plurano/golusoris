@@ -15,14 +15,14 @@
 # image. Example:
 #   jobs:
 #     verify:
-#       uses: golusoris/golusoris/.github/workflows/verify-provenance.yml@<full-framework-commit-sha>
+#       uses: plurano/golusoris/.github/workflows/verify-provenance.yml@<full-framework-commit-sha>
 #       with:
 #         image: ghcr.io/myorg/myapp
 #         digest: sha256:abcd...            # the exact pushed digest
 #         repository: myorg/myapp           # repo whose OIDC identity signed it
 #         source-ref: refs/tags/v1.2.3
 #         source-digest: 012345...            # exact source commit SHA
-#         signer-workflow: golusoris/golusoris/.github/workflows/release-go.yml
+#         signer-workflow: plurano/golusoris/.github/workflows/release-go.yml
 #         signer-digest: fedcba...            # release-go workflow commit SHA
 name: verify-provenance (reusable)
 
@@ -102,12 +102,12 @@ jobs:
           IMAGE: ${{ inputs.image }}
           REPO: ${{ inputs.repository }}
           REGISTRY: ${{ inputs.registry }}
-          SIGNER_DIGEST: ${{ inputs.signer-digest }}
-          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
-          SOURCE_DIGEST: ${{ inputs.source-digest }}
-          SOURCE_REF: ${{ inputs.source-ref }}
-          VERIFY_PROVENANCE: ${{ inputs.verify-attestation }}
-          VERIFY_SBOM: ${{ inputs.verify-sbom }}
+          SIGNER_DIGEST: &signer-digest ${{ inputs.signer-digest }}
+          SIGNER_WORKFLOW: &signer-workflow ${{ inputs.signer-workflow }}
+          SOURCE_DIGEST: &source-digest ${{ inputs.source-digest }}
+          SOURCE_REF: &source-ref ${{ inputs.source-ref }}
+          VERIFY_PROVENANCE: &verify-attestation ${{ inputs.verify-attestation }}
+          VERIFY_SBOM: &verify-sbom ${{ inputs.verify-sbom }}
           VERIFY_SIGNATURE: ${{ inputs.verify-signature }}
         run: |
           set -euo pipefail
@@ -139,7 +139,7 @@ jobs:
 
       - name: Log in to registry
         if: ${{ inputs.registry != '' }}
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ${{ inputs.registry }}
           username: ${{ github.actor }}
@@ -147,7 +147,7 @@ jobs:
 
       - name: Install pinned cosign
         if: ${{ inputs.verify-signature }}
-        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v${{ env.COSIGN_VERSION }}
 
@@ -166,10 +166,10 @@ jobs:
           DIGEST: ${{ inputs.digest }}
           REPO: ${{ inputs.repository }}
           OIDC_ISSUER: ${{ inputs.oidc-issuer }}
-          SIGNER_DIGEST: ${{ inputs.signer-digest }}
-          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
-          SOURCE_DIGEST: ${{ inputs.source-digest }}
-          SOURCE_REF: ${{ inputs.source-ref }}
+          SIGNER_DIGEST: *signer-digest
+          SIGNER_WORKFLOW: *signer-workflow
+          SOURCE_DIGEST: *source-digest
+          SOURCE_REF: *source-ref
         run: |
           set -euo pipefail
           cosign verify \
@@ -187,12 +187,12 @@ jobs:
           IMAGE: ${{ inputs.image }}
           DIGEST: ${{ inputs.digest }}
           REPO: ${{ inputs.repository }}
-          SIGNER_DIGEST: ${{ inputs.signer-digest }}
-          SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
-          SOURCE_DIGEST: ${{ inputs.source-digest }}
-          SOURCE_REF: ${{ inputs.source-ref }}
-          VERIFY_PROVENANCE: ${{ inputs.verify-attestation }}
-          VERIFY_SBOM: ${{ inputs.verify-sbom }}
+          SIGNER_DIGEST: *signer-digest
+          SIGNER_WORKFLOW: *signer-workflow
+          SOURCE_DIGEST: *source-digest
+          SOURCE_REF: *source-ref
+          VERIFY_PROVENANCE: *verify-attestation
+          VERIFY_SBOM: *verify-sbom
         run: |
           set -euo pipefail
           verify_predicate() {

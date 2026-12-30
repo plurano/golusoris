@@ -4,82 +4,56 @@ SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 SPDX-License-Identifier: CC-BY-SA-4.0
 -->
 <!-- markdownlint-disable MD013 MD023 MD033 MD036 MD041 -->
-<!-- Centred header uses inline HTML, banner image, indented headings, and wide badge lines. -->
-<div align="center">
 
-  <img src="docs/assets/golusoris-readme-banner.svg" alt="golusoris — composable Go framework built on Uber Fx" height="120" />
+# golusoris
 
-  <!-- README-STANDARD badge block: one group, fixed order -->
-  <!-- 1 release/version -->
-  [![Release](https://img.shields.io/static/v1?label=release&message=v0.21.0&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/golusoris/golusoris/releases) <!-- x-release-please-version -->
-  <!-- 2 CI/build -->
-  [![CI](https://github.com/golusoris/golusoris/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/golusoris/golusoris/actions/workflows/ci.yml)
-  [![Release Build](https://github.com/golusoris/golusoris/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/golusoris/golusoris/actions/workflows/release.yml)
-  [![Platform Neutrality](https://github.com/golusoris/golusoris/actions/workflows/portability.yml/badge.svg?branch=main&event=push)](https://github.com/golusoris/golusoris/actions/workflows/portability.yml)
-  [![Docs](https://github.com/golusoris/golusoris/actions/workflows/docs.yml/badge.svg?branch=main&event=push)](https://github.com/golusoris/golusoris/actions/workflows/docs.yml)
-  [![SBOM](https://github.com/golusoris/golusoris/actions/workflows/sbom.yml/badge.svg?event=push)](https://github.com/golusoris/golusoris/actions/workflows/sbom.yml)
-  <!-- 3 security/scorecard -->
-  [![Security](https://github.com/golusoris/golusoris/actions/workflows/security-scan.yml/badge.svg?branch=main&event=push)](https://github.com/golusoris/golusoris/actions/workflows/security-scan.yml)
-  [![CodeQL](https://github.com/golusoris/golusoris/actions/workflows/github-code-scanning/codeql/badge.svg)](https://github.com/golusoris/golusoris/actions/workflows/github-code-scanning/codeql)
-  [![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/golusoris/golusoris?style=for-the-badge&label=OpenSSF&labelColor=111a35)](https://scorecard.dev/viewer/?uri=github.com/golusoris/golusoris)
-  [![Codacy](https://app.codacy.com/project/badge/Grade/f7f576f9fd1b48f586f00771ec041871)](https://app.codacy.com/gh/golusoris/golusoris/dashboard)
-  [![CodeRabbit](https://img.shields.io/badge/Reviews-CodeRabbit-8b5cf6?style=for-the-badge&logo=coderabbit&logoColor=white&labelColor=111a35)](https://coderabbit.ai)
-  <!-- 4 standards -->
-  [![HISS-21](https://img.shields.io/badge/Standards-HISS--21-06b6d4?style=for-the-badge&logo=nasa&labelColor=111a35)](AGENTS.md)
-  [![Power of 10](https://img.shields.io/badge/NASA_JPL-Power_of_10-3b82f6?style=for-the-badge&logo=nasa&labelColor=111a35)](docs/principles.md)
-  [![Conventional Commits](https://img.shields.io/badge/Commits-Conventional-8b5cf6?style=for-the-badge&logo=conventionalcommits&logoColor=white&labelColor=111a35)](CONTRIBUTING.md)
-  <!-- 5 licence -->
-  [![Code: EUPL-1.2](https://img.shields.io/badge/Code-EUPL--1.2-3b82f6?style=for-the-badge&labelColor=111a35)](LICENSING.md)
-  [![Docs: CC BY-SA 4.0](https://img.shields.io/badge/Docs-CC--BY--SA--4.0-3b82f6?style=for-the-badge&labelColor=111a35)](LICENSING.md)
-  [![REUSE](https://img.shields.io/badge/REUSE-compliant-3b82f6?style=for-the-badge&labelColor=111a35)](https://reuse.software/)
-  <!-- 6 support -->
-  [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-8b5cf6?style=for-the-badge&logo=githubsponsors&logoColor=white&labelColor=111a35)](https://github.com/sponsors/lusoris)
-  [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-8b5cf6?style=for-the-badge&logo=kofi&logoColor=white&labelColor=111a35)](https://ko-fi.com/lusoris)
+<img src="docs/assets/golusoris-readme-banner.svg" alt="golusoris — Go framework for production backends: pick the modules you need" height="120" />
 
-  **Composable Go framework — opt-in Uber Fx modules for production backends**
+golusoris is a Go framework for production backends: pick the modules you need for config, logging, database, HTTP, jobs and auth.
 
-  *High-integrity systems engineering · NASA/JPL Power of 10 · HISS-21 lattice*
+<!-- README-STANDARD badge block: one group, fixed order -->
+[![Release](https://img.shields.io/static/v1?label=release&message=v0.23.2&style=for-the-badge&color=3b82f6&labelColor=111a35)](https://github.com/plurano/golusoris/releases) <!-- x-release-please-version -->
+[![CI](https://github.com/plurano/golusoris/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/plurano/golusoris/actions/workflows/ci.yml)
+[![Code: EUPL-1.2](https://img.shields.io/badge/Code-EUPL--1.2-3b82f6?style=for-the-badge&labelColor=111a35)](LICENSING.md)
 
-</div>
+Most services need the same groundwork before they do anything useful: configuration, logging, a database pool, an HTTP server and health checks. golusoris provides these as [Uber Fx](https://github.com/uber-go/fx) modules, so you list what your service needs and spend your time on the rest. [SnatchArr](https://github.com/lusoris/SnatchArr)'s backend is built on it.
 
-A composable Go framework built around [`go.uber.org/fx`](https://github.com/uber-go/fx).
-Pick the modules your app needs — nothing else ships. Every module follows the same
-[principles](docs/principles.md): Power-of-10 coding rules, SEI CERT secure-coding,
-Google Go Style, RFC 9457 error bodies, OTel SemConv v1.26, and evidence-backed
-supply-chain controls.
+## Try it
 
-**[📖 Full documentation](https://golusoris.github.io/golusoris/)** · [Documentation source](docs/index.md)
+You need Git and Go 1.27.5 or newer. Clone the repository and start [`examples/hello`](examples/hello/main.go):
 
-The MkDocs site is built from [`docs/`](docs/index.md) by
-[`.github/workflows/docs.yml`](.github/workflows/docs.yml) on pushes to `main` that
-change `docs/`, `mkdocs.yml`, the build script, the tool pins or the workflow, and
-on manual dispatch.
+```sh
+git clone https://github.com/plurano/golusoris
+cd golusoris
+go run ./examples/hello
+```
 
----
+The line `[Fx] RUNNING` means the server is ready; press Ctrl+C to stop it. In a second terminal, run `curl http://localhost:8080/` to print `hello from golusoris`.
 
-## Why golusoris
+To use another port, set `APP_HTTP_ADDR` before starting the server:
 
-The full contract is in [docs/principles.md](docs/principles.md). Short form:
+```sh
+APP_HTTP_ADDR=:9090 go run ./examples/hello
+```
 
-| # | Rule |
-| --- | --- |
-| **Coding** | NASA/JPL Power of 10 adapted for Go — no `goto`, bounded loops, ≤60-line functions, every error checked, no unreviewed lint/gosec/reachable-vulnerability finding on merge |
-| **Security** | SEI CERT for Go — safe crypto, input validation at every boundary, no `unsafe` outside reviewed hot-paths |
-| **Style** | Google Go Style Guide (canonical) + Effective Go (secondary) |
-| **Architecture** | C4 diagrams in `docs/architecture/`; Nygard ADRs in `docs/adr/` |
-| **Supply chain** | SBOM, cosign signing, and build-provenance attestations on every release |
-| **Compliance** | No blanket certification; apps map and verify their own OWASP, NIST, EU, BSI, NCSC, privacy, and AI controls |
-| **APIs** | RFC 9457 Problem Details · OpenAPI 3.1 · OTel SemConv v1.26 · JWT/OAuth 2.1/PKCE/WebAuthn |
-| **Testing** | Table-driven tests · `-race` on every CI run · 70% coverage (85% security-critical) · real containers over mocks |
-| **Deployment** | Twelve-Factor · CNCF cloud-native · OCI multi-arch · rootless + read-only FS |
+In PowerShell:
 
-Every merged commit: **no unreviewed lint, gosec, or reachable-vulnerability
-finding · race-green.** Exact vulnerability exceptions bind the module
-checksum and patched-source hash, then fail closed on drift.
+```powershell
+$env:APP_HTTP_ADDR=":9090"
+go run ./examples/hello
+```
+
+[`examples/minimal`](examples/minimal/main.go) adds a database, telemetry and Kubernetes, and needs Postgres and a kubeconfig (the file with the address and login of a Kubernetes cluster).
+
+Before version 1.0, a minor release can change an API; the [migration guides](docs/migrations/) say what to change.
+
+Read the full guides and reference on the [documentation site](https://plurano.github.io/golusoris/).
 
 ---
 
 ## Quick start
+
+When your service outgrows `examples/hello`, add more modules to `fx.New` for the capabilities you need:
 
 ```go
 import (
@@ -99,9 +73,7 @@ fx.New(
 ).Run()
 ```
 
-The default `core/config.Module` reads `APP_` environment variables through
-koanf. Applications can opt into YAML or JSON files; packages without
-configuration expose constructors or options directly.
+By default, `core/config.Module` reads `APP_` environment variables, and you can also load YAML or JSON files. Packages without configuration expose constructors or options directly.
 
 ### Scaffolding
 
@@ -118,14 +90,14 @@ Prerequisites: [GitHub CLI (`gh`)](https://cli.github.com/) authenticated with
 and `shasum` (ships with Perl; Alpine Linux: `apk add perl-utils`).
 
 ```sh
-v=0.21.0 # x-release-please-version
+v=0.23.2 # x-release-please-version
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 a="golusoris_${v}_${os}_${arch}.tar.gz"
 (tmpdir=$(mktemp -d) && cd "$tmpdir" &&
-  gh release download "v$v" -R golusoris/golusoris -p "$a" -p checksums.txt -p checksums.txt.sigstore.json &&
+  gh release download "v$v" -R plurano/golusoris -p "$a" -p checksums.txt -p checksums.txt.sigstore.json &&
   cosign verify-blob --bundle checksums.txt.sigstore.json \
-    --certificate-identity-regexp '^https://github.com/golusoris/golusoris/.github/workflows/release-build.yml@refs/tags/.*$' \
+    --certificate-identity-regexp '^https://github.com/(golusoris|plurano)/golusoris/.github/workflows/release-build.yml@refs/tags/.*$' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt &&
   awk -v f="$a" '$2 == f' checksums.txt | shasum -a 256 -c - &&
   tar -xzf "$a" golusoris golusoris-mcp &&
@@ -146,11 +118,28 @@ golusoris bump v0.9.0              # go get + go mod tidy to that version; the c
 
 ## Architecture at a glance
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/golusoris/golusoris.svg)](https://pkg.go.dev/github.com/golusoris/golusoris)
-[![Go Report Card](https://goreportcard.com/badge/github.com/golusoris/golusoris)](https://goreportcard.com/report/github.com/golusoris/golusoris)
-[![Go Version](https://img.shields.io/github/go-mod/go-version/golusoris/golusoris)](go.mod)
-[![Uber Fx](https://img.shields.io/badge/built_on-Uber_Fx-3b82f6?style=flat-square&labelColor=111a35)](https://github.com/uber-go/fx)
-[![C4 Architecture](https://img.shields.io/badge/Architecture-C4_Model-8b5cf6?style=flat-square&labelColor=111a35)](docs/architecture/README.md)
+An application's main calls fx.New with only the modules it opts into; these examples show root-module families above the lean core and separate specialty sub-modules.
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'fontFamily': 'ui-sans-serif, Segoe UI, Helvetica, Arial, sans-serif', 'fontSize': '15px', 'primaryColor': '#111a35', 'primaryTextColor': '#e2e8f0', 'primaryBorderColor': '#3b82f6', 'lineColor': '#3b82f6', 'edgeLabelBackground': '#111a35', 'tertiaryColor': '#0b1020'}}}%%
+flowchart TD
+main["main"]:::input --> compose["fx.New"]:::decide
+subgraph root["github.com/golusoris/golusoris"]
+db["Database & data<br/>db/pgx/<br/>db/migrate/"]:::step
+http["HTTP / API<br/>httpx/router/<br/>httpx/server/"]:::step
+jobs["Background work<br/>jobs/<br/>jobs/cron/"]:::step
+end
+compose --> db
+compose --> http
+compose --> jobs
+compose --> specialty["Specialty sub-modules<br/>own go.mod<br/>storage/gcs/<br/>storage/azblob/"]:::step
+db --> core["core/<br/>own go.mod<br/>ADR-0017"]:::step
+http --> core
+jobs --> core
+classDef input fill:#0b1020,stroke:#06b6d4,stroke-width:2px,color:#e2e8f0
+classDef step fill:#111a35,stroke:#3b82f6,stroke-width:2px,color:#e2e8f0
+classDef decide fill:#111a35,stroke:#8b5cf6,stroke-width:2px,color:#e2e8f0
+```
 
 ### Core
 
@@ -159,7 +148,7 @@ golusoris bump v0.9.0              # go get + go mod tidy to that version; the c
 | Module | Purpose | Key dep |
 | --- | --- | --- |
 | `core/config/` | koanf v2 — env + file + YAML, Kubernetes secret dirs, `*_FILE` env indirection, file-watch (ConfigMap hot-reload), SIGHUP hook | knadh/koanf/v2 |
-| `core/codec/yaml/` | fleet YAML codec — strict, bounded, atomic writes | go.yaml.in/yaml/v3 |
+| `core/codec/yaml/` | fleet YAML codec — strict, bounded, atomic writes | go.yaml.in/yaml/v4 |
 | `core/codec/jcs/` | RFC 8785 JSON canonicalisation for hashed/signed records — UTF-16 member order, ECMAScript numbers, refuses duplicate names, lone surrogates, invalid UTF-8 | stdlib |
 | `core/log/` | slog factory: tint (dev) / JSON (prod), podinfo attrs, OTel bridge | lmittmann/tint |
 | `core/errors/` | typed error codes, HTTP status mapping, RFC 9457 responses | go-faster/errors |
@@ -209,7 +198,8 @@ golusoris bump v0.9.0              # go get + go mod tidy to that version; the c
 | `httpx/extclient/` | typed, bounded external-API client over the resilient HTTP transport | custom on httpx/client |
 | `httpx/cors/` | CORS middleware | rs/cors |
 | `httpx/csrf/` | CSRF middleware | gorilla/csrf |
-| `httpx/ratelimit/` | per-IP / per-user rate limiting | ulule/limiter/v3 |
+| `httpx/ratelimit/` | inbound per-IP and outbound per-host rate limiting | ulule/limiter/v3 |
+| `httpx/httpcache/` | outbound HTTP response cache with shared L2 and stale fallback | bartventer/httpcache |
 | `httpx/ws/` | WebSocket fan-out helpers | coder/websocket |
 | `httpx/form/` | HTML form → struct decoder | go-playground/form |
 | `httpx/static/` | static file serving + ETag + cache headers | stdlib |
@@ -381,7 +371,7 @@ golusoris bump v0.9.0              # go get + go mod tidy to that version; the c
 | `ai/vector/` | pgvector schema helpers, embedding store, similarity search, hybrid search | pgvector/pgvector-go |
 | `ai/tiny/` | bounded trainer/predictor contracts, registries, and container runner | custom + pgx |
 | `ai/tiny/gemma/` `ai/tiny/litert/` | digest-pinned Gemma LoRA and MobileNet V2 classifier trainer orchestration | containerized KerasHub / TensorFlow |
-| `ai/tiny/serve/` | Ollama + distributed fleet adapters; LiteRT sidecar client/protocol ([runtime #564](https://github.com/golusoris/golusoris/issues/564)) | HTTP + river |
+| `ai/tiny/serve/` | Ollama + distributed fleet adapters; LiteRT sidecar client/protocol ([runtime #564](https://github.com/plurano/golusoris/issues/564)) | HTTP + river |
 | `ai/tiny/serve/onnx/` | ONNX forward-pass predictor via vmafx-ort-runner subprocess protocol | os/exec (no cgo) |
 | `ai/tpe/` | Tree-structured Parzen Estimator for hyperparameter search | custom |
 
@@ -468,6 +458,7 @@ Heavy / CGO / native-dep packages each live in their own `go.mod` so the main fr
 | --- | --- | --- |
 | `testutil/pg/` | testcontainers PostgreSQL + template cloning | testcontainers-go |
 | `testutil/redis/` | testcontainers Redis | testcontainers-go |
+| `testutil/dragonfly/` | testcontainers Dragonfly with rueidis tracking | testcontainers-go |
 | `testutil/clickhouse/` | testcontainers ClickHouse | testcontainers-go |
 | `testutil/kafka/` | testcontainers Redpanda/Kafka endpoint | testcontainers-go |
 | `testutil/nats/` | testcontainers NATS endpoint | testcontainers-go |
@@ -515,10 +506,11 @@ Heavy / CGO / native-dep packages each live in their own `go.mod` so the main fr
 
 | Topic | Documentation |
 | --- | --- |
+| Go package reference | [pkg.go.dev](https://pkg.go.dev/github.com/golusoris/golusoris) |
 | Coding principles & assurance contract | [Principles](docs/principles.md) |
 | Architecture Decisions (ADRs) | [Architecture Decisions](docs/adr/README.md) |
 | C4 Architecture models | [Architecture](docs/architecture/README.md) |
-| Minor-version migration guides | [Migration Guides](docs/migrations/v0.13.0.md) |
+| Minor-version migration guides | [Migration Guides](docs/migrations/v0.23.0.md) |
 | Root capability contract | [Capability contract](capabilities.yaml) |
 | Licensing split & DCO | [Licensing](LICENSING.md) |
 | Project governance & scope | [Governance](GOVERNANCE.md) |
@@ -529,9 +521,9 @@ Heavy / CGO / native-dep packages each live in their own `go.mod` so the main fr
 ### Tooling
 
 ```sh
-make verify-all  # universal gate: build/lint/security/race across all 31 Go modules plus governance and licensing
+make verify-all  # universal gate: build/lint/security/race across all 32 Go modules plus governance and licensing
 make ci          # golangci-lint + govulncheck + gosec + go test -race (current module)
-make ci-all      # lint + govulncheck + gosec + race/coverage across all 31 modules
+make ci-all      # lint + govulncheck + gosec + race/coverage across all 32 modules
 make lint        # golangci-lint only
 make test        # go test -race -count=1 ./...
 make sec         # govulncheck + gosec
@@ -551,7 +543,7 @@ DCO sign-off, and pull-request expectations. The
 standards; the [architecture guide](docs/architecture/README.md) explains the
 system layout.
 
-- [Report an issue or request a feature](https://github.com/golusoris/golusoris/issues)
+- [Report an issue or request a feature](https://github.com/plurano/golusoris/issues)
 - [Contributing guide](CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Security policy](SECURITY.md)
@@ -561,79 +553,30 @@ system layout.
 
 ## Support golusoris
 
-**Why it matters.** golusoris is a composable Go framework: opt-in fx modules for what a production backend needs (config, log, db, http, otel, jobs, cache, auth, k8s), spread over [31 Go modules](#tooling) that `make verify-all` builds, lints, scans and race-tests on every change.
-
-**What support funds.**
-
-- CI time for the required Linux, macOS and Windows matrix.
-- Keeping all [31 Go modules](#tooling) green under `make verify-all` on every change.
-
-Sponsor on [GitHub Sponsors](https://github.com/sponsors/lusoris), any amount; no support or priority is sold. Open Collective: pending.
-Also on [Ko-fi](https://ko-fi.com/lusoris).
+You can sponsor development on [GitHub Sponsors](https://github.com/sponsors/lusoris) or [Ko-fi](https://ko-fi.com/lusoris); no support or priority is sold.
 
 ---
 
-## Roadmap and releases
+## Releases
 
-Pre-1.0, actively developed. The root module and the `core/` sub-module are
-versioned separately; `.release-please-manifest.json` holds both current
-versions, and the [releases page](https://github.com/golusoris/golusoris/releases)
-lists every root release. Code has been
-licensed under the [European Union Public Licence 1.2](LICENSE)
-(`EUPL-1.2`) since the v0.9.0 relicense (ADR-0018) — v0.8.0 and earlier were
-MIT; documentation is `CC-BY-SA-4.0`. GitHub immutable releases are enabled,
-starting with [v0.10.1](https://github.com/golusoris/golusoris/releases/tag/v0.10.1):
-`release.yml` runs goreleaser to publish archives, checksums, per-archive
-SPDX SBOMs, cosign keyless signatures and build-provenance attestations.
-`sbom.yml` separately attempts
-source-tree SPDX and CycloneDX attestations for each root tag; its
-[v0.12.0 run](https://github.com/golusoris/golusoris/actions/runs/35001126102)
-failed while writing to Rekor, so source-tree attestations are not claimed for
-every tag. Governance runs on the
-[praetor](https://github.com/cordanaLLM/praetor) HISS-21 lattice
-(ADR-0019) — twenty-one invariants, from Acyclic Control Flow (HISS-01) to
-Platform Neutrality (HISS-21); see [AGENTS.md](AGENTS.md) for the
-full table and the gate that enforces each one in this repository.
-Breaking changes between minor versions are called out in the commit
-`Migration:` footer and in `docs/migrations/` — start with
-[docs/migrations/v0.13.0.md](docs/migrations/v0.13.0.md) for current API and
-secure-default changes. The [v0.9.0 guide](docs/migrations/v0.9.0.md) retains
-the earlier `core/…` import-path mapping. Every module in the catalog above is
-committed; CI gates all 31 discovered Go modules through the primary lane and
-four deterministic module-sweep shards.
+The root module and the `core/` sub-module are versioned separately in [`.release-please-manifest.json`](.release-please-manifest.json), and the [releases page](https://github.com/plurano/golusoris/releases) lists every published root release. Since v0.10.1, each root release is published as an immutable GitHub release containing `golusoris` and `golusoris-mcp` archives for Linux, macOS and Windows on `amd64` and `arm64`, a Cosign-signed `checksums.txt`, per-archive SPDX software bills of materials, and build-provenance attestations. v0.20.0 is the exception: it was published without files. Breaking changes between minor versions are documented in [`docs/migrations/`](docs/migrations/).
+
+Code is licensed under the [European Union Public Licence 1.2](LICENSE) (`EUPL-1.2`), with releases up to `v0.8.0` under MIT, and documentation is licensed under `CC-BY-SA-4.0`. Every file carries machine-readable licence metadata under the [REUSE](https://reuse.software/) specification; see [LICENSING.md](LICENSING.md) for the full split, kernel-loaded eBPF dual-licensing, third-party files and contribution terms.
 
 ---
 
-## Upstream and license
+## The name
 
-Code is licensed under the [European Union Public Licence 1.2](LICENSE)
-(`EUPL-1.2`); documentation under `CC-BY-SA-4.0`. The repository is
-[REUSE](https://reuse.software)-compliant — see [LICENSING.md](LICENSING.md)
-for the full split, third-party carve-outs, and the DCO contribution terms.
+golusoris is Go, the programming language, plus lusoris, the name of the maintainer; it is said "go-lusoris".
 
 ---
 
 ## Standards & Governance
 
-This repository tracks the [praetor](https://github.com/cordanaLLM/praetor)
-High-Integrity Systems Standards lattice — **HISS-21**: twenty-one invariants
-spanning the modernized NASA JPL Power-of-10 rules (HISS-01 to HISS-15) and the
-fleet rows HISS-16 to HISS-21 (Context Integrity, State Ledger Discipline,
-Diff-Aware CI Efficiency, Reuse Before Writing, Enforcement Coverage, Platform
-Neutrality). See
-[AGENTS.md](AGENTS.md) for the full table: it names the gate that enforces each
-invariant here. HISS-18 remains an explicit CI-efficiency gap; HISS-20 is wired
-through the enforcement-coverage fixture catalogue; HISS-21 has a required
-Linux, macOS, and Windows matrix after its first hosted green.
-
-| Gate | Command | Description |
-| :--- | :--- | :--- |
-| **Verification** | `make verify-all` | Runs every declared local code, security, documentation, infrastructure, licensing, and governance gate |
-| **HISS Audit** | `praetorctl audit` | Enforces zero technical debt regression against baseline |
-| **Context Sync** | `praetorctl compile-context` | Transpiles canonical `AGENTS.md` to all AI targets |
-| **Agent Register** | `make caveman-context` | Checks canonical package guides, personas, skills, and Paperclip surfaces |
+Automated build, lint, security and test gates check pull requests, and the full set runs on every push to `main`. Read [docs/principles.md](docs/principles.md) for the coding standards and [AGENTS.md](AGENTS.md) for the repository rules and local verification commands.
 
 <!-- praetor:readme-governance:start -->
+[![HISS Adopted][praetor-hiss-badge]][praetor-hiss-agents]
 [![Documentation Governance][praetor-docs-badge]][praetor-docs-runs]
 
 Praetor manages this repository's declared governance policy. This managed
@@ -654,6 +597,8 @@ private scratch-link policy.
 **Debt Baseline**: `.standards-baseline.json` anchors the debt ratchet at
 0 recorded infractions; audit forbids growth.
 
-[praetor-docs-badge]: https://github.com/golusoris/golusoris/actions/workflows/praetor-docs.yml/badge.svg
-[praetor-docs-runs]: https://github.com/golusoris/golusoris/actions/workflows/praetor-docs.yml
+[praetor-hiss-badge]: https://img.shields.io/badge/Standards-HISS%20Adopted-blue
+[praetor-hiss-agents]: https://github.com/plurano/golusoris/blob/HEAD/AGENTS.md
+[praetor-docs-badge]: https://github.com/plurano/golusoris/actions/workflows/praetor-docs.yml/badge.svg
+[praetor-docs-runs]: https://github.com/plurano/golusoris/actions/workflows/praetor-docs.yml
 <!-- praetor:readme-governance:end -->

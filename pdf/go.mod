@@ -1,10 +1,11 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/pdf. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/pdf
 
-go 1.27.4
+go 1.27.5
 
 require (
-	github.com/chromedp/cdproto v0.158.6
-	github.com/chromedp/chromedp v0.21.0
+	github.com/chromedp/cdproto v0.162.6
+	github.com/chromedp/chromedp v0.24.8
 	github.com/pdfcpu/pdfcpu v0.16.4
 )
 
@@ -14,7 +15,7 @@ require (
 	github.com/hhrutter/tiff v1.0.7 // indirect
 	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/xdg-go/stringprep v1.0.4 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/image v0.47.0 // indirect
 	golang.org/x/text v0.44.0 // indirect

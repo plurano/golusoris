@@ -25,8 +25,8 @@ import (
 
 const (
 	renderTimeout = 60 * time.Second
-	// vendorFontsHost serves the bundle's default fonts when they are left on.
-	vendorFontsHost = "fonts.scalar.com"
+	// plantedHost is the outside host the planted case adds to the page.
+	plantedHost = "outside.example.invalid"
 	// requireChromeEnv forces a hard failure when Chrome is absent.
 	requireChromeEnv = "GOLUSORIS_REQUIRE_CHROME"
 )
@@ -34,6 +34,7 @@ const (
 // netLogURL extracts the URL of one request-start event of Chrome's network log.
 var netLogURL = regexp.MustCompile(`"url":"(https?://[^"]+)"`)
 
+// TestServedPageContactsNoOutsideHost renders the docs page in Chrome and reads its network log.
 func TestServedPageContactsNoOutsideHost(t *testing.T) {
 	t.Parallel()
 	chrome := findChrome(t)
@@ -42,10 +43,10 @@ func TestServedPageContactsNoOutsideHost(t *testing.T) {
 		t.Fatalf("the served docs page contacted outside hosts: %v", hosts)
 	}
 
-	// Planted case: with the vendor fonts on, the same measurement must see their host.
-	planted := outsideHosts(t, chrome, withVendorFonts(t, docsRouter(t)))
-	if !slices.Contains(planted, vendorFontsHost) {
-		t.Fatalf("with vendor fonts on, outside hosts = %v; want %s among them", planted, vendorFontsHost)
+	// Planted case: with an outside image on the page, the same measurement must see its host.
+	planted := outsideHosts(t, chrome, withOutsideImage(t, docsRouter(t)))
+	if !slices.Contains(planted, plantedHost) {
+		t.Fatalf("with an outside image, outside hosts = %v; want %s among them", planted, plantedHost)
 	}
 }
 
@@ -59,8 +60,8 @@ func docsRouter(t *testing.T) chi.Router {
 	return r
 }
 
-// withVendorFonts serves the docs page with the default fonts switched back on.
-func withVendorFonts(t *testing.T, next http.Handler) http.Handler {
+// withOutsideImage serves the docs page with one image from an outside host added.
+func withOutsideImage(t *testing.T, next http.Handler) http.Handler {
 	t.Helper()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/docs" {
@@ -70,9 +71,9 @@ func withVendorFonts(t *testing.T, next http.Handler) http.Handler {
 		rec := httptest.NewRecorder()
 		next.ServeHTTP(rec, r)
 		page := rec.Body.String()
-		changed := strings.Replace(page, `"withDefaultFonts":false`, `"withDefaultFonts":true`, 1)
+		changed := strings.Replace(page, "<body>", `<body><img alt="" src="https://`+plantedHost+`/planted.png">`, 1)
 		if changed == page {
-			t.Error("planted case did not apply: the page carries no withDefaultFonts setting")
+			t.Error("planted case did not apply: the page has no body tag")
 		}
 		w.Header().Set("Content-Type", rec.Header().Get("Content-Type"))
 		if _, err := w.Write([]byte(changed)); err != nil {

@@ -1,10 +1,11 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/web3/solana. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/web3/solana
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/gagliardetto/binary v0.8.0
-	github.com/solana-foundation/solana-go/v2 v2.1.0
+	github.com/solana-foundation/solana-go/v2 v2.4.0
 	github.com/stretchr/testify v1.12.1
 )
 
@@ -29,7 +30,7 @@ require (
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/ratelimit v0.3.1 // indirect
 	go.uber.org/zap v1.28.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

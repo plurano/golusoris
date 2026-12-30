@@ -10,46 +10,27 @@ import os
 import shutil
 import subprocess  # Runs only fixed git commands in a scratch repository. # nosec B404
 import sys
-import tempfile
 import unittest
-import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import context_size
+import repo_git
+from scratch_write_support import ScratchWriteMixin
 
 ROOT = Path(__file__).resolve().parents[2]
 CAP = context_size.WINDSURF_CHARS_PER_FILE
 NEAR = (CAP * 95 + 99) // 100
 CHAIN_NEAR = (context_size.CODEX_BYTES_PER_CHAIN * 95 + 99) // 100
-REPO_ENV = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_PREFIX",
-    "GIT_NAMESPACE",
-)
 
 
-class ContextSizeTest(unittest.TestCase):
+class ContextSizeTest(ScratchWriteMixin, unittest.TestCase):
     """Positive, negative and boundary cases for both client caps."""
 
     def setUp(self) -> None:
-        """Create a scratch repository with the hook's git variables removed."""
-        # A git hook exports these; inherited, they would point the scratch repo at the real one.
-        env = unittest.mock.patch.dict(os.environ)
-        env.start()
-        self.addCleanup(env.stop)
-        for name in REPO_ENV:
-            os.environ.pop(name, None)
-        scratch = tempfile.TemporaryDirectory()
-        self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
-        self.git("init", "-q")
+        """Create an isolated scratch repository bounded against parent git directories."""
+        self.root = self.enterContext(repo_git.fixture_repository())
 
     def git(self, *args: str) -> None:
         """Run one git command in the scratch repository."""
@@ -59,17 +40,23 @@ class ContextSizeTest(unittest.TestCase):
             [str(git), *args], cwd=self.root, check=True, capture_output=True, timeout=60
         )
 
-    def write(self, name: str, text: str, *, stage: bool = True) -> None:
-        """Write a file into the scratch repository and optionally stage it."""
-        path = self.root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.encode("utf-8"))
-        if stage:
-            self.git("add", "--", name)
-
     def check(self) -> list[str]:
         """Return the checker's findings for the scratch repository."""
         return context_size.oversized(context_size.agents_contents(self.root))
+
+    def test_decoy_git_environment_preserves_fixture_and_index(self) -> None:
+        """Fixture setup ignores hook variables, including git's discovered shallow path."""
+        self.write("AGENTS.md", "short")
+        baseline = self.check()
+        with repo_git.decoy_environ():
+            case = ContextSizeTest("test_file_below_near_cap_passes")
+            try:
+                case.setUp()
+                self.assertTrue(repo_git.local_env_names().isdisjoint(os.environ))
+                case.write("AGENTS.md", "short")
+                self.assertEqual(case.check(), baseline)
+            finally:
+                case.doCleanups()
 
     def test_repository_agents_files_fit_every_cap(self) -> None:
         """This repository's AGENTS.md files fit both caps."""
@@ -125,7 +112,7 @@ class ContextSizeTest(unittest.TestCase):
 
     def test_hook_environment_does_not_reach_the_scratch_repository(self) -> None:
         """Hook variables are gone, so the checker reads the scratch repository."""
-        self.assertTrue(all(name not in os.environ for name in REPO_ENV))
+        self.assertTrue(repo_git.local_env_names().isdisjoint(os.environ))
         self.write("AGENTS.md", "short")
         self.assertEqual(set(context_size.agents_contents(self.root)), {"AGENTS.md"})
 

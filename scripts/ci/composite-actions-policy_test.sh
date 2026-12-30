@@ -8,6 +8,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 
+# Fail when a workflow calls actions/setup-go directly or runs the Docker Hub mirror other than through the Horistes action.
 check_workflow() {
   local workflow="$1"
   local status=0
@@ -16,8 +17,8 @@ check_workflow() {
     printf 'ci.yml must use the setup-go composite\n' >&2
     status=1
   fi
-  if grep -Eq '^[[:space:]]*[^#[:space:]].*docker-hub-mirror[.]sh' "$workflow"; then
-    printf 'ci.yml must use the docker-hub-mirror composite\n' >&2
+  if grep -Eq '^[[:space:]]*[^#[:space:]].*(docker-hub-mirror[.]sh|[.]/[.]github/actions/docker-hub-mirror)' "$workflow"; then
+    printf 'ci.yml must use the plurano/horistes docker-hub-mirror action\n' >&2
     status=1
   fi
   return "$status"
@@ -51,8 +52,12 @@ sed 's|uses: ./.github/actions/setup-go|uses: actions/setup-go@planted|' \
   "$repo_root/.github/workflows/ci.yml" >"$suite_root/direct-setup-go.yml"
 expect_failure 'must use the setup-go composite' "$suite_root/direct-setup-go.yml"
 
-sed 's|uses: ./.github/actions/docker-hub-mirror|run: bash scripts/ci/docker-hub-mirror.sh|' \
+sed -E 's|uses: plurano/horistes/actions/docker-hub-mirror@[0-9a-f]{40}|run: bash scripts/ci/docker-hub-mirror.sh|' \
   "$repo_root/.github/workflows/ci.yml" >"$suite_root/inline-mirror.yml"
-expect_failure 'must use the docker-hub-mirror composite' "$suite_root/inline-mirror.yml"
+expect_failure 'must use the plurano/horistes docker-hub-mirror action' "$suite_root/inline-mirror.yml"
 
-printf 'composite action policy passed; direct setup-go and inline mirror rejected\n'
+sed -E 's|uses: plurano/horistes/actions/docker-hub-mirror@[0-9a-f]{40}|uses: ./.github/actions/docker-hub-mirror|' \
+  "$repo_root/.github/workflows/ci.yml" >"$suite_root/local-mirror.yml"
+expect_failure 'must use the plurano/horistes docker-hub-mirror action' "$suite_root/local-mirror.yml"
+
+printf 'composite action policy passed; direct setup-go, inline mirror and local mirror path rejected\n'

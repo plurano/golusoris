@@ -171,6 +171,7 @@ func (s Server) call(t *testing.T, method, path string, body any) Response {
 	return out
 }
 
+// do sends one Vault API request on a private transport, so a parallel httptest.Server.Close cannot break it.
 func do(ctx context.Context, method, target, token string, body any) (status int, raw []byte, err error) {
 	var rd io.Reader
 	if body != nil {
@@ -185,7 +186,9 @@ func do(ctx context.Context, method, target, token string, body any) (status int
 		return 0, nil, err
 	}
 	req.Header.Set("X-Vault-Token", token)
-	client := &http.Client{Timeout: callTimeout}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: callTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err

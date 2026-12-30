@@ -15,10 +15,12 @@ policy_suite_init "golusoris-template-workflows-policy"
 new_repo() {
 	local name="$1"
 	local root="$suite_root/$name"
-	mkdir -p "$root/scripts/ci" "$root/tools" "$root/.github/workflows" \
+	mkdir -p "$root/scripts/ci/lib" "$root/tools" "$root/.github/workflows" \
 		"$root/template/.github/workflows"
 	install -m 0755 "$repo_root/scripts/ci/template-workflows.sh" \
 		"$root/scripts/ci/template-workflows.sh"
+	install -m 0644 "$repo_root/scripts/ci/lib/lint-tools.sh" \
+		"$root/scripts/ci/lib/lint-tools.sh"
 	install -m 0644 "$repo_root/tools/tool-versions.env" \
 		"$root/tools/tool-versions.env"
 	install -m 0644 "$repo_root/.github/actionlint.yaml" \
@@ -87,7 +89,7 @@ on:
     branches: [main]
 jobs:
   test:
-    uses: golusoris/golusoris/.github/workflows/reuse.yml@${pin} # ${comment}
+    uses: plurano/golusoris/.github/workflows/reuse.yml@${pin} # ${comment}
     with:
       ${input_key}: x
 EOF
@@ -118,7 +120,7 @@ check_pin_cases() {
 
 	# Positive case: exact pin, tag match, required input supplied.
 	write_template_ci "$template_ci" "$sha_v100" "v1.0.0" "level"
-	bash "$root/scripts/ci/template-workflows.sh" --root "$root" >/dev/null
+	expect_success bash "$root/scripts/ci/template-workflows.sh" --root "$root"
 
 	# Unknown input case: actionlint detects undeclared inputs on workflow_call.
 	write_template_ci "$template_ci" "$sha_v100" "v1.0.0" "levle"
@@ -154,7 +156,7 @@ on:
     branches: [main]
 jobs:
   test:
-    uses: golusoris/golusoris/.github/workflows/reuse.yml@main
+    uses: plurano/golusoris/.github/workflows/reuse.yml@main
     with:
       level: x
 EOF

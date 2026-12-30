@@ -1,0 +1,54 @@
+2026-12-15T02:00:03+01:00 substitute: core/v0.13.0 -> v0.12.6-0.20261214235531-12b095d7580a (commit 12b095d7)
+2026-12-15T02:00:03+01:00 go version: go version go1.27.5 linux/amd64
+2026-12-15T02:00:03+01:00 from: core/v0.12.5
+2026-12-15T02:00:03+01:00 to: core/v0.13.0
+2026-12-15T02:00:03+01:00 data: app.yaml (nested map, list, float), SecretDirs entry db.password, env APP_SERVER_PORT and APP_MODE
+2026-12-15T02:00:03+01:00 go.mod before: require github.com/golusoris/golusoris/core v0.12.5
+2026-12-15T02:00:04+01:00 before key db.password=fixture-value
+2026-12-15T02:00:04+01:00 before key features=[search export]
+2026-12-15T02:00:04+01:00 before key limits.rate=2.5
+2026-12-15T02:00:04+01:00 before key mode=depth
+2026-12-15T02:00:04+01:00 before key server.host=example.invalid
+2026-12-15T02:00:04+01:00 before key server.port=9443
+2026-12-15T02:00:04+01:00 before digest 62b90fc18d994b3396663899d22552b5e97a0c7b32077a8f8dbb8045eab88588
+go: upgraded github.com/golusoris/golusoris/core v0.12.5 => v0.12.6-0.20261214235531-12b095d7580a
+2026-12-15T02:00:04+01:00 go.mod after: require github.com/golusoris/golusoris/core v0.12.6-0.20261214235531-12b095d7580a
+2026-12-15T02:00:05+01:00 after key db.password=fixture-value
+2026-12-15T02:00:05+01:00 after key features=[search export]
+2026-12-15T02:00:05+01:00 after key limits.rate=2.5
+2026-12-15T02:00:05+01:00 after key mode=depth
+2026-12-15T02:00:05+01:00 after key server.host=example.invalid
+2026-12-15T02:00:05+01:00 after key server.port=9443
+2026-12-15T02:00:05+01:00 after digest 62b90fc18d994b3396663899d22552b5e97a0c7b32077a8f8dbb8045eab88588
+2026-12-15T02:00:05+01:00 hook key db.password=fixture-value
+2026-12-15T02:00:05+01:00 hook key features=[search export]
+2026-12-15T02:00:05+01:00 hook key limits.rate=2.5
+2026-12-15T02:00:05+01:00 hook key mode=depth
+2026-12-15T02:00:05+01:00 hook key server.host=example.invalid
+2026-12-15T02:00:05+01:00 hook key server.port=9443
+2026-12-15T02:00:05+01:00 hook digest 62b90fc18d994b3396663899d22552b5e97a0c7b32077a8f8dbb8045eab88588
+2026-12-15T02:00:05+01:00 check: same keys and digest after the upgrade; rc=0
+2026-12-15T02:00:05+01:00 check: same keys and digest with ReadFile and RequiredFiles set; rc=0
+2026-12-15T02:00:05+01:00 negative case: planted file change detected; rc=1 expected
+2026-12-15T02:00:05+01:00 negative case: required file missing refused; rc=1 expected
+2026-12-15T02:00:05+01:00 result: PASS
+
+# e2e run log
+2026-12-15T02:00:03+01:00 substitute: core/v0.13.0 -> v0.12.6-0.20261214235531-12b095d7580a (commit 12b095d7)
+2026-12-15T02:00:03+01:00 go version: go version go1.27.5 linux/amd64
+2026-12-15T02:00:03+01:00 command: go test -count=1 -v -run '^TestE2E_1682$' . ; cwd=e2e
+2026-12-15T02:00:03+01:00 === RUN   TestE2E_1682
+2026-12-15T02:00:03+01:00 === RUN   TestE2E_1682/hook_bytes_win_over_disk_and_absent_paths_load
+2026-12-15T02:00:03+01:00 === RUN   TestE2E_1682/hook_error_is_returned
+2026-12-15T02:00:03+01:00 === RUN   TestE2E_1682/required_file_missing
+2026-12-15T02:00:03+01:00 === RUN   TestE2E_1682/required_entry_outside_Files_is_refused
+2026-12-15T02:00:03+01:00 === RUN   TestE2E_1682/nil_hook_keeps_the_old_behaviour
+2026-12-15T02:00:03+01:00 --- PASS: TestE2E_1682 (0.00s)
+2026-12-15T02:00:03+01:00     --- PASS: TestE2E_1682/hook_bytes_win_over_disk_and_absent_paths_load (0.00s)
+2026-12-15T02:00:03+01:00     --- PASS: TestE2E_1682/hook_error_is_returned (0.00s)
+2026-12-15T02:00:03+01:00     --- PASS: TestE2E_1682/required_file_missing (0.00s)
+2026-12-15T02:00:03+01:00     --- PASS: TestE2E_1682/required_entry_outside_Files_is_refused (0.00s)
+2026-12-15T02:00:03+01:00     --- PASS: TestE2E_1682/nil_hook_keeps_the_old_behaviour (0.00s)
+2026-12-15T02:00:03+01:00 PASS
+2026-12-15T02:00:03+01:00 ok  	example.com/cfgconsumer	0.003s
+2026-12-15T02:00:03+01:00 rc=0: e2e

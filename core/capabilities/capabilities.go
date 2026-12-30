@@ -58,6 +58,15 @@ const (
 	StatusExperimental Status = "experimental"
 )
 
+// UnmarshalYAML decodes through a plain string. The YAML parser drops an
+// unquoted << for a named string type, and an empty status means stable.
+func (s *Status) UnmarshalYAML(decode func(any) error) error {
+	var text string
+	err := decode(&text)
+	*s = Status(text)
+	return err
+}
+
 // Package is one framework package and the capabilities it provides.
 type Package struct {
 	// Import is the full Go import path.
@@ -78,6 +87,8 @@ type Package struct {
 	Replaces []string `yaml:"replaces,omitempty" json:"replaces,omitempty"`
 	// Wraps lists third-party modules this package builds on while the consumer keeps the library.
 	Wraps []string `yaml:"wraps,omitempty" json:"wraps,omitempty"`
+	// Builder describes how the application builder wires this package.
+	Builder *Builder `yaml:"builder,omitempty" json:"builder,omitempty"`
 }
 
 // Index is the parsed capabilities.yaml.
@@ -146,7 +157,7 @@ func (idx *Index) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return idx.validateBuilders()
 }
 
 func validateBuilderKits(kits []string) error {
@@ -174,6 +185,7 @@ func validCoordinate(kit string) bool {
 	return len(name) <= 100 && repoRE.MatchString(name) && name != "." && name != ".."
 }
 
+// validatePackage checks one entry: identity, capabilities, module lists, builder block, and status.
 func (idx *Index) validatePackage(p *Package, seen, modules map[string]bool) error {
 	if err := idx.validatePackageIdentity(p, seen, modules); err != nil {
 		return err
@@ -182,16 +194,11 @@ func (idx *Index) validatePackage(p *Package, seen, modules map[string]bool) err
 	if err := validateCapabilities(p); err != nil {
 		return err
 	}
-	if err := validateModuleList(p.Import, "replacement", p.Replaces); err != nil {
+	if err := validateModuleLists(p); err != nil {
 		return err
 	}
-	if err := validateModuleList(p.Import, "wrap", p.Wraps); err != nil {
+	if err := validateBuilder(p); err != nil {
 		return err
-	}
-	for _, module := range p.Wraps {
-		if slices.Contains(p.Replaces, module) {
-			return fmt.Errorf("%w: %s: module %q listed in both replaces and wraps", ErrInvalid, p.Import, module)
-		}
 	}
 	switch p.Status {
 	case "", StatusStable, StatusBeta, StatusExperimental:
@@ -233,6 +240,22 @@ func validateCapabilities(p *Package) error {
 			return fmt.Errorf("%w: %s: duplicate capability %q", ErrInvalid, p.Import, k)
 		}
 		capabilities[k] = true
+	}
+	return nil
+}
+
+// validateModuleLists checks the replaced and wrapped modules of one entry; a module belongs to one list only.
+func validateModuleLists(p *Package) error {
+	if err := validateModuleList(p.Import, "replacement", p.Replaces); err != nil {
+		return err
+	}
+	if err := validateModuleList(p.Import, "wrap", p.Wraps); err != nil {
+		return err
+	}
+	for _, module := range p.Wraps {
+		if slices.Contains(p.Replaces, module) {
+			return fmt.Errorf("%w: %s: module %q listed in both replaces and wraps", ErrInvalid, p.Import, module)
+		}
 	}
 	return nil
 }

@@ -38,7 +38,9 @@ import (
 	"github.com/jonboulle/clockwork"
 
 	"github.com/golusoris/golusoris/core/clock"
+	"github.com/golusoris/golusoris/core/retry"
 	"github.com/golusoris/golusoris/core/validate"
+	"github.com/golusoris/golusoris/internal/requesterr"
 )
 
 // Status is the delivery outcome.
@@ -238,45 +240,42 @@ func (d *Dispatcher) Replay(ctx context.Context, deliveryID string) error {
 	return d.deliver(ctx, ep, &del)
 }
 
+// errAttemptFailed marks an attempt the endpoint did not acknowledge; the detail is del.Error.
+var errAttemptFailed = errors.New("webhooks/out: attempt not acknowledged")
+
 // deliver attempts delivery up to MaxAttempts times with exponential backoff.
 func (d *Dispatcher) deliver(ctx context.Context, ep Endpoint, del *Delivery) error {
 	sig := sign([]byte(ep.Secret), del.Payload)
 
-	for del.Attempts < d.opts.MaxAttempts {
-		if err := d.waitBeforeRetry(ctx, del.Attempts); err != nil {
-			return err
-		}
-
-		code, err := d.post(ctx, ep.URL, del.ID, del.Event, sig, del.Payload)
-		delivered, recordErr := d.recordAttempt(ctx, del, code, err)
-		if recordErr != nil {
+	var storeErr error // a store failure ends the run and is returned as is
+	attempt := func(attemptCtx context.Context) error {
+		code, err := d.post(attemptCtx, ep.URL, del.ID, del.Event, sig, del.Payload)
+		delivered, recordErr := d.recordAttempt(attemptCtx, del, code, err)
+		switch {
+		case recordErr != nil:
+			storeErr = recordErr
 			return recordErr
+		case !delivered:
+			return fmt.Errorf("%w: %s", errAttemptFailed, del.Error)
 		}
-		if delivered {
-			return nil
-		}
+		return nil
+	}
+	policy := retry.Policy{
+		MaxAttempts: d.opts.MaxAttempts,
+		Delay:       func(failed int) time.Duration { return d.opts.Backoff(failed - 1) },
+		Retryable:   func(error) bool { return storeErr == nil },
 	}
 
-	return d.deadLetter(ctx, del)
-}
-
-// waitBeforeRetry blocks for the backoff duration before a retry attempt
-// (attempts > 0); the first attempt (attempts == 0) never waits. It returns
-// ctx.Err() if the context is cancelled while waiting.
-func (d *Dispatcher) waitBeforeRetry(ctx context.Context, attempts int) error {
-	if attempts == 0 {
+	err := retry.Do(ctx, attempt, policy, d.clk)
+	switch {
+	case err == nil:
 		return nil
+	case storeErr != nil:
+		return storeErr
+	case errors.Is(err, retry.ErrExhausted):
+		return d.deadLetter(ctx, del)
 	}
-	wait := d.opts.Backoff(attempts - 1)
-	if wait <= 0 {
-		return nil
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-d.clk.After(wait):
-		return nil
-	}
+	return fmt.Errorf("webhooks/out: delivery %s: %w", del.ID, err)
 }
 
 // recordAttempt updates del with the outcome of one delivery attempt,
@@ -323,13 +322,14 @@ func (d *Dispatcher) saveDelivery(ctx context.Context, del *Delivery) error {
 	return nil
 }
 
+// post sends one signed delivery attempt and returns the status code; its errors never repeat the URL.
 func (d *Dispatcher) post(ctx context.Context, endpointURL, deliveryID, event, sig string, body []byte) (int, error) {
 	if err := validateEndpointURL(endpointURL, d.opts); err != nil {
 		return 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpointURL, bytes.NewReader(body))
 	if err != nil {
-		return 0, fmt.Errorf("build request: %w", err)
+		return 0, fmt.Errorf("build request: %w", requesterr.Redact(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(d.opts.SignHeader, "sha256="+sig)
@@ -338,7 +338,7 @@ func (d *Dispatcher) post(ctx context.Context, endpointURL, deliveryID, event, s
 
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("send request: %w", requesterr.Redact(err, errNonPublicAddress))
 	}
 	// The endpoint has already answered with resp.StatusCode. Failing to
 	// close the (unread) body is not a delivery failure and must not turn an
@@ -365,10 +365,11 @@ func newHTTPClient(opts Options) *http.Client {
 	}
 }
 
+// validateEndpointURL accepts HTTPS URLs, and HTTP ones when opts allow them, without user information.
 func validateEndpointURL(rawURL string, opts Options) error {
 	parsed, err := url.ParseRequestURI(rawURL)
 	if err != nil {
-		return fmt.Errorf("webhooks/out: invalid endpoint URL: %w", err)
+		return fmt.Errorf("webhooks/out: invalid endpoint URL: %w", requesterr.Redact(err))
 	}
 	if parsed.User != nil || parsed.Hostname() == "" {
 		return errors.New("webhooks/out: endpoint URL must have a host and no user information")
@@ -382,11 +383,15 @@ func validateEndpointURL(rawURL string, opts Options) error {
 	return fmt.Errorf("webhooks/out: endpoint URL scheme %q is not allowed", parsed.Scheme)
 }
 
+// errNonPublicAddress marks a dial refused because the host resolved to a non-public address.
+var errNonPublicAddress = errors.New("webhooks/out: endpoint resolved to non-public address")
+
 type publicDialer struct {
 	resolver *net.Resolver
 	dialer   *net.Dialer
 }
 
+// dialContext resolves the host and dials it only when every address is public.
 func (d *publicDialer) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -402,7 +407,7 @@ func (d *publicDialer) dialContext(ctx context.Context, network, address string)
 	}
 	for _, addressIP := range addresses {
 		if !addressIP.IsGlobalUnicast() || addressIP.IsPrivate() {
-			return nil, fmt.Errorf("webhooks/out: endpoint resolved to non-public address %s", addressIP)
+			return nil, fmt.Errorf("%w %s", errNonPublicAddress, addressIP)
 		}
 	}
 	var dialErr error

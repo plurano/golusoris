@@ -45,32 +45,6 @@ check_step_order() {
 	done
 }
 
-# Literal string check so required publication controls and flags cannot be omitted.
-require_literal() {
-	local path="$1"
-	local literal="$2"
-	if ! grep -Fq -- "$literal" "$path"; then
-		printf '%s lacks required publication control: %s\n' "$path" "$literal" >&2
-		return 1
-	fi
-}
-
-# Unconditional step guard so validation and signing cannot be skipped on new or resumed runs.
-require_unconditional_step() {
-	local path="$1"
-	local step="$2"
-	local block
-	block="$(awk -v marker="      - name: $step" '
-		$0 == marker { active = 1; next }
-		active && /^      - name:/ { exit }
-		active { print }
-	' "$path")"
-	if [[ -z "$block" ]] || grep -Eq '^        if:' <<<"$block"; then
-		printf '%s must run %s on new and resumed publication\n' "$path" "$step" >&2
-		return 1
-	fi
-}
-
 # Smoke skip-build check so tests validate the exact pulled candidate without rebuilding.
 check_smoke_skips_build() {
 	local path="$1"
@@ -102,6 +76,19 @@ check_manifest_identity() {
 	fi
 }
 
+# The Pillow waiver holds only while tracked Python avoids ImageMath, so the released revision is checked.
+# tiny-trainer-locks-policy_test.sh covers the audit steps and the job-level conditions.
+check_contracts_pillow() {
+	local path="$1" contracts
+	local step=$'      - name: Check the Pillow exception against tracked Python code\n        shell: bash\n        run: bash scripts/ci/pillow-vex-exception.sh\n      - '
+	# Blank lines and comments do not end a step, so they go before matching up to the next step.
+	contracts="$(awk '/^  [^ #]/ { on = ($0 == "  contracts:") } on && !/^[[:space:]]*(#|$)/' "$path")"
+	if [[ "$contracts" != *"$step"* ]]; then
+		printf '%s contracts must check the Pillow exception unconditionally\n' "$path" >&2
+		return 1
+	fi
+}
+
 # Publish job without load: true and push step without tags:, so nothing is loaded or tagged before validation.
 check_publish_job_shape() {
 	local path="$1"
@@ -111,6 +98,10 @@ check_publish_job_shape() {
 		active && /^  [a-z0-9_-]+:/ { exit }
 		active { print }
 	' "$path")"
+	if ! grep -Fxq '    needs: [contracts, publish-policy]' <<<"$publish_job"; then
+		printf '%s publish must need contracts and publish-policy\n' "$path" >&2
+		return 1
+	fi
 	if grep -Eq '^[[:space:]]+load:[[:space:]]*true' <<<"$publish_job"; then
 		printf '%s publish job must not retain load: true\n' "$path" >&2
 		return 1
@@ -127,7 +118,7 @@ check_publish_job_shape() {
 }
 
 # Workflow policy check so release pipelines cannot bypass required supply-chain controls.
-check_workflow() {
+check_workflow_literals() {
 	local path="$1"
 	local literal
 	# shellcheck disable=SC2016 # Match the literal workflow expression; it must not expand here.
@@ -161,7 +152,22 @@ check_workflow() {
 			return 1
 		fi
 	done
+	if grep -Fq 'cosign attach sbom' "$path"; then
+		printf '%s uses deprecated Cosign SBOM attachments\n' "$path" >&2
+		return 1
+	fi
+	if grep -Eq 'ghcr\.io/[A-Za-z0-9]' "$path"; then
+		printf '%s must derive repository dynamically instead of hardcoding namespace\n' "$path" >&2
+		return 1
+	fi
+}
+
+# Refuse a sidecar workflow that drops, reorders or conditions an audit, verification or signing step.
+check_workflow() {
+	local path="$1" step
+	check_workflow_literals "$path" || return 1
 	check_publish_job_shape "$path" || return 1
+	check_contracts_pillow "$path" || return 1
 	check_step_order "$path" \
 		"Select candidate digest" "Smoke exact publish candidate" \
 		"Verify release identity of every platform" "Tag verified candidate" \
@@ -175,14 +181,6 @@ check_workflow() {
 			return 1
 		fi
 	done
-	if grep -Fq 'cosign attach sbom' "$path"; then
-		printf '%s uses deprecated Cosign SBOM attachments\n' "$path" >&2
-		return 1
-	fi
-	if grep -Fq 'ghcr.io/golusoris/' "$path"; then
-		printf '%s must derive repository dynamically instead of hardcoding namespace\n' "$path" >&2
-		return 1
-	fi
 }
 
 mkdir -p "$suite_root/bin"
@@ -206,20 +204,20 @@ cat >"$suite_root/bin/gh" <<'EOF'
 EOF
 chmod +x "$suite_root/bin/cosign" "$suite_root/bin/gh"
 
-image="ghcr.io/golusoris/tiny-litert-sidecar@sha256:$(printf 'a%.0s' {1..64})"
+image="ghcr.io/plurano/tiny-litert-sidecar@sha256:$(printf 'a%.0s' {1..64})"
 source_sha="$(printf 'b%.0s' {1..40})"
 source_ref='refs/tags/tiny-litert-sidecar-v1.2.3'
 call_log="$suite_root/calls"
 PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" golusoris/golusoris "$source_sha" "$source_ref" \
+	"$image" plurano/golusoris "$source_sha" "$source_ref" \
 	tiny-litert-sidecar-image.yml tiny-litert-sidecar-
 
 require_literal "$call_log" $'cosign\tverify'
-require_literal "$call_log" $'--certificate-identity\thttps://github.com/golusoris/golusoris/.github/workflows/tiny-litert-sidecar-image.yml@refs/tags/tiny-litert-sidecar-v1.2.3'
+require_literal "$call_log" $'--certificate-identity\thttps://github.com/plurano/golusoris/.github/workflows/tiny-litert-sidecar-image.yml@refs/tags/tiny-litert-sidecar-v1.2.3'
 require_literal "$call_log" $'--certificate-github-workflow-sha\tbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 require_literal "$call_log" $'--bundle-from-oci'
-require_literal "$call_log" $'--signer-workflow\tgolusoris/golusoris/.github/workflows/tiny-litert-sidecar-image.yml'
+require_literal "$call_log" $'--signer-workflow\tplurano/golusoris/.github/workflows/tiny-litert-sidecar-image.yml'
 require_literal "$call_log" $'--source-ref\trefs/tags/tiny-litert-sidecar-v1.2.3'
 require_literal "$call_log" $'--predicate-type\thttps://slsa.dev/provenance/v1'
 require_literal "$call_log" $'--predicate-type\thttps://spdx.dev/Document/v2.3'
@@ -230,29 +228,45 @@ fi
 
 expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" golusoris/golusoris "$source_sha" refs/heads/main \
+	"$image" plurano/golusoris "$source_sha" refs/heads/main \
 	tiny-litert-sidecar-image.yml tiny-litert-sidecar-
 expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" golusoris/golusoris "$source_sha" refs/tags/tiny-trainers-v1.2.3 \
+	"$image" plurano/golusoris "$source_sha" refs/tags/tiny-trainers-v1.2.3 \
 	tiny-litert-sidecar-image.yml tiny-litert-sidecar-
 expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" golusoris/golusoris "$source_sha" "$source_ref" \
+	"$image" plurano/golusoris "$source_sha" "$source_ref" \
 	tiny-litert-sidecar-image.yml untrusted-prefix-
 expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" FAIL_TOOL=cosign \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" golusoris/golusoris "$source_sha" "$source_ref" \
+	"$image" plurano/golusoris "$source_sha" "$source_ref" \
 	tiny-litert-sidecar-image.yml tiny-litert-sidecar-
 expect_failure env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log" FAIL_TOOL=gh \
 	bash "$repo_root/scripts/ci/tiny-trainer-verify-image.sh" \
-	"$image" golusoris/golusoris "$source_sha" "$source_ref" \
+	"$image" plurano/golusoris "$source_sha" "$source_ref" \
 	tiny-litert-sidecar-image.yml tiny-litert-sidecar-
 
 workflow="$repo_root/.github/workflows/tiny-litert-sidecar-image.yml"
 check_workflow "$workflow"
 
 # Planted negatives on mutated workflow copies
+without_contracts="$suite_root/without-contracts.yml"
+sed 's/needs: \[contracts, publish-policy\]/needs: [publish-policy]/' "$workflow" >"$without_contracts"
+expect_failure_msg 'publish must need contracts' check_workflow "$without_contracts"
+
+without_pillow="$suite_root/without-pillow.yml"
+sed '/pillow-vex-exception.sh/d' "$workflow" >"$without_pillow"
+expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$without_pillow"
+
+for key in 'if: false' 'continue-on-error: true'; do
+	conditional_pillow="$suite_root/conditional-pillow.yml"
+	sed "/pillow-vex-exception.sh/a\\        $key" "$workflow" >"$conditional_pillow"
+	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
+	sed "/pillow-vex-exception.sh/a\\\\n      # A comment.\\n        $key" "$workflow" >"$conditional_pillow"
+	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
+done
+
 without_environment="$suite_root/without-environment.yml"
 sed '/environment: tiny-litert-sidecar-publish/d' "$workflow" >"$without_environment"
 expect_failure check_workflow "$without_environment"
@@ -321,5 +335,11 @@ with_hardcoded_repo="$suite_root/with-hardcoded-repo.yml"
 sed 's/echo "IMAGE_REPO=.*/echo "IMAGE_REPO=ghcr.io\/golusoris\/tiny-litert-sidecar" >> "$GITHUB_ENV"/' \
 	"$workflow" >"$with_hardcoded_repo"
 expect_failure check_workflow "$with_hardcoded_repo"
+
+with_hardcoded_plurano_repo="$suite_root/with-hardcoded-plurano-repo.yml"
+# shellcheck disable=SC2016 # The planted line keeps $GITHUB_ENV literal.
+sed 's/echo "IMAGE_REPO=.*/echo "IMAGE_REPO=ghcr.io\/plurano\/tiny-litert-sidecar" >> "$GITHUB_ENV"/' \
+	"$workflow" >"$with_hardcoded_plurano_repo"
+expect_failure check_workflow "$with_hardcoded_plurano_repo"
 
 printf 'tiny litert sidecar publication policy tests passed\n'

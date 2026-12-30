@@ -2,19 +2,42 @@
 # SPDX-License-Identifier: EUPL-1.2
 
 name: Set up repository Go toolchain
-description: Install the go.mod toolchain with the shared all-module cache key
+description: Install the go.mod toolchain; cache with the shared all-module key on Linux X64, saving only on main
 
 inputs:
   cache:
-    description: Enable the Go module and build caches
+    description: Enable the Go module and build caches on Linux X64
     required: false
     default: 'true'
 
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+    # Go cannot detect cgo library changes between runner images.
+    - id: image
+      shell: bash
+      run: |
+        printf 'name=%s\n' "${ImageOS:-none}" >> "$GITHUB_OUTPUT"
+    # Upstream caching saves on every ref and has no restore-only input; the steps below split it.
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
       with:
         go-version-file: go.mod
-        cache: ${{ inputs.cache }}
-        cache-dependency-path: '**/go.sum'
+        cache: false
+    # Only main saves and other platforms skip Go caches: they exceed the 10 GB limit and evict small caches.
+    - name: Restore and save Go caches on main
+      if: inputs.cache == 'true' && runner.os == 'Linux' && runner.arch == 'X64' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.GOMODCACHE }}
+          ${{ steps.go.outputs.GOCACHE }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}
+    - name: Restore Go caches
+      if: inputs.cache == 'true' && runner.os == 'Linux' && runner.arch == 'X64' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.GOMODCACHE }}
+          ${{ steps.go.outputs.GOCACHE }}
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.image.outputs.name }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('**/go.sum') }}

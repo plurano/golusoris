@@ -108,11 +108,30 @@ class SidecarHandler(BaseHTTPRequestHandler):
 
         return uri, sha256, labels
 
-    def _handle_load(self) -> None:
-        if not self.server.acquire_concurrency():
+    def _acquire_slot(self) -> bool:
+        """Take a concurrency slot, or answer 429 and return False."""
+        if self.server.acquire_concurrency():
+            return True
+        self._send_json(
+            HTTPStatus.TOO_MANY_REQUESTS, {"error": "concurrency limit exceeded"}
+        )
+        return False
+
+    def _send_failure(self, exc: Exception, action: str) -> None:
+        """Answer a failed /load or /classify; call only from its except block."""
+        if isinstance(exc, OversizedError):
+            self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
+        elif isinstance(exc, ValueError):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+        else:
+            logger.exception("unexpected error in /%s", action)
             self._send_json(
-                HTTPStatus.TOO_MANY_REQUESTS, {"error": "concurrency limit exceeded"}
+                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"{action} failed: {exc}"}
             )
+
+    def _handle_load(self) -> None:
+        """Load the requested model and answer 200, or the status that fits the failure."""
+        if not self._acquire_slot():
             return
         try:
             params = self._parse_load_body()
@@ -125,23 +144,14 @@ class SidecarHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
         except TimeoutError as exc:
             self._send_json(HTTPStatus.GATEWAY_TIMEOUT, {"error": str(exc)})
-        except OversizedError as exc:
-            self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            logger.exception("unexpected error in /load")
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"load failed: {exc}"}
-            )
+            self._send_failure(exc, "load")
         finally:
             self.server.release_concurrency()
 
     def _handle_classify(self) -> None:
-        if not self.server.acquire_concurrency():
-            self._send_json(
-                HTTPStatus.TOO_MANY_REQUESTS, {"error": "concurrency limit exceeded"}
-            )
+        """Classify the posted image and answer its scores, or 409 before a model is loaded."""
+        if not self._acquire_slot():
             return
         try:
             body = self._read_json_body(MAX_CLASSIFY_BODY_BYTES)
@@ -167,15 +177,8 @@ class SidecarHandler(BaseHTTPRequestHandler):
         except ModelNotLoadedError as exc:
             # classify-before-load
             self._send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
-        except OversizedError as exc:
-            self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": str(exc)})
-        except ValueError as exc:
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except Exception as exc:
-            logger.exception("unexpected error in /classify")
-            self._send_json(
-                HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"classify failed: {exc}"}
-            )
+            self._send_failure(exc, "classify")
         finally:
             self.server.release_concurrency()
 

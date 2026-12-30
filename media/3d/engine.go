@@ -14,6 +14,12 @@ import (
 	"github.com/g3n/engine/renderer"
 )
 
+const (
+	windowWidth  = 800
+	windowHeight = 600
+	windowTitle  = "G3N Application"
+)
+
 // App wraps a g3n application window.
 type App struct {
 	a *app.Application
@@ -22,10 +28,10 @@ type App struct {
 
 // NewApp returns the g3n application singleton wired with default shaders.
 //
-// g3n v0.2 manages a single global window via app.App(); window title and size
-// are owned by g3n and are no longer constructor parameters.
+// g3n manages a single global window via app.App(); the first call fixes its
+// size and title, which stay at the values g3n itself used before v0.3.0.
 func NewApp() (*App, error) {
-	a := app.App()
+	a := app.App(windowWidth, windowHeight, windowTitle)
 	r := renderer.NewRenderer(a.Gls())
 	if err := r.AddDefaultShaders(); err != nil {
 		return nil, fmt.Errorf("3d: add shaders: %w", err)

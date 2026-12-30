@@ -1,13 +1,14 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/media/game. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/media/game
 
-go 1.27.4
+go 1.27.5
 
-require github.com/hajimehoshi/ebiten/v2 v2.10.5
+require github.com/hajimehoshi/ebiten/v2 v2.10.7
 
 require (
 	github.com/ebitengine/gomobile v0.0.0-20260820040257-d11f821a26a6 // indirect
 	github.com/ebitengine/hideconsole v1.0.0 // indirect
-	github.com/ebitengine/purego v0.11.0 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 )
