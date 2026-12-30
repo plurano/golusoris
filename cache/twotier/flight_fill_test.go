@@ -270,3 +270,227 @@ func runFlightFillWriteDuringFlightWins(t *testing.T, tt *TwoTier) {
 	require.NoError(t, err)
 	require.Equal(t, 2, got)
 }
+
+// TestFlightFill_L2Decodes guards against decoding a validated L2 hit again for L1.
+func TestFlightFill_L2Decodes(t *testing.T) {
+	t.Parallel()
+	id, gate, open := newFirstDecodeGate(t)
+	open()
+	want := gatedDecodeValue{GateID: id, Value: 42}
+	stub := newStubL2()
+	raw, err := json.Marshal(want)
+	require.NoError(t, err)
+	stub.data["n:k"] = raw
+	view := NewTyped[gatedDecodeValue](newTestTwoTier(t, stub), "n")
+
+	got, getErr := view.Get(t.Context(), "k", func(context.Context) (gatedDecodeValue, error) {
+		return gatedDecodeValue{}, errUnexpectedLoad
+	})
+	require.NoError(t, getErr)
+	require.Equal(t, want, got)
+	requirePostFlightL1Hit(t, view.tt, view, want)
+	require.EqualValues(t, 2, gate.calls.Load(), "one decode for L1 and one for the caller")
+}
+
+// warmBeforeLateGet lets another flight finish between the late Get's snapshot and admission.
+func warmBeforeLateGet[First, Late ~int](t *testing.T, stub *stubL2) (*Typed[Late], uint64) {
+	t.Helper()
+	stub.data["n:a"] = []byte("1")
+	tt := newTestTwoTier(t, stub)
+	late := NewTyped[Late](tt, "n")
+	miss := late.l1Snapshot("n:a")
+	require.False(t, miss.ok)
+	require.False(t, miss.fenced)
+	first := NewTyped[First](tt, "n")
+	require.NoError(t, readCachedL2LockTestKey(t.Context(), first, "a", 1))
+	require.True(t, first.l1Snapshot("n:a").ok)
+	require.EqualValues(t, 1, stub.getCalls.Load())
+	return late, miss.epoch
+}
+
+// TestFlightFill_LateGet guards against repeating the completed flight's L2 read.
+func TestFlightFill_LateGet(t *testing.T) {
+	t.Parallel()
+	stub := newStubL2()
+	view, epoch := warmBeforeLateGet[int, int](t, stub)
+	require.NoError(t, stub.Del(t.Context(), "n:a"))
+	var loads atomic.Int32
+	got, err := view.getAfterMiss(t.Context(), "n:a", epoch, countingLoader(&loads, 3))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, stub.getCalls.Load())
+	require.Zero(t, loads.Load())
+	require.Equal(t, 1, got)
+}
+
+// TestFlightFill_LateGetEpoch keeps an older miss from using a warm entry across epochs.
+func TestFlightFill_LateGetEpoch(t *testing.T) {
+	t.Parallel()
+	armL2LockWatchdog(t)
+	stub := newStubL2()
+	view, epoch := warmBeforeLateGet[int, int](t, stub)
+	moveFencedFillEpoch(t, nil, view, epoch)
+	require.NoError(t, stub.Del(t.Context(), "n:a"))
+	var loads atomic.Int32
+	got, err := view.getAfterMiss(t.Context(), "n:a", epoch, countingLoader(&loads, 2))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, stub.getCalls.Load())
+	require.EqualValues(t, 1, loads.Load())
+	require.Equal(t, 2, got)
+	require.Equal(t, 1, view.l1Snapshot("n:a").cached)
+}
+
+// TestFlightFill_LateGetFenced keeps the warm entry from hiding a pending Set's L2 value.
+func TestFlightFill_LateGetFenced(t *testing.T) {
+	t.Parallel()
+	armL2LockWatchdog(t)
+	ctx := t.Context()
+	stub := newStubL2()
+	view, epoch := warmBeforeLateGet[int, int](t, stub)
+	entered, release, hook := blockL2Write(t, "set", "2")
+	stub.afterWrite = hook
+	write := startL2LockOperation(t, release, func() error { return view.Set(ctx, "a", 2) })
+	waitL2LockSignal(t, entered, "Set did not publish to L2")
+	var loads atomic.Int32
+	got, err := view.getAfterMiss(ctx, "n:a", epoch, countingLoader(&loads, 3))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, stub.getCalls.Load())
+	require.Zero(t, loads.Load())
+	require.Equal(t, 2, got)
+	require.False(t, view.l1Snapshot("n:a").ok)
+	release()
+	write.requireDone(t, "Set did not finish")
+}
+
+// TestFlightFill_LateGetOtherType requires a new flight even when the two types encode identically.
+func TestFlightFill_LateGetOtherType(t *testing.T) {
+	t.Parallel()
+	type other int
+	stub := newStubL2()
+	view, epoch := warmBeforeLateGet[other, int](t, stub)
+	stub.data["n:a"] = []byte("2")
+	var loads atomic.Int32
+	got, err := view.getAfterMiss(t.Context(), "n:a", epoch, countingLoader(&loads, 3))
+	require.NoError(t, err)
+	require.EqualValues(t, 2, stub.getCalls.Load())
+	require.Zero(t, loads.Load())
+	require.Equal(t, 2, got)
+	require.Equal(t, 2, view.l1Snapshot("n:a").cached)
+}
+
+type decodeOnlyInt int
+
+// MarshalJSON fails so a test can tell a handed-over L1 entry from a re-encoded one.
+func (decodeOnlyInt) MarshalJSON() ([]byte, error) {
+	return nil, errStub
+}
+
+// TestFlightFill_LateGetNoEncode guards against re-encoding a warm entry for its own type.
+func TestFlightFill_LateGetNoEncode(t *testing.T) {
+	t.Parallel()
+	stub := newStubL2()
+	view, epoch := warmBeforeLateGet[decodeOnlyInt, decodeOnlyInt](t, stub)
+	stub.data["n:a"] = []byte("2")
+	got, err := view.getAfterMiss(t.Context(), "n:a", epoch, func(context.Context) (decodeOnlyInt, error) {
+		return 0, errUnexpectedLoad
+	})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, got)
+	require.EqualValues(t, 1, stub.getCalls.Load())
+}
+
+type narrowView struct {
+	A int `json:"a"`
+}
+
+type wideView struct {
+	A int `json:"a"`
+	B int `json:"b"`
+}
+
+// TestFlightFill_WarmFlightKeepsOtherTypesFields guards a wider view that joins a flight ended by a narrower L1 entry.
+func TestFlightFill_WarmFlightKeepsOtherTypesFields(t *testing.T) {
+	t.Parallel()
+	armL2LockWatchdog(t)
+	ctx := t.Context()
+	stub := newStubL2()
+	stub.data["n:a"] = []byte(`{"a":1,"b":2}`)
+	tt := newTestTwoTier(t, stub)
+	narrow, wide := NewTyped[narrowView](tt, "n"), NewTyped[wideView](tt, "n")
+	_, err := narrow.Get(ctx, "a", func(context.Context) (narrowView, error) { return narrowView{}, errUnexpectedLoad })
+	require.NoError(t, err)
+	warm := narrow.l1Snapshot("n:a")
+	require.True(t, warm.ok)
+
+	entered, blocked := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(blocked) })
+	leader := startL2LockOperation(t, release, func() error {
+		_, _, flightErr := tt.group.Do(ctx, flightKey{key: "n:a", epoch: warm.epoch}, func(context.Context) (flightResult, error) {
+			close(entered)
+			<-blocked
+			return flightResult{warm: warm.cached}, nil
+		})
+		return flightErr
+	})
+	waitL2LockSignal(t, entered, "the warm flight did not start")
+	var got wideView
+	waiter := startL2LockOperation(t, release, func() error {
+		var getErr error
+		got, getErr = wide.Get(ctx, "a", func(context.Context) (wideView, error) { return wideView{}, errUnexpectedLoad })
+		return getErr
+	})
+	waiter.requireBlocked(t, "sync.WaitGroup.Wait", "golang.org/x/sync/singleflight.(*Group).Do(")
+	release()
+	leader.requireDone(t, "the warm flight did not end")
+	waiter.requireDone(t, "the wider view did not return")
+	require.Equal(t, wideView{A: 1, B: 2}, got)
+	require.EqualValues(t, 2, stub.getCalls.Load(), "the wider view reads the stored bytes once")
+}
+
+// TestFlightFill_ReloadCarriesBytes keeps a reload flight usable for every type even when L1 is warm for its leader.
+func TestFlightFill_ReloadCarriesBytes(t *testing.T) {
+	t.Parallel()
+	stub := newStubL2()
+	view, epoch := warmBeforeLateGet[int, int](t, stub)
+	result, err := view.fly(t.Context(), flightKey{key: "n:a", epoch: epoch, reload: true}, func(context.Context) (int, error) {
+		return 0, errUnexpectedLoad
+	})
+	require.NoError(t, err)
+	require.Equal(t, []byte("1"), result.raw)
+	require.Nil(t, result.warm)
+}
+
+// TestFlightFill_IndependentCopies protects L1 from both the loader's owner and the flight caller.
+func TestFlightFill_IndependentCopies(t *testing.T) {
+	t.Parallel()
+	for _, source := range []string{"L2", "loader"} {
+		t.Run(source, func(row *testing.T) {
+			row.Parallel()
+			stub := newStubL2()
+			if source == "L2" {
+				stub.data["n:k"] = []byte("[1]")
+			}
+			view := NewTyped[[]int](newTestTwoTier(row, stub), "n")
+			original := []int{1}
+			loads := 0
+			loader := func(context.Context) ([]int, error) {
+				loads++
+				return original, nil
+			}
+			got, err := view.Get(row.Context(), "k", loader)
+			require.NoError(row, err)
+			require.Equal(row, []int{1}, got)
+			got[0] = 2
+			require.Equal(row, []int{1}, original)
+			original[0] = 3
+			next, nextErr := view.Get(row.Context(), "k", loader)
+			require.NoError(row, nextErr)
+			require.Equal(row, []int{1}, next)
+			require.EqualValues(row, 1, stub.getCalls.Load())
+			if source == "L2" {
+				require.Zero(row, loads)
+			} else {
+				require.Equal(row, 1, loads)
+			}
+		})
+	}
+}
