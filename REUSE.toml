@@ -113,6 +113,17 @@ precedence = "override"
 SPDX-FileCopyrightText = "2025 Vectorize AI, Inc. <https://github.com/vectorize-io/hindsight>"
 SPDX-License-Identifier = "MIT"
 
+# golang-migrate v4.20.1 database/pgx/v5 driver, vendored with the atomic-step option.
+[[annotations]]
+path = ["db/migrate/internal/pgx5atomic/*.go"]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2016 Matthias Kadenbach <https://github.com/mattes/migrate>",
+  "2018 Dale Hui <https://github.com/golang-migrate/migrate>",
+  "2026 lusoris <lusoris@pm.me>",
+]
+SPDX-License-Identifier = "MIT"
+
 # KEDA external scaler protocol, vendored verbatim, and the stubs generated from it.
 [[annotations]]
 path = ["k8s/keda/internal/externalscalerpb/externalscaler.proto", "k8s/keda/internal/externalscalerpb/*.pb.go"]
