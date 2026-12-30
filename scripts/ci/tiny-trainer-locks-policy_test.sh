@@ -552,8 +552,8 @@ assert_compile_write_refused() {
 		stub_compile_pkg="$pkg" stub_compile_fault="$fault" \
 			process_locks --write "$stub_compile_src" 1 '' >"$audit_out" 2>"$audit_err" || write_status=$?
 	fi
-	if ((write_status == 0)) || [[ "$(cat "$audit_out")" == *"tiny trainer locks: write"* ]]; then
-		fail_audit_case "$case_name" "expected non-zero --write failure, got $write_status ($(cat "$audit_out" "$audit_err"))"
+	if ((write_status != 1)) || [[ "$(cat "$audit_out")" == *"tiny trainer locks: write"* ]]; then
+		fail_audit_case "$case_name" "expected --write to exit 1, got $write_status ($(cat "$audit_out" "$audit_err"))"
 	fi
 	if [[ "$pkg" == pip-audit && "$(grep -Fxc compile "$stub_docker_args")" != "$MAX_LOCK_CONTEXTS" ]]; then
 		fail_audit_case "$case_name" "expected $MAX_LOCK_CONTEXTS compile calls before failure"
@@ -572,35 +572,28 @@ assert_compile_write_refused "docker compile failure" '' docker
 for target in "${LOCK_TARGETS[@]}"; do
 	printf '# pending update\n' >>"$stub_compile_src/$target/requirements.lock"
 done
+assert_compile_write_refused "pip-audit compile without lock" pip-audit no-output
 assert_compile_write_refused "pip-audit compile failure" pip-audit fail
-printf 'fixture==1.0\n' >"$suite_root/generated.lock"
 (
 	header_count=0
-	fail_header=1
 	# shellcheck disable=SC2329 # add_spdx_header invokes this stub indirectly.
-	# Fail only the first printf of the selected header so a later success can mask it.
+	# Fail the first header write on the last lock, after the pending Copier update.
 	printf() {
 		if [[ "${2-}" == '# SPDX-FileCopyrightText:'* ]]; then
 			((header_count += 1))
-			if ((header_count == fail_header)); then
+			if ((header_count == MAX_LOCK_CONTEXTS)); then
 				return 1
 			fi
 		fi
 		# shellcheck disable=SC2059 # Forward the original printf format and arguments unchanged.
 		builtin printf "$@"
 	}
-	expect_failure add_spdx_header "$suite_root/generated.lock" "$suite_root/with-spdx.lock"
-	if ((header_count != 1)); then
-		fail_audit_case "add_spdx_header" "expected one failed header write, got $header_count"
-	fi
-	header_count=0
-	fail_header="$MAX_LOCK_CONTEXTS"
-	assert_compile_write_refused "pip-audit header printf failure" pip-audit ''
+	assert_compile_write_refused "pip-audit header printf failure" '' ''
 	if ((header_count != MAX_LOCK_CONTEXTS)); then
 		fail_audit_case "pip-audit header printf failure" "expected $MAX_LOCK_CONTEXTS headers, got $header_count"
 	fi
 )
-assert_compile_write_refused "pip-audit compile without lock" pip-audit no-output
+printf 'fixture==1.0\n' >"$suite_root/generated.lock"
 expect_failure add_spdx_header "$positive_fixture" "$suite_root"
 expect_failure materialize_lock --write "$suite_root/generated.lock" "$suite_root/missing-dir/requirements.lock"
 
@@ -625,10 +618,19 @@ assert_usage_refused --bogus
 
 # Source a copy so even a broken --write can only install into the fixture.
 (
-	cp "$repo_root/scripts/ci/tiny-trainer-locks.sh" "$stub_compile_src/scripts/ci/"
+	cp "$repo_root/scripts/ci/"{tiny-trainer-locks.sh,*.py} "$stub_compile_src/scripts/ci/"
+	mkdir -p "$stub_compile_src/.trivy"
+	cp "$stub_vex" "$stub_compile_src/.trivy/"
 	# shellcheck source=scripts/ci/tiny-trainer-locks.sh
 	source "$stub_compile_src/scripts/ci/tiny-trainer-locks.sh"
 	sidecar_dockerfile="$stub_compile_src/${sidecar_lock%/*}/Dockerfile"
+	# Control: the untouched fixture reaches Docker, so an empty Docker log below means a refusal.
+	: >"$stub_docker_args"
+	stub_audit_src="$stub_compile_src" TMPDIR="$suite_root" main --audit >"$audit_out" 2>"$audit_err" ||
+		fail_audit_case "fixture audit" "expected exit 0, got $? ($(cat "$audit_err"))"
+	if [[ ! -s "$stub_docker_args" ]]; then
+		fail_audit_case "fixture audit" "Docker did not start"
+	fi
 	cp "$no_arg_fixture" "$sidecar_dockerfile"
 	reason="$sidecar_dockerfile: missing ARG PYTHON_IMAGE= directive"
 	assert_main_status missing-version 1 --check "$reason"
