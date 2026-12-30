@@ -260,6 +260,7 @@ func validateModuleLists(p *Package) error {
 	return nil
 }
 
+// validateModuleList refuses an empty or repeated module path; name labels the list in the error.
 func validateModuleList(importPath, name string, modules []string) error {
 	seen := make(map[string]bool, len(modules))
 	for _, module := range modules {

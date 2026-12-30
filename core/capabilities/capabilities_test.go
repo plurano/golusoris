@@ -81,6 +81,7 @@ func checkLookupsAndKits(t *testing.T, idx *capabilities.Index) {
 	}
 }
 
+// TestParseValid checks every field of a full index and that omitted wraps stay nil.
 func TestParseValid(t *testing.T) {
 	t.Parallel()
 	idx, err := capabilities.Parse([]byte(valid))
@@ -95,6 +96,7 @@ func TestParseValid(t *testing.T) {
 	}
 }
 
+// TestParseWraps checks that wraps are kept and never become replacement candidates.
 func TestParseWraps(t *testing.T) {
 	t.Parallel()
 	const replacement = "    replaces: [github.com/spf13/viper]\n"
@@ -129,6 +131,7 @@ func TestParseWraps(t *testing.T) {
 	}
 }
 
+// TestParseWrapsRejects checks that empty, repeated and replaced modules are refused as wraps.
 func TestParseWrapsRejects(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
