@@ -80,13 +80,11 @@ add_spdx_header() {
 	} >"$destination"
 }
 
-# Stage the SPDX-prefixed lock before touching or comparing the committed file.
+# Install or compare a completed SPDX-prefixed candidate.
 materialize_lock() {
 	local mode="$1"
-	local generated="$2"
+	local candidate="$2"
 	local committed="$3"
-	local candidate="${generated%.lock}.with-spdx.lock"
-	add_spdx_header "$generated" "$candidate" || return 1
 	if [[ "$mode" == --write ]]; then
 		install -m 0644 "$candidate" "$committed" || return 1
 	elif ! cmp -s "$candidate" "$committed"; then
@@ -318,23 +316,32 @@ validate_lock_authority() {
 	return "$failure"
 }
 
-# Compile and materialize every target lock plus the pip-audit lock.
+# Finish every candidate before a late compile or header failure can leave a partial update.
 compile_all_locks() {
 	local mode="$1" root="$2" failure="$3" index target work
+	local -a work_dirs=() destinations=()
 	for index in "${!LOCK_TARGETS[@]}"; do
 		target="${LOCK_TARGETS[$index]}"
 		work="$tiny_trainer_lock_tmp/target-$index"
 		compile_target_lock "$root" "$target" "${process_locks_versions[$index]}" \
 			"$work" "${process_locks_cutoffs[$index]}" || return "$failure"
-		materialize_lock "$mode" "$work/requirements.lock" \
-			"$root/$target/requirements.lock" || return "$failure"
+		work_dirs+=("$work")
+		destinations+=("$root/$target/requirements.lock")
 	done
 	printf 'pip-audit==%s\n' "$PIP_AUDIT_VERSION" >"$tiny_trainer_lock_tmp/pip-audit.in" || return "$failure"
 	work="$tiny_trainer_lock_tmp/pip-audit"
 	compile_lock "$tiny_trainer_lock_tmp/pip-audit.in" "$AUDIT_PYTHON_VERSION" "$work" \
 		"$AUDIT_LOCK_EXCLUDE_NEWER" || return "$failure"
-	materialize_lock "$mode" "$work/requirements.lock" \
-		"$root/scripts/ci/tiny-trainer-pip-audit.lock" || return "$failure"
+	work_dirs+=("$work")
+	destinations+=("$root/scripts/ci/tiny-trainer-pip-audit.lock")
+
+	for work in "${work_dirs[@]}"; do
+		add_spdx_header "$work/requirements.lock" "$work/requirements.with-spdx.lock" || return "$failure"
+	done
+	for index in "${!work_dirs[@]}"; do
+		materialize_lock "$mode" "${work_dirs[$index]}/requirements.with-spdx.lock" \
+			"${destinations[$index]}" || return "$failure"
+	done
 	printf 'tiny trainer locks: %s (%d contexts)\n' "${mode#--}" "$MAX_LOCK_CONTEXTS" || return "$failure"
 }
 

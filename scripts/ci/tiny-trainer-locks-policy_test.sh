@@ -522,7 +522,7 @@ if ((check_status != 1)) || ! grep -Fq "$copier_lock is stale" "$audit_err"; the
 	fail_audit_case "stale copier lock check" "expected stale failure, got $check_status ($(cat "$audit_err"))"
 fi
 
-# Assert a failed or output-less compile leaves --write non-zero and every committed lock untouched.
+# A failed compile or header write must leave every committed lock untouched.
 assert_compile_write_refused() {
 	local case_name="$1" pkg="$2" fault="$3"
 	local snapshot_dir lock write_status=0
@@ -560,9 +560,28 @@ assert_compile_write_refused() {
 assert_compile_write_refused "copier compile without lock" copier no-output
 assert_compile_write_refused "copier compile failure" copier fail
 assert_compile_write_refused "docker compile failure" '' docker
-printf 'copier==9.19.3\n' >"$stub_compile_src/$COPIER_LOCK_TARGET/requirements.in"
+# Keep the Copier update pending so a partial write changes the fourth lock.
 assert_compile_write_refused "pip-audit compile without lock" pip-audit no-output
 assert_compile_write_refused "pip-audit compile failure" pip-audit fail
+(
+	header_count=0
+	# shellcheck disable=SC2329 # add_spdx_header invokes this stub indirectly.
+	# Fail the first header write on the last lock, after the pending Copier update.
+	printf() {
+		if [[ "${2-}" == '# SPDX-FileCopyrightText:'* ]]; then
+			((header_count += 1))
+			if ((header_count == MAX_LOCK_CONTEXTS)); then
+				return 1
+			fi
+		fi
+		# shellcheck disable=SC2059 # Forward the original printf format and arguments unchanged.
+		builtin printf "$@"
+	}
+	assert_compile_write_refused "pip-audit header printf failure" '' ''
+	if ((header_count != MAX_LOCK_CONTEXTS)); then
+		fail_audit_case "pip-audit header printf failure" "expected $MAX_LOCK_CONTEXTS headers, got $header_count"
+	fi
+)
 printf 'fixture==1.0\n' >"$suite_root/generated.lock"
 expect_failure add_spdx_header "$positive_fixture" "$suite_root"
 expect_failure materialize_lock --write "$suite_root/generated.lock" "$suite_root/missing-dir/requirements.lock"
