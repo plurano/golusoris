@@ -112,10 +112,12 @@ signature, provenance, and SBOM against the exact workflow, source tag, and
 source SHA.
 
 Dependency locks include hashes for every Python distribution. CI regenerates
-the four locks for the Gemma and LiteRT trainers, the TFLite serving sidecar,
-and `pip-audit` itself. On pull requests and in the merge queue, the trainer
-workflow checks all four locks with a pinned version of `pip-audit`; the sidecar
-workflow checks its own lock and the one of `pip-audit`. Findings fail CI unless
+five locks, one each for the Gemma and LiteRT trainers, the TFLite serving
+sidecar, `pip-audit` itself, and the application builder's Copier tool
+(`internal/scaffold/copier/requirements.lock`). On pull requests and in the
+merge queue, the trainer workflow checks all five locks with a pinned version of
+`pip-audit`; the sidecar workflow checks its own lock and the one of
+`pip-audit`. Findings fail CI unless
 a dated, unexpired `not_affected` statement in `.trivy/openvex.json` covers them.
 A publication audits only the lock of the image it is about to push and the lock
 of `pip-audit`. Resuming a tag that is already in the registry skips that audit,

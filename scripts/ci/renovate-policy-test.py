@@ -11,6 +11,7 @@ import contextlib
 import fnmatch
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -366,17 +367,110 @@ def test_split_image_authorities(found: list[dict[str, str]], content: str) -> b
     return False
 
 
+COPIER_REQUIREMENTS = "internal/scaffold/copier/requirements.in"
+PIP_REQUIREMENT_TARGETS = (
+    "ai/tiny/trainers/gemma/requirements.in",
+    "ai/tiny/trainers/litert/requirements.in",
+    COPIER_REQUIREMENTS,
+)
+PIP_REQUIREMENT_DECOYS = (
+    "ai/tiny/serve/tflite/sidecar/requirements.in",
+    "internal/scaffold/copier/requirements.lock",
+    "internal/scaffold/copier/requirementsXin",
+    f"x/{COPIER_REQUIREMENTS}",
+    f"{COPIER_REQUIREMENTS}.bak",
+    "internal/scaffold/other/requirements.in",
+    "requirements.in",
+)
+
+
+def worktree_relative_paths(root: Path = ROOT) -> tuple[str, ...]:
+    """Return every non-ignored repository path relative to root."""
+    local_vars = repo_git.local_env_names()
+    env = {key: value for key, value in os.environ.items() if key not in local_vars}
+    raw = repo_git.run_git(
+        ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        root,
+        env=env,
+    )
+    return tuple(sorted({token for token in raw.split("\0") if token}))
+
+
+def pip_requirements_patterns_valid(
+    config: dict[str, object], candidates: tuple[str, ...]
+) -> bool:
+    """Require pip_requirements patterns to match the exact pinned files and no other."""
+    manager = config.get("pip_requirements")
+    if not isinstance(manager, dict):
+        return False
+    patterns = manager.get("managerFilePatterns")
+    if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+        return False
+    matched = tuple(
+        path
+        for path in sorted({*candidates, *PIP_REQUIREMENT_TARGETS, *PIP_REQUIREMENT_DECOYS})
+        if any(matches_file(pat, path) for pat in patterns)
+    )
+    return matched == tuple(sorted(PIP_REQUIREMENT_TARGETS))
+
+
+def pip_requirements_negative_controls(
+    config: dict[str, object], candidates: tuple[str, ...]
+) -> bool:
+    """Refuse removed, unanchored, unescaped, or widened pip_requirements patterns."""
+    trainer_pattern = "/^ai/tiny/trainers/(?:gemma|litert)/requirements\\.in$/"
+    mutants = (
+        ("copier missing", [trainer_pattern]),
+        (
+            "unescaped dot",
+            [trainer_pattern, "/^internal/scaffold/copier/requirements.in$/"],
+        ),
+        (
+            "unanchored",
+            [trainer_pattern, "/internal/scaffold/copier/requirements\\.in/"],
+        ),
+        (
+            "widened directory",
+            [trainer_pattern, "/^internal/scaffold/[^/]+/requirements\\.in$/"],
+        ),
+        ("all requirements.in", ["/requirements\\.in$/"]),
+    )
+    for label, patterns in mutants:
+        mutated = {**config, "pip_requirements": {"managerFilePatterns": patterns}}
+        if pip_requirements_patterns_valid(mutated, candidates):
+            print(
+                f"pip_requirements negative control ({label}) was accepted",
+                file=sys.stderr,
+            )
+            return False
+    return True
+
+
+def test_direct_python_pins(config: dict[str, object]) -> bool:
+    """Require exact == pins and exclusive pip_requirements pattern matching."""
+    candidates = worktree_relative_paths(ROOT)
+    if not pip_requirements_patterns_valid(config, candidates):
+        print("Renovate pip_requirements matched unexpected file paths", file=sys.stderr)
+        return False
+    if not pip_requirements_negative_controls(config, candidates):
+        return False
+    for relative in PIP_REQUIREMENT_TARGETS:
+        content = (ROOT / relative).read_text(encoding="utf-8")
+        pins = [line for line in content.splitlines() if line and not line.startswith("#")]
+        if not pins or any("==" not in line for line in pins):
+            print(f"direct Python requirement is not exactly pinned: {relative}", file=sys.stderr)
+            return False
+    return True
+
+
 def test_trainer_manager_coverage(config: dict[str, object]) -> bool:
-    """Require Renovate ownership for both trainer bases and direct Python pins."""
+    """Require Renovate ownership for trainer bases and exact direct Python pins."""
     expected = {
         "dockerfile": (
             "ai/tiny/trainers/gemma/Dockerfile",
             "ai/tiny/trainers/litert/Dockerfile",
         ),
-        "pip_requirements": (
-            "ai/tiny/trainers/gemma/requirements.in",
-            "ai/tiny/trainers/litert/requirements.in",
-        ),
+        "pip_requirements": PIP_REQUIREMENT_TARGETS,
     }
     for manager_name, paths in expected.items():
         manager = config.get(manager_name)
@@ -391,13 +485,7 @@ def test_trainer_manager_coverage(config: dict[str, object]) -> bool:
             if not any(matches_file(str(pattern), path) for pattern in patterns):
                 print(f"Renovate {manager_name} does not own {path}", file=sys.stderr)
                 return False
-    for relative in expected["pip_requirements"]:
-        content = (ROOT / relative).read_text(encoding="utf-8")
-        pins = [line for line in content.splitlines() if line and not line.startswith("#")]
-        if not pins or any("==" not in line for line in pins):
-            print(f"trainer direct requirement is not exactly pinned: {relative}", file=sys.stderr)
-            return False
-    return test_trainer_frontend_pins(expected["dockerfile"])
+    return test_direct_python_pins(config) and test_trainer_frontend_pins(expected["dockerfile"])
 
 
 def test_trainer_frontend_pins(paths: tuple[str, ...]) -> bool:
@@ -1370,6 +1458,15 @@ PRESET = "github>plurano/horistes"
 # The preset holds minimumReleaseAge "3 days" and switches github-runner proposals off.
 MINIMUM_RELEASE_AGE = "3 days"
 ENGINE_RULE_DESCRIPTION = "praetor-managed engine: updates arrive in one coordinated adoption pull request"
+ENGINE_PACKAGE_NAMES = [
+    "github.com/cordanaLLM/praetor",
+    "github.com/cordanaLLM/praetor/**",
+    "github.com/cordanaLLM/praetor/cmd/standardsctl",
+    "cordanaLLM/praetor",
+    "cordanaLLM/praetor/**",
+    "tekmora/praetor",
+    "tekmora/praetor/**",
+]
 
 
 def extends_preset(config: dict[str, object]) -> bool:
@@ -1383,6 +1480,7 @@ def disabled_engine_age(rule: dict[str, object]) -> bool:
     return (
         rule.get("enabled") is False
         and rule.get("description") == ENGINE_RULE_DESCRIPTION
+        and rule.get("matchPackageNames") == ENGINE_PACKAGE_NAMES
         and rule.get("minimumReleaseAge") == "7 days"
     )
 
@@ -1420,7 +1518,8 @@ def minimum_age_mutants(config: dict[str, object]) -> dict[str, dict[str, object
     unfiltered["internalChecksFilter"] = "none"
     overridden = json.loads(json.dumps(config))
     overridden["packageRules"].append({"matchManagers": ["gomod"], "minimumReleaseAge": "0 days"})
-    engine = {"description": ENGINE_RULE_DESCRIPTION, "minimumReleaseAge": "7 days"}
+    without_packages = {"description": ENGINE_RULE_DESCRIPTION, "minimumReleaseAge": "7 days"}
+    engine = {**without_packages, "matchPackageNames": ENGINE_PACKAGE_NAMES}
     disabled = {**engine, "enabled": False}
     variants = {
         "engine rule enabled": {**engine, "enabled": True},
@@ -1428,6 +1527,15 @@ def minimum_age_mutants(config: dict[str, object]) -> dict[str, dict[str, object
         "engine rule with numeric enabled": {**engine, "enabled": 0},
         "engine age changed": {**disabled, "minimumReleaseAge": "0 days"},
         "other disabled rule": {**disabled, "description": ENGINE_RULE_DESCRIPTION + " extra"},
+        "engine rule with wrong package": {
+            **disabled,
+            "matchPackageNames": ["github.com/google/uuid", *ENGINE_PACKAGE_NAMES[1:]],
+        },
+        "engine rule missing matchPackageNames": {**without_packages, "enabled": False},
+        "engine rule with extra package": {
+            **disabled,
+            "matchPackageNames": [*ENGINE_PACKAGE_NAMES, "github.com/google/uuid"],
+        },
     }
     mutants = {
         "preset removed": without_preset(config),

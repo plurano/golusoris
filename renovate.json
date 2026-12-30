@@ -31,7 +31,8 @@
   },
   "pip_requirements": {
     "managerFilePatterns": [
-      "/^ai/tiny/trainers/(?:gemma|litert)/requirements\\.in$/"
+      "/^ai/tiny/trainers/(?:gemma|litert)/requirements\\.in$/",
+      "/^internal/scaffold/copier/requirements\\.in$/"
     ]
   },
   "devcontainer": {
