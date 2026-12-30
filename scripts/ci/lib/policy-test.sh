@@ -69,7 +69,7 @@ expect_failure_msg() {
 	local err status=0
 	err="$("$@" 2>&1 >/dev/null)" || status=$?
 	((status != 0)) || {
-		printf 'expected failure: %s\n' "$*" >&2
+		printf 'expected failure: %s (%s)\n' "$*" "$want" >&2
 		return 1
 	}
 	grep -Fq -- "$want" <<<"$err" || {
@@ -105,10 +105,10 @@ require_unconditional_step() {
 	local block
 	block="$(awk -v marker="      - name: $step" '
 		$0 == marker { active = 1; next }
-		active && /^      - name:/ { exit }
+		active && /^      -[[:space:]]/ { exit }
 		active { print }
 	' "$path")"
-	if [[ -z "$block" ]] || grep -Eq '^        if:' <<<"$block"; then
+	if [[ -z "$block" ]] || grep -Eq '^        (if|continue-on-error)[[:space:]]*:' <<<"$block"; then
 		printf '%s must run %s on new and resumed publication\n' "$path" "$step" >&2
 		return 1
 	fi

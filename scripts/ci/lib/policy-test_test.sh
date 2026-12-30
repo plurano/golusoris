@@ -141,6 +141,7 @@ fi
 expect_failure_msg 'boom' bash -c 'printf boom >&2; exit 3'
 expect_failure_matching 'wrong failure for' expect_failure_msg boom bash -c 'printf boom; exit 1'
 expect_failure_matching 'expected failure:' expect_failure_msg boom bash -c 'printf boom >&2'
+expect_failure_matching 'expected failure: true (boom)' expect_failure_msg boom true
 expect_failure_matching 'expected a failure message' expect_failure_msg '' false
 expect_failure_matching 'expected a command' expect_failure_msg boom
 expect_failure_matching 'expected a command' expect_failure_msg boom ''
@@ -158,6 +159,8 @@ for check in check_publish_policy check_publish_literals check_publish_release p
 	check_release_mutations check_publish_mutations; do
 	expect_failure_matching 'expected a workflow file' "$check" ''
 done
+expect_failure_matching 'expected a call log' check_attestation_calls ''
+expect_failure_matching 'expected a verifier' check_attestation_mutations ''
 expect_failure_matching 'expected a deprecated command' check_publish_exclusions "$steps" ''
 expect_failure_matching 'expected a nonempty workflow' check_publish_exclusions /dev/null deprecated
 expect_failure_matching 'expected a nonempty workflow' check_publish_exclusions "$suite_root" deprecated
@@ -166,5 +169,12 @@ expect_failure_matching 'lacks required publication control: Missing' require_li
 expect_failure_matching 'expected a file' require_literal '' First
 expect_failure_matching 'expected a literal' require_literal "$steps"
 expect_failure_matching 'expected a literal' require_literal "$steps" First ''
+
+# A later step may tolerate errors without changing the required step.
+printf '%s\n' '      - name: First' '        run: verify' \
+	'      - run: notify' '        continue-on-error: true' \
+	'      - name: Last' '        continue-on-error: true' '        run: report' >"$steps"
+require_unconditional_step "$steps" First
+expect_failure_msg 'must run Last on new and resumed publication' require_unconditional_step "$steps" Last
 
 printf 'policy-test library tests passed\n'

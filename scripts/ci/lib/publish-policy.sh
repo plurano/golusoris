@@ -25,7 +25,7 @@ check_publish_policy() {
 	local expected_ref="refs/tags/${prefix}v1.2.3"
 	local verifier="${repo_root:?}/scripts/ci/tiny-trainer-verify-image.sh" call_log="${suite_root:?}/calls"
 	local -a verifier_env=(env PATH="$suite_root/bin:$PATH" CALL_LOG="$call_log")
-	local tool literal
+	local tool
 	check_workflow "$workflow" || return 1
 	mkdir -p "$suite_root/bin" || return 1
 	for tool in cosign gh; do
@@ -43,18 +43,12 @@ check_publish_policy() {
 		$'--source-ref\t'"$expected_ref" \
 		$'--predicate-type\thttps://slsa.dev/provenance/v1' \
 		$'--predicate-type\thttps://spdx.dev/Document/v2.3' || return 1
-	if (($(grep -c '^gh' "$call_log") != 2)); then
-		printf 'expected provenance and SBOM verification calls\n' >&2
-		return 1
-	fi
-	# One predicate verified without its source or signer would accept a foreign attestation.
-	for literal in $'--source-digest\t'"$source_sha" \
-		$'--signer-workflow\tplurano/golusoris/.github/workflows/'"$file"; do
-		if (($(grep '^gh' "$call_log" | grep -Fc -- "$literal") != 2)); then
-			printf 'both attestation checks must pass %s\n' "$literal" >&2
-			return 1
-		fi
-	done
+	check_attestation_calls "$call_log" "$source_sha" "$file" || return 1
+	cp "$call_log" "$suite_root/extra-call" || return 1
+	printf 'gh\tattestation\tverify\n' >>"$suite_root/extra-call" || return 1
+	expect_failure_msg 'expected provenance and SBOM verification calls' \
+		check_attestation_calls "$suite_root/extra-call" "$source_sha" "$file" || return 1
+	check_attestation_mutations "$verifier" "$image" "$source_sha" "$source_ref" "$file" "$prefix" || return 1
 
 	expect_failure "${verifier_env[@]}" bash "$verifier" \
 		"$image" plurano/golusoris "$source_sha" refs/heads/main "$file" "$prefix" || return 1
@@ -64,11 +58,52 @@ check_publish_policy() {
 	done
 }
 
+# One predicate verified without its source or signer would accept a foreign attestation.
+check_attestation_calls() {
+	local call_log="${1:?expected a call log}" source_sha="${2:?expected a SHA}"
+	local file="${3:?expected a workflow file}" literal
+	if (($(grep -c '^gh' "$call_log") != 2)); then
+		printf 'expected provenance and SBOM verification calls\n' >&2
+		return 1
+	fi
+	for literal in $'--source-digest\t'"$source_sha" \
+		$'--signer-workflow\tplurano/golusoris/.github/workflows/'"$file"; do
+		if (($(grep '^gh' "$call_log" | grep -Fc -- "$literal") != 2)); then
+			printf 'both attestation checks must pass %s\n' "$literal" >&2
+			return 1
+		fi
+	done
+}
+
+# Both predicates share one command, so only the targeted iteration may lose the flag.
+check_attestation_mutations() {
+	local verifier="${1:?expected a verifier}" image="$2" source_sha="$3" source_ref="$4" file="$5" prefix="$6"
+	local flag predicate copy log
+	for flag in --source-digest --signer-workflow; do
+		for predicate in slsa spdx; do
+			copy="$suite_root/$predicate-without-${flag#--}.sh"
+			log="$copy.calls"
+			awk -v flag="$flag" -v predicate="$predicate" '
+				/^[[:space:]]+gh attestation verify / {
+					print "if [[ $predicate == https://" predicate ".dev/* ]]; then"
+					active = 1
+				}
+				active && /^done$/ { print "else"; printf "%s", original; print "fi"; active = 0 }
+				active { original = original $0 ORS; if ($1 == flag) next }
+				{ print }
+			' "$verifier" >"$copy" || return 1
+			env PATH="$suite_root/bin:$PATH" CALL_LOG="$log" bash "$copy" \
+				"$image" plurano/golusoris "$source_sha" "$source_ref" "$file" "$prefix" || return 1
+			expect_failure_msg "both attestation checks must pass $flag" \
+				check_attestation_calls "$log" "$source_sha" "$file" || return 1
+		done
+	done
+}
+
 # Both images must use the same release controls.
 check_publish_literals() {
 	local path="${1:?expected a workflow file}"
 	local -a literals=(
-		"artifact-metadata: write"
 		"ref: \${{ github.sha }}"
 		"\"\$REF_TYPE\" != tag"
 		"\"\$FULL_REF\" != \"refs/tags/\$expected_tag\""
@@ -90,7 +125,7 @@ check_publish_literals() {
 publish_job_block() {
 	awk '
 		/^  publish:/ { active = 1; next }
-		active && /^  [a-z0-9_-]+:/ { exit }
+		active && /^  [^ #]/ { exit }
 		active { print }
 	' "${1:?expected a workflow file}"
 }
@@ -214,14 +249,24 @@ check_publish_exclusions() {
 
 # A release bound to another environment, switch, tag or caller must be refused.
 check_release_mutations() {
-	local workflow="${1:?expected a workflow file}" copy="${suite_root:?}/without-permission.yml"
-	local permission
-	# Dropping the line from the publish job alone leaves a same-named line elsewhere in place.
+	local workflow="${1:?expected a workflow file}" copy permission job key
+	# A permission granted to another job cannot authorize publication.
 	for permission in 'contents: read' 'packages: write' 'id-token: write' \
 		'attestations: write' 'artifact-metadata: write'; do
-		awk -v line="      $permission" '/^  publish:/ { on = 1 } !(on && $0 == line)' \
-			"$workflow" >"$copy" || return 1
-		expect_failure_msg "$permission" check_workflow "$copy" || return 1
+		copy="${suite_root:?}/without-${permission%%:*}.yml"
+		awk -v line="      $permission" '
+			/^  [^ #]/ { on = ($0 ~ /^  publish:/) }
+			!(on && $0 == line)
+		' "$workflow" >"$copy" || return 1
+		expect_failure_msg "publish job lacks required control: $permission" check_workflow "$copy" || return 1
+	done
+
+	for job in extra Extra _extra-2; do
+		copy="$suite_root/permission-in-$job.yml"
+		cp "$suite_root/without-packages.yml" "$copy" || return 1
+		printf '%s\n' "  $job:" '    permissions:' '      packages: write' \
+			'    runs-on: ubuntu-latest' '    steps:' '      - run: echo extra' >>"$copy" || return 1
+		expect_failure_msg 'publish job lacks required control: packages: write' check_workflow "$copy" || return 1
 	done
 
 	copy="$suite_root/without-contracts.yml"
@@ -252,10 +297,13 @@ check_release_mutations() {
 	sed 's/^\( *tiny-[a-z-]*\.yml \)tiny-[a-z-]*-$/\1bad-prefix-/' "$workflow" >"$copy" || return 1
 	expect_failure_msg 'must pass workflow filename and tag prefix' check_workflow "$copy" || return 1
 
-	copy="$suite_root/conditional-identity.yml"
-	awk '{ print } /- name: Verify published supply-chain identity/ { print "        if: always()" }' \
-		"$workflow" >"$copy" || return 1
-	expect_failure_msg 'must run Verify published supply-chain identity' check_workflow "$copy"
+	for key in 'if: always()' 'continue-on-error: true'; do
+		copy="$suite_root/identity-${key%%:*}.yml"
+		awk -v key="        $key" '{ print } /- name: Verify published supply-chain identity/ { print key }' \
+			"$workflow" >"$copy" || return 1
+		expect_failure_msg 'must run Verify published supply-chain identity on new and resumed publication' \
+			check_workflow "$copy" || return 1
+	done
 }
 
 # Use the caller's full policy so each mutation also exercises suite-specific constraints.
