@@ -56,6 +56,11 @@ expect_failure_matching() {
 
 # Combined output would let stdout mask an unrelated failure on stderr.
 expect_failure_msg() {
+	local exact=false
+	if [[ "${1:-}" == --exact ]]; then
+		exact=true
+		shift
+	fi
 	if [[ -z "${1:-}" ]]; then
 		printf 'expected a failure message\n' >&2
 		return 1
@@ -69,13 +74,13 @@ expect_failure_msg() {
 	local err status=0
 	err="$("$@" 2>&1 >/dev/null)" || status=$?
 	((status != 0)) || {
-		printf 'expected failure: %s\n' "$*" >&2
+		printf 'expected failure: %s (%s)\n' "$*" "$want" >&2
 		return 1
 	}
-	grep -Fq -- "$want" <<<"$err" || {
+	if [[ "$err" != *"$want"* || ( "$exact" == true && "$err" != "$want" ) ]]; then
 		printf 'wrong failure for %s: %s\n' "$*" "$err" >&2
 		return 1
-	}
+	fi
 }
 
 # Literal string check so required publication controls and flags cannot be omitted.
@@ -98,18 +103,11 @@ require_literal() {
 	done
 }
 
-# Unconditional step guard so validation and signing cannot be skipped on new or resumed runs.
-require_unconditional_step() {
-	local path="$1"
-	local step="$2"
-	local block
-	block="$(awk -v marker="      - name: $step" '
+# Stop at any following step, including an unnamed run or uses entry.
+policy_step_block() {
+	awk -v marker="      - name: $2" '
 		$0 == marker { active = 1; next }
-		active && /^      - name:/ { exit }
+		active && /^      -[[:space:]]/ { exit }
 		active { print }
-	' "$path")"
-	if [[ -z "$block" ]] || grep -Eq '^        if:' <<<"$block"; then
-		printf '%s must run %s on new and resumed publication\n' "$path" "$step" >&2
-		return 1
-	fi
+	' "$1"
 }
