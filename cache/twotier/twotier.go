@@ -153,8 +153,8 @@ func (t *Typed[V]) key(k string) string {
 // tier that has it wins and back-fills the faster tiers it skipped.
 // Concurrent unfenced misses for the same key and epoch share one load, and
 // each decodes the stored bytes as its own type. If a second L1 check inside
-// that shared call finds a value instead, waiting views of the same type reuse
-// it and views of other types share one load.
+// that shared call finds a value instead, only waiting views of the same type
+// reuse it. Views of other types go on to load.
 // The load fills L1 before releasing waiters unless a concurrent write
 // superseded or fenced the fill, or decoding as the leader's type failed.
 // Views sharing a prefix fill L1 with the load leader's type. A later load can replace it with a different type.
