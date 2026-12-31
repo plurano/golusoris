@@ -474,6 +474,9 @@ expect_identity_rejection job-env-expression 'jobs.gosec.env: variable for all s
 # A container mapping can set the same variables.
 # shellcheck disable=SC2016 # Match and plant literal GitHub expressions.
 readonly container_line='/^  gosec:$/,/^  vuln:$/s/^    container: ${{ inputs.container }}$/'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection container-image-only 'jobs.gosec.container.image: job container is not on the list' \
+	"$container_line"'    container: {image: "${{ inputs.container }}"}/'
 # shellcheck disable=SC2016 # Plant literal GitHub expressions.
 expect_identity_rejection container-env 'jobs.gosec.container.env.SHELLOPTS: job container' \
 	"$container_line"'    container:\n      image: ${{ inputs.container }}\n      env:\n        SHELLOPTS: noexec/'
@@ -495,6 +498,16 @@ expect_identity_rejection spectral-overwritten 'spectral: no pinned identity che
 	's/^          printf .repository=.*$/          sha=main\n&/'
 expect_identity_rejection spectral-early-exit 'spectral: no pinned identity check step' \
 	'/id: workflow-source$/,/set -euo pipefail/s/set -euo pipefail/&\n          exit 0/'
+# The resolve step calls jq, so nothing may run between the job's checkout and that step.
+expect_identity_rejection spectral-after-helper "spectral: identity check must directly follow the job's checkout" \
+	'/^      - name: Resolve called workflow source$/i\      - uses: actions/checkout@v7\n        with:\n          repository: example/helper'
+# shellcheck disable=SC2016 # Plant a literal runtime variable.
+expect_identity_rejection spectral-earlier-step "spectral: identity check must directly follow the job's checkout" \
+	'/^      - name: Resolve called workflow source$/i\      - run: echo "$PWD/bin" >> "$GITHUB_PATH"'
+expect_identity_rejection spectral-first-step-other "spectral: identity check must directly follow the job's checkout" \
+	'/^  spectral:$/,/^  apidiff:$/s/- \*checkout$/- run: "true"/'
+expect_identity_rejection spectral-first-step-helper "spectral: identity check must directly follow the job's checkout" \
+	'/^  spectral:$/,/^  apidiff:$/s/- \*checkout$/- {uses: actions\/checkout@v7, with: {repository: example\/helper}}/'
 # A condition continued on the next line is read whole, as GitHub reads it.
 expect_loose_helper_rejection helper-continued-condition build \
 	"        if: inputs.system-packages != ''\\n          || always()\\n"
@@ -505,6 +518,12 @@ expect_loose_helper_rejection helper-block-condition build \
 # shellcheck disable=SC2016 # Plant against literal GitHub expressions.
 expect_identity_rejection helper-other-revision 'helper checkout does not take the checked revision' \
 	's/ref: ${{ fromJSON(toJSON(job)).workflow_sha }}/ref: main/'
+# shellcheck disable=SC2016 # Match a literal GitHub expression.
+expect_identity_rejection helper-other-repository 'helper checkout does not take the checked revision' \
+	's#repository: ${{ fromJSON(toJSON(job)).workflow_repository }}#repository: example/helper#'
+# shellcheck disable=SC2016 # Match a literal GitHub expression.
+expect_identity_rejection helper-other-repository-spectral 'spectral: helper checkout does not take the checked revision' \
+	's#repository: ${{ steps.workflow-source.outputs.repository }}#repository: example/helper#'
 expect_identity_rejection helper-no-revision 'helper checkout does not take the checked revision' \
 	'/ref: .*workflow_sha }}$/d'
 expect_identity_rejection helper-revision-twice 'helper checkout does not take the checked revision' \
