@@ -74,8 +74,10 @@ commit_all() {
 # new_repo initializes a fixture repository with the hook, its build script and a known origin/main.
 new_repo() {
 	local root="$suite_root/$1"
-	mkdir -p "$root/scripts/ci" "$root/scripts/hooks" "$root/tools" "$root/docs"
+	mkdir -p "$root/scripts/ci/lib" "$root/scripts/hooks" "$root/tools" "$root/docs"
 	install -m 0755 "$repo_root/scripts/ci/mkdocs-build.sh" "$root/scripts/ci/mkdocs-build.sh"
+	install -m 0644 "$repo_root/scripts/ci/lib/lint-tools.sh" \
+		"$root/scripts/ci/lib/lint-tools.sh"
 	install -m 0755 "$repo_root/scripts/hooks/mkdocs.sh" "$root/scripts/hooks/mkdocs.sh"
 	install -m 0644 "$repo_root/scripts/hooks/lib.sh" "$root/scripts/hooks/lib.sh"
 	install -m 0644 "$repo_root/tools/tool-versions.env" "$root/tools/tool-versions.env"

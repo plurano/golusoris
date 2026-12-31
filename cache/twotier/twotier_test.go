@@ -158,7 +158,7 @@ func newTestTwoTier(t *testing.T, l2 l2) *TwoTier {
 		logger:    slog.New(slog.DiscardHandler),
 		l2TTL:     time.Minute,
 		l2Timeout: defaultL2Timeout,
-		group:     singleflight.New[flightKey, []byte](),
+		group:     singleflight.New[flightKey, flightResult](),
 	}
 }
 

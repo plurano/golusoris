@@ -85,6 +85,16 @@ type flightKey struct {
 	key    string
 	epoch  uint64
 	fenced bool
+	load   bool // Ordinary misses and mismatched warm waiters must share a flight that always returns bytes.
+}
+
+// warmValue preserves the leader's exact view type even when a waiter accepts any dynamic value.
+type warmValue[V any] struct{ value V }
+
+// flightResult holds either the stored bytes or, with raw nil, the L1 entry that ended the flight.
+type flightResult struct {
+	raw  []byte
+	warm any
 }
 
 const l2StripeCount = 64
@@ -114,7 +124,7 @@ type TwoTier struct {
 	epoch            uint64
 	l2Pending        [l2StripeCount]pendingWrite
 	prefixPending    pendingWrite // The exclusive prefix gate admits one prefix delete at a time.
-	group            *singleflight.Group[flightKey, []byte]
+	group            *singleflight.Group[flightKey, flightResult]
 	origin           string
 	broadcaster      Broadcaster
 	broadcastTimeout time.Duration
@@ -140,12 +150,12 @@ func (t *Typed[V]) key(k string) string {
 }
 
 // Get returns the value for k, reading through L1 → L2 → loader. The first
-// tier that has it wins and back-fills the faster tiers it skipped. Concurrent
-// Gets for the same key share one flight, which fills L1 before any waiter is
-// released so a Get that starts after the flight ends finds the entry (unless a
-// concurrent write superseded or fenced the fill, or decoding as V failed). If
-// two typed views share a prefix with different V, the L1 entry holds the
-// first caller's type.
+// tier that has it wins and back-fills the faster tiers it skipped. Only views
+// of the same type can reuse a warm L1 recheck. Other waiters and concurrent
+// unfenced misses share one load per key and epoch and decode the stored bytes
+// as their own type. The load fills L1 before releasing waiters unless a
+// concurrent write superseded or fenced the fill, or decoding as the leader's type failed.
+// Views sharing a prefix fill L1 with the load leader's type. A later load can replace it with a different type.
 //
 // Each Get fenced by a pending shared-L2 write reads L2 on its own. A decodable
 // hit wins. An L2 error uses the current warm L1 entry when present. An L2 miss,
@@ -167,23 +177,48 @@ func (t *Typed[V]) Get(ctx context.Context, k string, loader Loader[V]) (V, erro
 		return snapshot.cached, nil
 	}
 
-	flight := flightKey{key: key, epoch: snapshot.epoch}
-	raw, _, err := t.tt.group.Do(ctx, flight, func(flightCtx context.Context) ([]byte, error) {
-		loaded, loadErr := t.load(flightCtx, key, snapshot.epoch, loader)
-		if loadErr != nil {
-			return nil, loadErr
+	return t.getAfterMiss(ctx, key, snapshot.epoch, loader)
+}
+
+// getAfterMiss keeps callers from different mutation epochs in separate flights.
+func (t *Typed[V]) getAfterMiss(ctx context.Context, key string, epoch uint64, loader Loader[V]) (V, error) {
+	flight := flightKey{key: key, epoch: epoch}
+	result, _, err := t.tt.group.Do(ctx, flight, func(flightCtx context.Context) (flightResult, error) {
+		// Another flight may have filled L1 between the miss and this flight.
+		current := t.l1Snapshot(key)
+		if current.ok && current.epoch == epoch && !current.fenced {
+			return flightResult{warm: warmValue[V]{current.cached}}, nil
 		}
-		if value, decodeErr := decodeLoadedValue[V](loaded); decodeErr == nil {
-			t.setL1IfCurrent(key, value, snapshot.epoch)
-		}
-		return loaded, nil
+		return t.loadFlight(flightCtx, key, epoch, loader)
 	})
+	if err == nil && result.raw == nil {
+		if warm, ok := result.warm.(warmValue[V]); ok {
+			return warm.value, nil
+		}
+		// The leader's type may lack fields of V, so only a flight that carries the stored bytes can answer.
+		result, err = t.loadFlight(ctx, key, epoch, loader)
+	}
 	if err != nil {
 		var zero V
 		return zero, fmt.Errorf("cache/twotier: get %q: %w", key, err)
 	}
+	return decodeLoadedValue[V](result.raw)
+}
 
-	return decodeLoadedValue[V](raw)
+// loadFlight fills L1 before releasing waiters from either path.
+func (t *Typed[V]) loadFlight(ctx context.Context, key string, epoch uint64, loader Loader[V]) (flightResult, error) {
+	flight := flightKey{key: key, epoch: epoch, load: true}
+	result, _, err := t.tt.group.Do(ctx, flight, func(flightCtx context.Context) (flightResult, error) {
+		raw, value, loadErr := t.load(flightCtx, key, epoch, loader)
+		if loadErr != nil {
+			return flightResult{}, loadErr
+		}
+		if value != nil {
+			t.setL1IfCurrent(key, *value, epoch)
+		}
+		return flightResult{raw: raw}, nil
+	})
+	return result, err //nolint:wrapcheck // getAfterMiss adds the key once for both flights.
 }
 
 type l1ReadSnapshot[V any] struct {
@@ -241,14 +276,15 @@ func (t *Typed[V]) getFenced(ctx context.Context, key string, snapshot l1ReadSna
 // loadFenced shares origin work without letting a fenced Get back-fill either tier.
 func (t *Typed[V]) loadFenced(ctx context.Context, key string, epoch uint64, loader Loader[V]) (V, error) {
 	flight := flightKey{key: key, epoch: epoch, fenced: true}
-	raw, _, err := t.tt.group.Do(ctx, flight, func(ctx context.Context) ([]byte, error) {
-		return encodeLoadedValue(ctx, loader)
+	result, _, err := t.tt.group.Do(ctx, flight, func(ctx context.Context) (flightResult, error) {
+		raw, loadErr := encodeLoadedValue(ctx, loader)
+		return flightResult{raw: raw}, loadErr
 	})
 	if err != nil {
 		var zero V
 		return zero, fmt.Errorf("cache/twotier: get %q: %w", key, err)
 	}
-	return decodeLoadedValue[V](raw)
+	return decodeLoadedValue[V](result.raw)
 }
 
 // decodeLoadedValue restores the typed value returned by a shared flight.
@@ -290,18 +326,14 @@ func (t *TwoTier) fillFenced(key string) bool {
 	return (pending.active && pending.key == key) || (prefix.active && strings.HasPrefix(key, prefix.key))
 }
 
-// load runs inside singleflight: it returns a decodable L2 hit, or falls back
-// to loader (deleting any corrupt L2 entry first) and writes L2 if the epoch
-// is still current. The flight callback decodes the returned JSON bytes to
-// fill L1 before any waiter is released, so a Get that starts after the flight
-// ends finds the entry, and returns the bytes for each caller to decode.
-func (t *Typed[V]) load(ctx context.Context, key string, epoch uint64, loader Loader[V]) ([]byte, error) {
+// load keeps an independent decode for L1 so each waiter can decode the shared bytes as its own type.
+func (t *Typed[V]) load(ctx context.Context, key string, epoch uint64, loader Loader[V]) ([]byte, *V, error) {
 	if raw, ok, err := t.tt.getL2(ctx, key); err != nil {
 		t.tt.logger.WarnContext(ctx, "cache/twotier: L2 get failed, falling through", slog.Any("error", err))
 	} else if ok {
 		var cached V
 		if decodeErr := json.Unmarshal(raw, &cached); decodeErr == nil {
-			return raw, nil
+			return raw, &cached, nil
 		}
 		t.tt.logger.WarnContext(ctx, "cache/twotier: corrupt L2 value, falling through",
 			slog.String("key", key))
@@ -313,12 +345,17 @@ func (t *Typed[V]) load(ctx context.Context, key string, epoch uint64, loader Lo
 
 	raw, err := encodeLoadedValue(ctx, loader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if serr := t.tt.setL2IfCurrent(ctx, key, raw, epoch); serr != nil {
 		t.tt.logger.WarnContext(ctx, "cache/twotier: L2 set failed", slog.Any("error", serr))
 	}
-	return raw, nil
+	var value V
+	if decodeErr := json.Unmarshal(raw, &value); decodeErr == nil {
+		return raw, &value, nil
+	}
+	// Other views may still decode the bytes even if the leader cannot populate L1.
+	return raw, nil, nil
 }
 
 // encodeLoadedValue carries the loader result between typed callers in a flight.
