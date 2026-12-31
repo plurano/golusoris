@@ -234,6 +234,7 @@ required_counts() {
 	require_count "$path" minimum 2 --index
 }
 
+# A grep without a match exits 1, which counts as 0 here; any other failure ends the check.
 require_count() {
 	local path="$1" kind="$2" limit="$3" literal="$4" count
 	count="$(grep -Fc -- "$literal" "$path")" || [[ $? == 1 ]] || return 1
@@ -262,6 +263,7 @@ expected_calls() {
 	done
 }
 
+# Compare byte for byte, so an extra or reordered call is refused too.
 check_calls() {
 	local log="${1:?expected a call log}"
 	if ! expected_calls | cmp -s "$log" -; then
@@ -276,6 +278,7 @@ run_verifier() {
 		bash "$1" "$image" plurano/golusoris "$source_sha" "$3" "$workflow_file" "$4"
 }
 
+# The call log is discarded because only the exit status decides whether the verifier refused.
 require_refusal() {
 	local verifier="$1" reason="$2"
 	if run_verifier "$verifier" /dev/null "$3" "$4" "${5:-}" >/dev/null 2>&1; then
@@ -298,6 +301,7 @@ check_verifier() {
 	require_refusal "$verifier" 'ignored failing gh' "$source_ref" "$tag_prefix" gh || return 1
 }
 
+# Read-only checks shared by the real workflow and every planted copy.
 check_publish_workflow() {
 	local path="${1:?expected a workflow file}"
 	check_publish_outline "$path" || return 1
@@ -423,6 +427,7 @@ check_count_boundary() {
 	done
 }
 
+# Each plant names the exact message it expects, so another check cannot refuse it by accident.
 check_publish_mutations() {
 	local path="${1:?expected a workflow file}" verifier="$2" copy="$suite_root/excluded.yml" owner
 	check_outline_mutations "$path" "$verifier" || return 1

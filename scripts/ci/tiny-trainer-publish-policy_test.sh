@@ -80,6 +80,7 @@ expected_image_settings() {
 	EOF
 }
 
+# The library compares this text whole, so it keeps the order of the workflow: mirror first, then pins.
 expected_image_setup() {
 	expected_mirror || return 1
 	expected_pins
