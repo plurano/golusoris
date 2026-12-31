@@ -7,47 +7,12 @@ set -euo pipefail
 
 readonly max_python_files=4096
 
-usage() {
-	printf 'usage: %s [--root PATH]\n' "${0##*/}" >&2
-}
-
-resolve_root() {
-	local root
-	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-	if [[ $# -eq 0 ]]; then
-		printf '%s\n' "$root"
-		return
-	fi
-	if [[ $# -ne 2 || "$1" != --root ]]; then
-		usage
-		return 2
-	fi
-	(cd "$2" && pwd)
-}
-
+# collect_files appends the Python files in CI scope to files; a scope failure is an error, not an empty list.
 collect_files() {
 	local root="$1"
-	local path listing
+	local listing
 	listing="$(python3 "$root/scripts/ci/ci_scope.py" --root "$root" files '*.py')" || return 1
-	while IFS= read -r path; do
-		[[ -z "$path" ]] && continue
-		case "$path" in
-			.config/hiss/testdata/* | vendor/* | third_party/*)
-				continue
-			;;
-		esac
-		[[ -f "$root/$path" || -L "$root/$path" ]] || continue
-		if [[ -L "$root/$path" ]]; then
-			printf 'Ruff refuses symlink input: %s\n' "$path" >&2
-			return 1
-		fi
-		files+=("$path")
-		if (( ${#files[@]} > max_python_files )); then
-			printf 'Ruff file bound exceeded: %d > %d\n' \
-				"${#files[@]}" "$max_python_files" >&2
-			return 1
-		fi
-	done <<<"$listing"
+	append_source_files Ruff "$root" "$max_python_files" <<<"$listing"
 }
 
 check_noqa_explanations() {
@@ -75,9 +40,14 @@ check_noqa_explanations() {
 	done
 }
 
+# main runs the pinned Ruff image on the selected files and checks that each noqa has a reason.
 main() {
+	local script_root
+	script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+	# shellcheck source=scripts/ci/lib/lint-tools.sh
+	. "$script_root/scripts/ci/lib/lint-tools.sh"
 	local root
-	root="$(resolve_root "$@")"
+	root="$(resolve_root "$script_root" "$@")"
 	readonly root
 	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
 
@@ -111,13 +81,8 @@ main() {
 	check_noqa_explanations "$root" "${files[@]}"
 
 	local image="ghcr.io/astral-sh/ruff:${RUFF_VERSION}@${RUFF_IMAGE_DIGEST}"
-	"$docker_bin" run --rm \
-		--network none \
-		--read-only \
-		--cap-drop ALL \
-		--security-opt no-new-privileges \
-		-u "$(id -u):$(id -g)" \
-		--tmpfs /tmp:rw,noexec,nosuid,size=32m \
+	run_unprivileged_container "$docker_bin" 32m \
+		--network none --read-only --cap-drop ALL \
 		-v "$root:/repo:ro" \
 		-w /repo \
 		"$image" check \

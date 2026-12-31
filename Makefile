@@ -148,6 +148,7 @@ ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-te
 	@bash scripts/ci/composite-actions-policy_test.sh
 	@bash scripts/ci/template-workflows-policy_test.sh
 	@bash scripts/ci/lib/policy-test_test.sh
+	@bash scripts/ci/lib/lint-tools_test.sh
 	@bash scripts/ci/stop-on-draft-policy_test.sh
 	@bash scripts/ci/terraform-policy_test.sh
 	@bash scripts/ci/mkdocs-build-policy_test.sh
@@ -213,11 +214,11 @@ python-lint: ## lint every repository-owned Python source with immutable Ruff
 	@bash scripts/ci/python-lint.sh
 
 .PHONY: tiny-trainer-locks-check
-tiny-trainer-locks-check: ## verify tiny trainer hash locks against direct requirements
+tiny-trainer-locks-check: ## verify hash locks for trainers, the sidecar, Copier and pip-audit
 	@bash scripts/ci/tiny-trainer-locks.sh --check
 
 .PHONY: tiny-trainer-vuln
-tiny-trainer-vuln: ## audit tiny trainer hash locks for known Python vulnerabilities
+tiny-trainer-vuln: ## audit hash locks for trainers, the sidecar, Copier and pip-audit
 	@bash scripts/ci/tiny-trainer-locks.sh --audit
 
 .PHONY: tiny-trainer-test

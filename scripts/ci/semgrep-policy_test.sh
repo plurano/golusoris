@@ -15,9 +15,11 @@ policy_suite_init "golusoris-semgrep-policy"
 new_repo() {
 	local name="$1"
 	local root="$suite_root/$name"
-	mkdir -p "$root/scripts/ci" "$root/tools"
+	mkdir -p "$root/scripts/ci/lib" "$root/tools"
 	install -m 0755 "$repo_root/scripts/ci/semgrep-scan.sh" \
 		"$root/scripts/ci/semgrep-scan.sh"
+	install -m 0644 "$repo_root/scripts/ci/lib/lint-tools.sh" \
+		"$root/scripts/ci/lib/lint-tools.sh"
 	install -m 0644 "$repo_root/scripts/ci/semgrep-report.py" \
 		"$root/scripts/ci/semgrep-report.py"
 	install -m 0644 "$repo_root/tools/tool-versions.env" \
