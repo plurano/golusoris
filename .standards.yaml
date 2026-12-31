@@ -60,6 +60,9 @@ api:
 adoption:
   decline:
     - working-dir-and-flavor
+    # One gate for one rule: scripts/ci/reuse-lint.sh checks licences in pre-commit and CI with a pinned image.
+    # Look at this again at each engine bump.
+    - reuse-gate
 # Declared gaps, one rule and one file each; an expired entry fails its gate again.
 exceptions:
   - rule: HISS-18
@@ -72,7 +75,7 @@ documentation:
   style_exclude:
     # Pinned upstream snapshots; make docs-upstream-verify checks them byte for byte.
     - "docs/upstream/**"
-    # HISS-20 fixtures carry deliberate violations; the README beside them stays styled.
+    # HISS-20 fixtures carry deliberate violations; their README is .config/hiss/README.md and stays styled.
     - ".config/hiss/testdata/HISS-*/**"
     # release-please generates it, as the built-in exclusion covers the root CHANGELOG.md.
     - "core/CHANGELOG.md"

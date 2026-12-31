@@ -298,9 +298,16 @@ func newLogAdapter(logger *slog.Logger) grpclogging.Logger {
 	})
 }
 
+// stoppableServer is the part of [grpc.Server] that serverHook drives, so a test can hold Serve back.
+type stoppableServer interface {
+	Serve(ln net.Listener) error
+	GracefulStop()
+	Stop()
+}
+
 // serverHook binds listen/serve and the bounded graceful stop to fx lifecycle.
 // A registered health service reports NOT_SERVING before the drain starts.
-func serverHook(srv *grpc.Server, hs *grpchealth.Server, cfg Config, logger *slog.Logger) fx.Hook {
+func serverHook(srv stoppableServer, hs *grpchealth.Server, cfg Config, logger *slog.Logger) fx.Hook {
 	served := make(chan struct{})
 	return fx.Hook{
 		OnStart: func(ctx context.Context) error {
@@ -309,13 +316,14 @@ func serverHook(srv *grpc.Server, hs *grpchealth.Server, cfg Config, logger *slo
 			if err != nil {
 				return fmt.Errorf("grpc: listen %s: %w", cfg.Listen, err)
 			}
+			addr := ln.Addr().String()
 			go func() {
 				defer close(served)
 				if err := srv.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 					logger.ErrorContext(ctx, "grpc: serve error", "err", err)
 				}
 			}()
-			logger.InfoContext(ctx, "grpc: serving", "addr", cfg.Listen)
+			logger.InfoContext(ctx, "grpc: serving", "addr", addr)
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {

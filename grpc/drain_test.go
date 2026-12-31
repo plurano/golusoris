@@ -42,24 +42,20 @@ func dialable(ctx context.Context, addr string) error {
 // for the whole readiness drain window and closes only after it.
 func TestModuleGracefulStopWaitsForDrain(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := fmt.Sprintf("grpc:\n  listen: %q\nhealth:\n  drain:\n    delay: %s\n", addr, drainDelay)
+	body := fmt.Sprintf("grpc:\n  listen: \"127.0.0.1:0\"\nhealth:\n  drain:\n    delay: %s\n", drainDelay)
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 	cfg, err := config.New(config.Options{EnvPrefix: "GOLUSORIS_GRPC_DRAIN_TEST_", Files: []string{path}})
 	require.NoError(t, err)
 
 	fc := clock.NewFake()
+	logger, addrs := ourgrpc.ServedAddr()
 	var reg *statuspage.Registry
 	app := fx.New(
 		fx.NopLogger,
 		fx.Supply(cfg),
 		fx.Provide(func() clock.Clock { return fc }),
-		fx.Provide(func() *slog.Logger { return slog.New(slog.DiscardHandler) }),
+		fx.Provide(func() *slog.Logger { return logger }),
 		fx.Provide(statuspage.NewRegistry),
 		ourgrpc.Module,
 		health.Module,
@@ -70,6 +66,8 @@ func TestModuleGracefulStopWaitsForDrain(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	require.NoError(t, app.Start(ctx))
+	require.Len(t, addrs, 1, "start must log the bound address")
+	addr := <-addrs
 	require.Eventually(t, func() bool { return dialable(ctx, addr) == nil }, 5*time.Second, 10*time.Millisecond)
 
 	stopped := make(chan error, 1)

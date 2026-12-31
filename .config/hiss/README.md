@@ -56,6 +56,57 @@ state.
 - Go fixtures use `package p` so any two of them can share a directory.
 - One fixture demonstrates one shape. Splitting a file is cheaper than debugging why a
   two-shape fixture reported only once.
+- Shell and workflow-YAML fixtures stay outside the production selectors. Their
+  policy tests invoke the pinned tools directly.
+- Custom Semgrep fixtures live separately under
+  `.config/hiss/semgrep/testdata/`; `scripts/hiss/semgrep-fixtures.sh` replays
+  them from a temporary copy using the declared Semgrep image digest.
+- Name a fixture after its shape (`plugin-open.go`, `semaphore-channel.go`). Its doc comment
+  says why it is or is not a violation and, for a `gap/` fixture, what would have to change
+  for the rule to decide it.
+- The fixture tree holds fixtures only: the verifier fails on any file that belongs to no
+  declared rule and language, a README included.
+
+## Custom Semgrep coverage
+
+| Rule | Invariant | semgrep rule id |
+| --- | --- | --- |
+| HISS-02 | Bounded I/O | `no-default-http-client-in-tests` |
+| HISS-06 | Bounded Concurrency | `no-unbounded-goroutine-in-loop` |
+| HISS-08 | Static Determinism | `no-dynamic-code-loading`, `no-dynamic-exec-command` |
+| HISS-09 | Reference Safety | `unsafe-requires-safety-proof` |
+
+Each rule's comment block in `.semgrep.yml` names the shapes it decides **and
+the shapes it does not** — an absent claim is honest, an unbacked one is the
+defect this mechanism exists to prevent. The `gap/` fixtures are what hold the
+second half of that comment to account.
+
+## Delegated HISS-10 coverage
+
+| Language | Runner | Replay |
+| --- | --- | --- |
+| Python | Ruff | `scripts/ci/python-lint-policy_test.sh` |
+| C | Clang + clang-tidy | `scripts/ci/c-quality-policy_test.sh` |
+| Markdown | Praetor documentation gate (`tools/markdownlint/verify.mjs`) | Praetor's locked `node tools/markdownlint/verify.mjs --self-test` |
+| MkDocs Markdown | MkDocs strict build | `scripts/ci/mkdocs-build-policy_test.sh` |
+| Shell | ShellCheck | `scripts/ci/shellcheck-policy_test.sh` |
+| Workflow YAML | actionlint | `scripts/ci/actionlint-policy_test.sh` |
+| HCL | Terraform | `scripts/ci/terraform-policy_test.sh` |
+| Kubernetes YAML | kubeconform | `scripts/ci/kubeconform-policy_test.sh` |
+
+`.config/hiss/coverage.yaml` declares scanner and delegated states.
+`praetorctl hiss coverage --verify` verifies scanner claims and attribution;
+each delegated policy test proves its tool's positive, negative, and gap
+fixtures.
+
+HISS-15 Python execution is replayed by
+`scripts/ci/python-tests-policy_test.sh`; its passing positive-only gap records
+that unittest execution cannot decide 3D test shape.
+
+HISS-21 Go portability is replayed by `scripts/ci/portability_test.py` and the
+three-OS workflow. Its gap records that a successful `go test -short` can still
+contain only a stated platform skip; the driver prevents zero modules, packages,
+or phases, but does not reinterpret Go test events.
 
 ## Adding or moving a fixture
 
