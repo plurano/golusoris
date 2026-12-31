@@ -46,6 +46,7 @@ class GoModTest(unittest.TestCase):
             "replace (\n"
             '    "example.com/quoted" => "../quoted path//child"\n'
             "    example.com/block/v2 => example.com/remote/v2 v2.3.0\n"
+            "    example.com/local v1.0.0 => ../local\n"
             ")\n"
         )
         self.assertEqual(parsed.direct, frozenset({"example.com/quoted", "example.com/block/v2"}))
@@ -55,7 +56,16 @@ class GoModTest(unittest.TestCase):
         )
         self.assertEqual(
             parsed.replace_targets,
-            ("./x", "../quoted path//child", "example.com/remote/v2"),
+            ("./x", "../quoted path//child", "example.com/remote/v2", "../local"),
+        )
+        self.assertEqual(
+            parsed.replacements,
+            (
+                gomod.Replacement("example.com/single", None, "./x", None),
+                gomod.Replacement("example.com/quoted", None, "../quoted path//child", None),
+                gomod.Replacement("example.com/block/v2", None, "example.com/remote/v2", "v2.3.0"),
+                gomod.Replacement("example.com/local", "v1.0.0", "../local", None),
+            ),
         )
 
     def test_negative_malformed_go_mod(self) -> None:
@@ -71,12 +81,14 @@ class GoModTest(unittest.TestCase):
                 self._read(fixture)
 
     def test_boundary_empty_require_and_versioned_replace(self) -> None:
-        """An empty require block and a versioned replace yield only the replace target."""
+        """A replace keeps both versions separate from requirements."""
         parsed = self._read(
             "module example.com/fixture\nrequire (\n)\n"
             "replace example.com/dep v1.2.0 => example.com/remote v1.3.0\n"
         )
-        self.assertEqual(parsed, gomod.GoMod(frozenset(), ("example.com/remote",)))
+        replacement = gomod.Replacement("example.com/dep", "v1.2.0", "example.com/remote", "v1.3.0")
+        self.assertEqual(parsed, gomod.GoMod(frozenset(), (replacement,)))
+        self.assertEqual(parsed.replace_targets, ("example.com/remote",))
 
     def test_boundary_no_dependencies(self) -> None:
         """Files without requires or replaces yield an empty GoMod."""

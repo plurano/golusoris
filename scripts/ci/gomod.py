@@ -18,13 +18,28 @@ class GoModError(Exception):
 
 
 @dataclass(frozen=True)
+class Replacement:
+    """Both sides of a Go replace directive, with omitted versions represented by None."""
+
+    old_path: str
+    old_version: str | None
+    new_path: str
+    new_version: str | None
+
+
+@dataclass(frozen=True)
 class GoMod:
-    """Module paths, replacement targets, direct requirements and all required versions."""
+    """Module paths, replacements, direct requirements and all required versions."""
 
     requires: frozenset[str]
-    replace_targets: tuple[str, ...]
+    replacements: tuple[Replacement, ...]
     direct: frozenset[str] = frozenset()
     versions: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def replace_targets(self) -> tuple[str, ...]:
+        """Return target paths in directive order for CI scope resolution."""
+        return tuple(item.new_path for item in self.replacements)
 
 
 def meets_release(version: str, minimum: str) -> bool:
@@ -64,7 +79,15 @@ def read_go_mod(path: Path) -> GoMod:
             raise GoModError(f"entry bound exceeded for {path}: max {MAX_ENTRIES}")
         return GoMod(
             frozenset(item["Path"] for item in requires),
-            tuple(item["New"]["Path"] for item in replaces),
+            tuple(
+                Replacement(
+                    item["Old"]["Path"],
+                    item["Old"].get("Version"),
+                    item["New"]["Path"],
+                    item["New"].get("Version"),
+                )
+                for item in replaces
+            ),
             frozenset(item["Path"] for item in requires if not item.get("Indirect")),
             tuple((item["Path"], item["Version"]) for item in requires),
         )
