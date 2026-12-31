@@ -8,11 +8,13 @@ A helper checkout is a checkout step with a `repository` input. Each job that ha
 identity directly after its own checkout, under the condition listed in CONDITIONS. A helper
 checkout may run only when that check runs, and takes the revision that check covers. The spectral
 job resolves and checks the identity in its own step, also directly after its checkout, so no
-earlier step can swap a tool that step calls. The YAML parser of the actor policy reads the
+step between them can swap a tool that step calls. The YAML parser of the actor policy reads the
 file, so aliases, quotes and continued lines count as GitHub reads them.
 
-The policy does not check when `run:` steps invoke helper scripts. With `if: always()`, a step
-can try to run a helper after the identity check failed and no helper was fetched.
+Limits: GitHub runs the `pre` program of every action in a job before the first step, so a later
+action could still swap that tool; the policy does not read action metadata. It does not check
+when other steps run either: with `if: always()`, a `run:` or `uses:` step still starts after the
+identity check failed, and no helper was fetched then.
 """
 
 from __future__ import annotations
