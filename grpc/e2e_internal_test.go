@@ -8,7 +8,9 @@ import (
 	"context"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -224,9 +226,42 @@ func TestServerTLS_ConfigErrors(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestServerHook_StopClosesLateServeListener pins #724: a Serve that starts
-// after the stop closes its listener on its own goroutine, and OnStop must not
-// return before it has.
+// lateServer closes its listener one second after the stop, like a Serve goroutine that is scheduled late.
+type lateServer struct {
+	stopped chan struct{}
+	closed  atomic.Bool
+}
+
+// Serve waits for the stop, then closes the listener late.
+func (s *lateServer) Serve(ln net.Listener) error {
+	<-s.stopped
+	time.Sleep(time.Second)
+	defer s.closed.Store(true)
+	return ln.Close()
+}
+
+// GracefulStop releases Serve and returns before the listener is closed.
+func (s *lateServer) GracefulStop() { close(s.stopped) }
+
+// Stop is the hard stop, which this test never reaches.
+func (*lateServer) Stop() {}
+
+// TestServerHook_StopWaitsForServe pins #724: OnStop must not return while
+// Serve still holds the listener. The fake clock makes a missing wait fail on
+// every run.
+func TestServerHook_StopWaitsForServe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		srv := &lateServer{stopped: make(chan struct{})}
+		hook := serverHook(srv, nil, Config{Listen: "127.0.0.1:0"}, slog.New(slog.DiscardHandler))
+		require.NoError(t, hook.OnStart(t.Context()))
+		require.NoError(t, hook.OnStop(t.Context()))
+		require.True(t, srv.closed.Load(), "listener must be closed once OnStop returns")
+	})
+}
+
+// TestServerHook_StopClosesLateServeListener runs grpc-go's own path for a
+// Serve that starts after the stop: it closes the listener itself.
 func TestServerHook_StopClosesLateServeListener(t *testing.T) {
 	t.Parallel()
 	logger, addrs := ServedAddr()
@@ -239,7 +274,11 @@ func TestServerHook_StopClosesLateServeListener(t *testing.T) {
 	require.NoError(t, hook.OnStop(ctx))
 
 	require.Len(t, addrs, 1, "start must log the bound address")
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", <-addrs)
+	addr := <-addrs
+	_, port, err := net.SplitHostPort(addr)
+	require.NoError(t, err)
+	require.NotEqual(t, "0", port, "start must log the bound port")
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err == nil {
 		_ = conn.Close()
 	}
