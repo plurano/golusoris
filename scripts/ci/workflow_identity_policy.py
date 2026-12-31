@@ -11,10 +11,12 @@ job resolves and checks the identity in its own step, also directly after its ch
 step between them can swap a tool that step calls. The YAML parser of the actor policy reads the
 file, so aliases, quotes and continued lines count as GitHub reads them.
 
-Limits: GitHub runs the `pre` program of every action in a job before the first step, so a later
-action could still swap that tool; the policy does not read action metadata. It does not check
-when other steps run either: with `if: always()`, a `run:` or `uses:` step still starts after the
-identity check failed, and no helper was fetched then.
+Limits: only `actions/checkout` steps count as helper checkouts, so a helper fetched another way,
+such as by `git clone`, is not seen. An action may declare a `pre` program, which GitHub runs
+before the first step unless its `pre-if` condition is false (local actions cannot have one).
+A later action could still swap the tool that way; the policy does not read action metadata. Nor
+does it check when steps other than helper checkouts run: with `if: always()`, a `run:` or `uses:`
+step still starts after the identity check failed, and no helper checkout has run then.
 """
 
 from __future__ import annotations
