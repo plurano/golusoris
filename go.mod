@@ -51,12 +51,12 @@ require (
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/golang-migrate/migrate/v4 v4.20.1
-	github.com/golusoris/goenvoy/arr/sonarr v1.6.3
-	github.com/golusoris/goenvoy/arr/v2 v2.7.1
-	github.com/golusoris/goenvoy/metadata v1.4.6
-	github.com/golusoris/goenvoy/metadata/anime/anilist v1.3.9
-	github.com/golusoris/goenvoy/metadata/tracking/trakt v1.3.11
-	github.com/golusoris/goenvoy/metadata/video/tmdb v1.3.9
+	github.com/golusoris/goenvoy/arr/sonarr v1.7.0
+	github.com/golusoris/goenvoy/arr/v2 v2.8.0
+	github.com/golusoris/goenvoy/metadata v1.5.0
+	github.com/golusoris/goenvoy/metadata/anime/anilist v1.4.0
+	github.com/golusoris/goenvoy/metadata/tracking/trakt v1.4.0
+	github.com/golusoris/goenvoy/metadata/video/tmdb v1.4.0
 	github.com/golusoris/golusoris/core v0.14.1
 	github.com/google/uuid v1.6.0
 	github.com/grafana/grafana-foundation-sdk/go v0.0.22
