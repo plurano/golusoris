@@ -34,6 +34,8 @@ while (($# > 0)); do
 done
 readonly repo_root scan_root
 
+# shellcheck source=scripts/ci/lib/lint-tools.sh
+. "$repo_root/scripts/ci/lib/lint-tools.sh"
 # shellcheck source=/dev/null
 . "$repo_root/tools/tool-versions.env"
 
@@ -84,13 +86,8 @@ if [[ -z "$docker_bin" || ! -x "$docker_bin" ]]; then
 fi
 
 image="squidfunk/mkdocs-material:${MKDOCS_MATERIAL_VERSION}@${MKDOCS_MATERIAL_IMAGE_DIGEST}"
-"$docker_bin" run --rm \
-	--network none \
-	--read-only \
-	--cap-drop ALL \
-	--security-opt no-new-privileges \
-	-u "$(id -u):$(id -g)" \
-	--tmpfs /tmp:rw,noexec,nosuid,size=64m \
+run_unprivileged_container "$docker_bin" 64m \
+	--network none --read-only --cap-drop ALL \
 	-e NO_MKDOCS_2_WARNING=1 \
 	-v "$scan_root:/docs:ro" \
 	-v "$site_dir:/site" \

@@ -69,9 +69,9 @@ csv.writer(encoded, lineterminator="").writerow(fields)
 if encoded.getvalue() != mount:
 	raise SystemExit(f"incorrect mount quoting: {mount}")
 expected = [
-	"run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
-	"--security-opt", "no-new-privileges", "-u", f"{os.geteuid()}:{os.getegid()}",
-	"--tmpfs", "/tmp:rw,noexec,nosuid,size=32m", "--mount", encoded.getvalue(),
+	"run", "--rm", "--security-opt", "no-new-privileges", "-u", f"{os.geteuid()}:{os.getegid()}",
+	"--tmpfs", "/tmp:rw,noexec,nosuid,size=32m",
+	"--network", "none", "--read-only", "--cap-drop", "ALL", "--mount", encoded.getvalue(),
 	"-w", "/data",
 	"fsfe/reuse:6.2.0@sha256:85462a75c0f8efda09ddd190b92816b70e7662577c8427429e11e1b9f25a992e",
 	"lint",
@@ -144,8 +144,10 @@ DOCKER_BIN="$suite_root" expect_failure 3 'Docker is required' "${lint[@]}" "$fi
 DOCKER_BIN="$fixture/REUSE.toml" expect_failure 3 'Docker is required' "${lint[@]}" "$fixture"
 
 scratch="$suite_root/scratch"
-mkdir -p "$scratch/scripts/ci" "$scratch/tools"
+mkdir -p "$scratch/scripts/ci/lib" "$scratch/tools"
 cp "$repo_root/scripts/ci/reuse-lint.sh" "$scratch/scripts/ci/"
+expect_failure 3 "REUSE lint cannot read $scratch/scripts/ci/lib/lint-tools.sh" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+cp "$repo_root/scripts/ci/lib/lint-tools.sh" "$scratch/scripts/ci/lib/"
 expect_failure 3 "REUSE lint cannot read $scratch/tools/tool-versions.env" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 for pin in REUSE_VERSION REUSE_IMAGE_DIGEST; do
 	printf 'REUSE_VERSION=test\nREUSE_IMAGE_DIGEST=test\n%s=\n' "$pin" >"$scratch/tools/tool-versions.env"

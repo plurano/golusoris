@@ -37,11 +37,16 @@ fi
 readonly repo_root scan_root
 
 # Bash 3.2 can exit under set -e before a failed dot command reaches its guard.
+lint_tools="$repo_root/scripts/ci/lib/lint-tools.sh"
 versions="$repo_root/tools/tool-versions.env"
-if [[ ! -f "$versions" || ! -r "$versions" ]]; then
-	printf 'REUSE lint cannot read %s\n' "$versions" >&2
-	exit 3
-fi
+for sourced in "$lint_tools" "$versions"; do
+	if [[ ! -f "$sourced" || ! -r "$sourced" ]]; then
+		printf 'REUSE lint cannot read %s\n' "$sourced" >&2
+		exit 3
+	fi
+done
+# shellcheck source=scripts/ci/lib/lint-tools.sh
+. "$lint_tools" || exit 3
 # shellcheck source=/dev/null
 . "$versions" || exit 3
 if [[ -z "${REUSE_VERSION:-}" || -z "${REUSE_IMAGE_DIGEST:-}" ]]; then
@@ -106,17 +111,12 @@ if [[ "$mount_root" == *,* || "$mount_root" == *'"'* ]]; then
 	source_field="\"${source_field//$quote/$double_quote}\""
 fi
 
-uid="$(id -u)" || exit 3
-gid="$(id -g)" || exit 3
-# --mount fails when the engine cannot see the folder; -v would mount an empty one, which lints clean.
+# The shared function's command substitutions would hide a failing id.
+{ id -u && id -g; } >/dev/null || exit 3
 image="fsfe/reuse:${REUSE_VERSION}@${REUSE_IMAGE_DIGEST}"
-"$docker_bin" run --rm \
-	--network none \
-	--read-only \
-	--cap-drop ALL \
-	--security-opt no-new-privileges \
-	-u "$uid:$gid" \
-	--tmpfs /tmp:rw,noexec,nosuid,size=32m \
+# --mount fails when the engine cannot see the folder; -v would mount an empty one, which lints clean.
+run_unprivileged_container "$docker_bin" 32m \
+	--network none --read-only --cap-drop ALL \
 	--mount "type=bind,$source_field,dst=/data,readonly" \
 	-w /data \
 	"$image" lint
