@@ -19,11 +19,20 @@ class GoModError(Exception):
 
 @dataclass(frozen=True)
 class GoMod:
-    """Required module paths, replacement targets in source order, and the direct requirements."""
+    """Module paths, replacement targets, direct requirements and all required versions."""
 
     requires: frozenset[str]
     replace_targets: tuple[str, ...]
     direct: frozenset[str] = frozenset()
+    versions: tuple[tuple[str, str], ...] = ()
+
+
+def meets_release(version: str, minimum: str) -> bool:
+    """Compare a Go-canonicalized version against a stable release, ignoring build metadata."""
+    base, _, prerelease = version.partition("+")[0].partition("-")
+    release = tuple(map(int, base.removeprefix("v").split(".")))
+    floor = tuple(map(int, minimum.removeprefix("v").split(".")))
+    return release > floor or (release == floor and not prerelease)
 
 
 def read_go_mod(path: Path) -> GoMod:
@@ -57,6 +66,7 @@ def read_go_mod(path: Path) -> GoMod:
             frozenset(item["Path"] for item in requires),
             tuple(item["New"]["Path"] for item in replaces),
             frozenset(item["Path"] for item in requires if not item.get("Indirect")),
+            tuple((item["Path"], item["Version"]) for item in requires),
         )
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise GoModError(f"invalid module JSON from Go for {path}: {error}") from error

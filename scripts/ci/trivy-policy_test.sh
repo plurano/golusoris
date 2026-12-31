@@ -52,6 +52,44 @@ check_go_package_exception() {
 # shellcheck source=scripts/ci/pillow-vex-exception.sh
 . "$repo_root/scripts/ci/pillow-vex-exception.sh"
 
+# OSV-Scanner ignores GHSA-fjhj-hvgg-j937 for every module in a manifest.
+check_otlp_versions() {
+	python3 -B - "$repo_root/scripts/ci" "$1" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import ci_scope
+import gomod
+import repo_git
+
+root = Path(sys.argv[2])
+otlp = "go.opentelemetry.io/otel/exporters/otlp/"
+minimums = {
+    otlp + "otlptrace": "v1.3.0",
+    otlp + "otlptrace/otlptracegrpc": "v1.48.0",
+    otlp + "otlptrace/otlptracehttp": "v1.48.0",
+    otlp + "otlpmetric/otlpmetricgrpc": "v1.48.0",
+    otlp + "otlpmetric/otlpmetrichttp": "v1.48.0",
+    otlp + "otlplog/otlploggrpc": "v0.24.0",
+    otlp + "otlplog/otlploghttp": "v0.24.0",
+}
+try:
+    manifests = repo_git.staged_entries(root, "go.mod")
+    if not 1 <= len(manifests) <= ci_scope.MAX_MODULES:
+        print(f"Unexpected tracked go.mod count: {len(manifests)}", file=sys.stderr)
+        sys.exit(3)
+    for path in manifests:
+        for module, version in gomod.read_go_mod(root / path).versions:
+            floor = minimums.get(module)
+            if floor and not gomod.meets_release(version, floor):
+                sys.exit(f"{path}: {module} {version} below {floor} for GHSA-fjhj-hvgg-j937")
+except (repo_git.GitError, gomod.GoModError) as error:
+    print(error, file=sys.stderr)
+    sys.exit(3)
+PY
+}
+
 # Set refusal_status to the exit code that a case requires; any failure passes without it.
 expect_refusal() {
 	local want="$1" check="$2" output status=0
@@ -98,6 +136,7 @@ jq --arg id "$openpgp_product" 'del(.statements[] | select(any(.products[]; .["@
 expect_refusal 'no statement for' check_go_package_exception \
 	"$fixture_dir/no-openpgp-vex.json" "$openpgp_product" "$openpgp_package" "$graph_dependencies" "$policy_date"
 
+check_otlp_versions "$repo_root"
 check_pillow_exception "$vex_file" "$repo_root"
 (
 	# Keep the fixture independent of the calling hook's index and Git configuration.
@@ -106,6 +145,27 @@ check_pillow_exception "$vex_file" "$repo_root"
 
 	readonly tree="$fixture_dir/python" pillow_vex="$fixture_dir/pillow-vex.json"
 	git init -q "$tree"
+	readonly otlp='go.opentelemetry.io/otel/exporters/otlp'
+	mkdir "$tree/nested"
+	printf 'module example.com/root\n' >"$tree/go.mod"
+	printf 'module example.com/nested\nrequire %s/otlptrace/otlptracegrpc v1.48.0\n' "$otlp" >"$tree/nested/go.mod"
+	refusal_status=3 expect_refusal 'tracked go.mod count' check_otlp_versions "$tree"
+	git -C "$tree" add go.mod nested/go.mod
+	check_otlp_versions "$tree"
+	while read -r exporter version; do
+		printf 'module example.com/nested\nrequire %s/%s %s // indirect\n' "$otlp" "$exporter" "$version" >"$tree/nested/go.mod"
+		refusal_status=1 expect_refusal "nested/go.mod: $otlp/$exporter $version" check_otlp_versions "$tree"
+	done <<'CASES'
+otlptrace/otlptracegrpc v1.47.0
+otlptrace/otlptracegrpc v1.9.0
+otlptrace/otlptracehttp v1.48.0-rc.1
+otlpmetric/otlpmetricgrpc v1.47.0
+otlpmetric/otlpmetrichttp v1.48.0-rc.1
+otlplog/otlploggrpc v0.23.0
+otlplog/otlploghttp v0.24.0-rc.1
+otlptrace v1.2.0
+CASES
+
 	cat >"$pillow_vex" <<'JSON'
 {"statements": [{
   "vulnerability": {"name": "GHSA-fixture"},

@@ -575,6 +575,8 @@ golusoris is Go, the programming language, plus lusoris, the name of the maintai
 
 Automated build, lint, security and test gates check pull requests, and the full set runs on every push to `main`. Read [docs/principles.md](docs/principles.md) for the coding standards and [AGENTS.md](AGENTS.md) for the repository rules and local verification commands.
 
+For questions and support, join the community [Discord server](https://discord.gg/xrNmh56vb7).
+
 <!-- praetor:readme-governance:start -->
 [![HISS Adopted][praetor-hiss-badge]][praetor-hiss-agents]
 [![Documentation Governance][praetor-docs-badge]][praetor-docs-runs]
