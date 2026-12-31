@@ -21,6 +21,16 @@ var resolveWindowTests = []struct {
 		want: windowConfig{title: "Custom", width: 640, height: 480, fullscreen: true, vsync: true},
 	},
 	{
+		name: "positive fullscreen without vsync",
+		opts: Options{Title: "Flags", Width: 320, Height: 240, Fullscreen: true},
+		want: windowConfig{title: "Flags", width: 320, height: 240, fullscreen: true},
+	},
+	{
+		name: "positive vsync without fullscreen",
+		opts: Options{Title: "Flags", Width: 320, Height: 240, VSync: true},
+		want: windowConfig{title: "Flags", width: 320, height: 240, vsync: true},
+	},
+	{
 		name: "negative zero values default",
 		opts: Options{},
 		want: windowConfig{title: "golusoris game", width: 640, height: 480},
@@ -85,7 +95,7 @@ func TestResolveWindow(t *testing.T) {
 	}
 }
 
-// TestApplyWindow checks that size, fullscreen and vsync reach ebiten.
+// TestApplyWindow checks that size, fullscreen and vsync reach ebiten; ebiten has no getter for the title.
 //
 //nolint:paralleltest // ebiten window settings are process-global.
 func TestApplyWindow(t *testing.T) {
