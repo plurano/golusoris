@@ -28,11 +28,13 @@ main() {
 	(
 		cd "$work"
 		go mod init golusoris.invalid/gosec-build >/dev/null 2>&1
+		# Naming the cmd package (not the module root) makes the retried get fetch every module the build needs.
 		GOFLAGS=-mod=mod bash "$root/scripts/ci/retry.sh" go get \
-			"github.com/securego/gosec/v2@${GOSEC_VERSION}" \
+			"github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}" \
 			"golang.org/x/tools@${GOSEC_XTOOLS_VERSION}"
 		mkdir -p "$dest"
-		GOFLAGS=-mod=mod go build -o "$dest/gosec" github.com/securego/gosec/v2/cmd/gosec
+		# GOPROXY=off: the build never fetches outside the retry and names a missing module instead.
+		GOFLAGS=-mod=mod GOPROXY=off go build -o "$dest/gosec" github.com/securego/gosec/v2/cmd/gosec
 	)
 	{ gosec_version="$(go version -m "$dest/gosec")" && grep -Fq "golang.org/x/tools	${GOSEC_XTOOLS_VERSION}" <<<"$gosec_version"; } || {
 		printf 'gosec was not built against golang.org/x/tools %s\n' "$GOSEC_XTOOLS_VERSION" >&2

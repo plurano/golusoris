@@ -47,11 +47,15 @@ else
 		printf 'failed to discover Go files\n' >&2
 		exit 1
 	fi
-	mapfile -d '' candidates <"$candidate_list"
-	for file in "${candidates[@]}"; do
-		[[ -f "$SCAN_ROOT/$file" ]] || continue
-		files+=("$SCAN_ROOT/$file")
-	done
+	while IFS= read -r -d '' candidate || [[ -n "$candidate" ]]; do
+		candidates+=("$candidate")
+	done <"$candidate_list"
+	if ((${#candidates[@]} > 0)); then
+		for file in ${candidates[@]+"${candidates[@]}"}; do
+			[[ -f "$SCAN_ROOT/$file" ]] || continue
+			files+=("$SCAN_ROOT/$file")
+		done
+	fi
 fi
 
 ((${#files[@]} > 0)) || {
@@ -59,7 +63,7 @@ fi
 	exit 1
 }
 
-unformatted="$($tool -l "${files[@]}")"
+unformatted="$($tool -l ${files[@]+"${files[@]}"})"
 [[ -z "$unformatted" ]] || {
 	printf 'not gofumpt-formatted (run: gofumpt -w <file>):\n%s\n' "$unformatted" >&2
 	exit 1

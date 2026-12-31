@@ -29,6 +29,7 @@ import (
 
 	gerr "github.com/golusoris/golusoris/core/errors"
 	httpclient "github.com/golusoris/golusoris/httpx/client"
+	"github.com/golusoris/golusoris/internal/requesterr"
 	"github.com/golusoris/golusoris/notify"
 )
 
@@ -93,13 +94,13 @@ func (s *Sender) Send(ctx context.Context, msg notify.Message) (err error) {
 	target := strings.TrimRight(s.opts.ServerURL, "/") + "/message?token=" + url.QueryEscape(s.opts.AppToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("notify/gotify: new request: %w", err)
+		return fmt.Errorf("notify/gotify: new request: %w", requesterr.Redact(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := s.hc.Do(req) //nolint:bodyclose // closed via gerr.CloseInto on the deferred line below
 	if err != nil {
-		return fmt.Errorf("notify/gotify: post: %w", err)
+		return fmt.Errorf("notify/gotify: post: %w", requesterr.Redact(err))
 	}
 	defer gerr.CloseInto(resp.Body, &err, "notify/gotify: close response body")
 	if resp.StatusCode/100 != 2 {

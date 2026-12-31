@@ -140,3 +140,71 @@ func TestFormatClusterDSNEscapesCredentialsAndAddress(t *testing.T) {
 		t.Fatalf("formatClusterDSN() = %q, want %q", got, want)
 	}
 }
+
+// globalDBErrorCases returns fault-injection targets across every step of newGlobalDB.
+func globalDBErrorCases() []struct {
+	name       string
+	targetName string
+	wantPrefix string
+} {
+	return []struct {
+		name       string
+		targetName string
+		wantPrefix string
+	}{
+		{name: "primary subnet group", targetName: "golusoris-primary-db-subnets", wantPrefix: "pulumi: create db subnet group golusoris-primary:"},
+		{name: "secondary security group", targetName: "golusoris-secondary-db-sg", wantPrefix: "pulumi: create db security group golusoris-secondary:"},
+		{name: "global cluster", targetName: "golusoris-global", wantPrefix: "pulumi: create global cluster:"},
+		{name: "primary cluster", targetName: "golusoris-primary", wantPrefix: "pulumi: create primary cluster:"},
+		{name: "primary instance", targetName: "golusoris-primary-instance", wantPrefix: "pulumi: create cluster instance golusoris-primary:"},
+		{name: "secondary cluster", targetName: "golusoris-secondary", wantPrefix: "pulumi: create secondary cluster:"},
+		{name: "secondary instance", targetName: "golusoris-secondary-instance", wantPrefix: "pulumi: create cluster instance golusoris-secondary:"},
+	}
+}
+
+// runGlobalDBWithFault provisions newGlobalDB while injecting a synchronous fault on targetName.
+func runGlobalDBWithFault(targetName string) error {
+	return pulumi.RunErr(func(ctx *pulumi.Context) error {
+		primaryProv, err := aws.NewProvider(ctx, "primary", &aws.ProviderArgs{Region: pulumi.String("us-east-1")})
+		if err != nil {
+			return err
+		}
+		secondaryProv, err := aws.NewProvider(ctx, "secondary", &aws.ProviderArgs{Region: pulumi.String("us-west-2")})
+		if err != nil {
+			return err
+		}
+		primaryNet, err := newMockRegionNetwork(ctx, "primary")
+		if err != nil {
+			return err
+		}
+		secondaryNet, err := newMockRegionNetwork(ctx, "secondary")
+		if err != nil {
+			return err
+		}
+		if err = injectStackResourceFault(ctx, func(args *pulumi.ResourceTransformationArgs) bool {
+			return args.Name == targetName
+		}); err != nil {
+			return err
+		}
+		_, err = newGlobalDB(ctx, primaryProv, secondaryProv, primaryNet, secondaryNet, dbConfig{
+			InstanceClass: "db.r6g.large",
+			EngineVersion: "16.6",
+			Password:      pulumi.String("secret"),
+		})
+		return err
+	}, pulumi.WithMocks("golusoris-multiregion-test", "test", &stackMocks{}))
+}
+
+// TestNewGlobalDBPropagatesResourceErrors verifies error wrapping across all Aurora Global DB steps.
+func TestNewGlobalDBPropagatesResourceErrors(t *testing.T) {
+	t.Parallel()
+	for _, tt := range globalDBErrorCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := runGlobalDBWithFault(tt.targetName)
+			if err == nil || !strings.Contains(err.Error(), tt.wantPrefix) {
+				t.Fatalf("newGlobalDB() error = %v, want prefix %q", err, tt.wantPrefix)
+			}
+		})
+	}
+}

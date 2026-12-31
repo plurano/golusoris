@@ -18,45 +18,6 @@ type Client interface {
 }
 ```
 
-## Options
-
-| Option | Effect |
-| --- | --- |
-| `WithModel(name)` | Override default model for this call |
-| `WithMaxTokens(n)` | Cap output token budget |
-| `WithTemperature(t)` | Sampling temperature (0=deterministic, 1=creative) |
-| `WithSystem(prompt)` | Prepend a system message |
-
-## OpenAIClient
-
-Works with any OpenAI-compatible endpoint:
-
-```go
-client, err := llm.NewOpenAIClient(llm.Config{
-    BaseURL: "https://api.openai.com/v1",  // or Ollama: "http://localhost:11434/v1"
-    APIKey:  os.Getenv("OPENAI_API_KEY"),
-    Model:   "gpt-4o-mini",
-    EmbedModel: "text-embedding-3-small",
-})
-if err != nil {
-    return err
-}
-```
-
-Constructor: `NewOpenAIClient(Config) (*OpenAIClient, error)`.
-
-HTTP bounds:
-
-| Config field | Zero-value default |
-| --- | ---: |
-| `Timeout` | 120s |
-| `MaxResponseBytes` | 4 MiB |
-| `MaxErrorBytes` | 64 KiB |
-| `MaxStreamFrameBytes` | 1 MiB |
-
-Negative or sentinel-unbounded values: constructor error. `HTTPClient`: cloned;
-caller state preserved; configured timeout applied when source timeout non-positive.
-
 ## Stream usage
 
 ```go
@@ -82,3 +43,10 @@ error events also arrive as terminal errors; partial content is never success.
 - Message content: sensitive; omit from logs.
 - API keys: load through `golusoris/secrets` or environment.
 - Streams: drain channel or cancel context.
+
+## Rules behind the reference
+
+- HTTP bounds defaults: `Timeout` 120s, `MaxResponseBytes` 4 MiB, `MaxErrorBytes` 64 KiB, `MaxStreamFrameBytes` 1 MiB. Negative or unbounded value = constructor error.
+- `HTTPClient` cloned, caller state preserved; configured timeout applies when source timeout non-positive.
+
+Options and `OpenAIClient`: [REFERENCE.md](REFERENCE.md). Read before changing this package.

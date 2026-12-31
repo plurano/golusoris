@@ -11,9 +11,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-system-packages.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-system-packages"
 
 readonly verifier="$repo_root/scripts/ci/verify-system-packages.sh"
 readonly cgo_installer="$repo_root/scripts/ci/install-cgo-libs.sh"
@@ -85,18 +85,6 @@ run_verifier() {
 	run_in "$fake_bin" "$verifier" "$@"
 }
 
-expect_failure() {
-	local pattern="$1"
-	shift
-	local output status=0
-	output="$("$@" 2>&1)" || status=$?
-	if ((status == 0)) || [[ "$output" != *"$pattern"* ]]; then
-		printf 'expected failure containing %q, got status %d: %s\n' \
-			"$pattern" "$status" "$output" >&2
-		return 1
-	fi
-}
-
 require_log() {
 	if ! grep -Fxq -- "$1" "$suite_root/apt.log"; then
 		printf 'apt-get was not called as: %s\nlog:\n%s\n' "$1" \
@@ -118,8 +106,8 @@ run_verifier libfoo-dev 'libfoo-dev=1.0'
 require_no_apt
 
 # Negative: verify-only rejects a missing package and a different pinned version.
-expect_failure 'required system package is not installed: libbar-dev' run_verifier libbar-dev
-expect_failure 'libfoo-dev is version 1.0, declared 2.0' run_verifier 'libfoo-dev=2.0'
+expect_failure_matching 'required system package is not installed: libbar-dev' run_verifier libbar-dev
+expect_failure_matching 'libfoo-dev is version 1.0, declared 2.0' run_verifier 'libfoo-dev=2.0'
 require_no_apt
 
 # Positive: --install updates, installs with bounded retries, then verifies.
@@ -165,24 +153,24 @@ fi
 
 # Negative: a failing apt-get install fails the step.
 reset_state
-FAIL_APT=install expect_failure '' run_verifier --install libbar-dev
+FAIL_APT=install expect_failure_matching '' run_verifier --install libbar-dev
 
 # Negative: an invalid declaration is refused before apt-get runs.
 reset_state
-expect_failure "invalid system package declaration: bad;rm" \
+expect_failure_matching "invalid system package declaration: bad;rm" \
 	run_verifier --install libbar-dev 'bad;rm'
-expect_failure 'usage:' run_verifier --unknown libbar-dev
+expect_failure_matching 'usage:' run_verifier --unknown libbar-dev
 require_no_apt
 
 # Boundary: no packages is a no-op; 64 pass validation; 65 are refused.
 reset_state
 run_verifier --install
 require_no_apt
-mapfile -t many < <(seq -f 'libpkg%g-dev' 1 64)
+many=(libpkg{1..64}-dev)
 run_verifier --install "${many[@]}" >/dev/null
 reset_state
 many+=('libpkg65-dev')
-expect_failure 'expected at most 64' run_verifier --install "${many[@]}"
+expect_failure_matching 'expected at most 64' run_verifier --install "${many[@]}"
 require_no_apt
 
 # Negative: hosts without apt-get or dpkg-query fail with a stated reason.
@@ -196,9 +184,9 @@ mkdir -p "$no_dpkg"
 for tool in awk bash env timeout sudo apt-get; do
 	ln -s "$fake_bin/$tool" "$no_dpkg/$tool"
 done
-expect_failure 'requires a Debian-family runner with apt-get' \
+expect_failure_matching 'requires a Debian-family runner with apt-get' \
 	run_in "$no_apt" "$verifier" --install libbar-dev
-expect_failure 'require a Debian-family runner with dpkg-query' \
+expect_failure_matching 'require a Debian-family runner with dpkg-query' \
 	run_in "$no_dpkg" "$verifier" libfoo-dev
 
 # Positive: the cgo wrapper installs exactly the declared header set.
@@ -230,9 +218,14 @@ check_action_wiring() {
 # check_wiring proves the workflows install cgo headers and system packages
 # through these scripts, never inline and never from the caller's workspace.
 check_wiring() {
-	local workflows="$1"
 	local actions="${2:-$repo_root/.github/actions}"
-	local name
+	local name source workflows="$suite_root/expanded"
+	# Count steps as GitHub runs them: with every YAML alias written out.
+	rm -rf "$workflows" && mkdir -p "$workflows"
+	for source in "$1"/*.yml "$1"/*.yaml; do
+		[[ -e "$source" ]] || continue
+		python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$source" >"$workflows/${source##*/}" || return 1
+	done
 	for name in ci portability release; do
 		if ! grep -Fq 'uses: ./.github/actions/install-cgo-libs' "$workflows/$name.yml"; then
 			printf '%s.yml does not install cgo headers through ./.github/actions/install-cgo-libs\n' "$name" >&2
@@ -252,6 +245,8 @@ check_wiring() {
 		return 1
 	fi
 	check_action_wiring "$actions" || return 1
+	# Every job checks the called workflow identity before it fetches a helper.
+	python3 -B "$repo_root/scripts/ci/workflow_identity_policy.py" "$1/ci-go.yml" || return 1
 	# praetor-api.yml is Praetor's rendering of .standards.yaml api.system_packages,
 	# byte-locked by its audit; check_api_packages keeps that list equal to ours.
 	if grep -rHn --exclude=praetor-api.yml 'libudev-dev' "$workflows"; then
@@ -270,7 +265,7 @@ check_wiring() {
 	checkouts="$(grep -Fc 'name: Check out golusoris system-package script' "$reusable")"
 	# shellcheck disable=SC2016 # Match literal runtime variables in workflow YAML.
 	runners="$(grep -Fc 'bash "$ci_root/scripts/ci/verify-system-packages.sh" "${mode[@]}" "${packages[@]}"' "$reusable")"
-	if ((users != 12 || checkouts != 6 || runners != 6)); then
+	if ((users != 14 || checkouts != 6 || runners != 6)); then
 		printf 'ci-go.yml system-package steps drifted: %d guards, %d checkouts, %d runs\n' \
 			"$users" "$checkouts" "$runners" >&2
 		return 1
@@ -341,6 +336,16 @@ expect_wiring_rejection() {
 }
 expect_wiring_rejection inline-cgo portability.yml \
 	's|uses: \./\.github/actions/install-cgo-libs|run: sudo apt-get install -y libudev-dev|'
+# GitHub runs .yaml workflows too.
+yaml_workflows="$suite_root/inline-cgo-yaml"
+mkdir -p "$yaml_workflows"
+cp -R "$repo_root/.github/workflows/." "$yaml_workflows/"
+check_wiring "$yaml_workflows"
+printf 'jobs:\n  a:\n    steps:\n      - run: sudo apt-get install -y libudev-dev\n' >"$yaml_workflows/extra.yaml"
+if check_wiring "$yaml_workflows" >/dev/null 2>&1; then
+	printf 'workflow wiring check accepted a .yaml workflow that inlines the cgo header list\n' >&2
+	exit 1
+fi
 expect_wiring_rejection sweep-without-cgo ci.yml \
 	'0,\|uses: \./\.github/actions/install-cgo-libs|s||run: "true"|'
 # shellcheck disable=SC2016 # Plant the literal caller-workspace path.
@@ -349,9 +354,204 @@ expect_wiring_rejection caller-script ci-go.yml \
 # shellcheck disable=SC2016 # Plant against the literal runtime variable.
 expect_wiring_rejection install-ungated ci-go.yml \
 	's|if \[\[ "$INSTALL_SYSTEM_PACKAGES" == true \]\]; then|if true; then|'
+# Aliases: the real files are the passing case; a wrong anchored step and unknown aliases fail.
+# policy-tests-expanded.sh runs this file on workflows that have no alias to plant in.
+if [[ "${WORKFLOWS_EXPANDED:-}" != 1 ]]; then
+	expect_wiring_rejection alias-to-wrong-script ci-go.yml \
+		's|run: \*provide-system-packages-script|run: \&other-script "true"|'
+	expect_wiring_rejection unknown-value-alias ci-go.yml \
+		's|run: \*provide-system-packages-script|run: *missing|'
+	expect_wiring_rejection unknown-step-alias ci-go.yml \
+		'0,\|- \*checkout-package-script|s||- *missing|'
+fi
+# Only the identity policy finds this one: it fails when check_wiring stops running that policy.
+# shellcheck disable=SC2016 # Plant against the literal runtime variable.
+expect_wiring_rejection identity-policy-wired ci-go.yml \
+	'/"$WORKFLOW_SHA" =~/s/{40}/+/'
 expect_wiring_rejection action-without-restore install-cgo-libs/action.yml \
 	'/uses: actions\/cache\/restore@/d'
 expect_wiring_rejection action-without-archive-dir install-cgo-libs/action.yml \
 	'/APT_ARCHIVE_DIR:/d'
+
+# The identity policy parses the YAML, so a second run of its cases would add nothing; many edit aliases.
+if [[ "${WORKFLOWS_EXPANDED:-}" == 1 ]]; then
+	printf 'system package install and verify policy tests passed, without the planted identity cases\n'
+	exit 0
+fi
+
+# Planted identity cases: each fails for its stated reason.
+expect_identity_rejection() {
+	local name="$1" reason="$2" expression="$3" want="${4:-1}"
+	local planted="$suite_root/identity-$name.yml" output status=0
+	sed "$expression" "$repo_root/.github/workflows/ci-go.yml" >"$planted"
+	if cmp -s "$repo_root/.github/workflows/ci-go.yml" "$planted"; then
+		printf 'negative control %s did not mutate ci-go.yml\n' "$name" >&2
+		exit 1
+	fi
+	output="$(python3 -B "$repo_root/scripts/ci/workflow_identity_policy.py" "$planted" 2>&1)" || status=$?
+	if ((status != want)) || [[ "$output" != *"$reason"* ]]; then
+		printf 'identity check: negative control %s: status %d: %s\n' "$name" "$status" "$output" >&2
+		exit 1
+	fi
+	printf 'planted %s rejected: %s\n' "$name" "$output"
+}
+expect_identity_rejection step-removed 'gosec: no identity check step' \
+	'/^  gosec:$/,/^  vuln:$/{/- \*verify-called-workflow$/d}'
+expect_identity_rejection step-twice 'gosec: identity check twice' \
+	'/^  gosec:$/,/^  vuln:$/s/- \*verify-called-workflow$/&\n      - *verify-called-workflow/'
+expect_identity_rejection step-not-second 'gosec: identity check must directly follow' \
+	'/^  gosec:$/,/^  vuln:$/s/- \*verify-called-workflow$/- run: "true"\n      &/'
+expect_identity_rejection no-helper 'build: expected a helper checkout' \
+	'/^  build:$/,/^  spectral:$/{/- \*checkout-package-script$/d}'
+expect_identity_rejection no-helper-spectral 'spectral: expected a helper checkout' \
+	'/- name: Check out pinned vacuum authority$/,/env: \*fetch-limits$/d'
+expect_identity_rejection first-step-other 'gosec: identity check must directly follow' \
+	'/^  gosec:$/,/^  vuln:$/s/- \*checkout$/- run: "true"/'
+expect_identity_rejection step-after-helper 'vuln: identity check must stand before the first helper checkout' \
+	'/^  vuln:$/,/^  test:$/{/- \*verify-called-workflow$/d;s/- \*checkout-package-script$/&\n      - *verify-called-workflow/}'
+# shellcheck disable=SC2016 # Plant literal GitHub expressions.
+expect_identity_rejection always-on-condition 'apidiff: identity check condition' \
+	'/^  apidiff:$/,$s/- \*verify-called-workflow$/- name: *verify-called-workflow-name\n        if: ${{ inputs.system-packages != '\'''\'' }}\n        shell: bash\n        env: *workflow-identity-env\n        run: *verify-called-workflow-script/'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection conditional-narrowed 'build: identity check condition' \
+	'/^  build:$/,/^  spectral:$/s/^        if: .*inputs.system-packages.*/        if: ${{ false }}/'
+# shellcheck disable=SC2016 # Plant against the literal runtime variable.
+expect_identity_rejection regex-loosened 'identity check step differs' \
+	'/"$WORKFLOW_SHA" =~/s/{40}/+/'
+# shellcheck disable=SC2016 # Plant against the literal runtime variable.
+expect_identity_rejection spectral-loosened 'spectral: no pinned identity check step' \
+	'/"$sha" =~/s/{40}/+/'
+
+# A helper checkout added to the build job must not run when the identity check is skipped.
+expect_loose_helper_rejection() {
+	local name="$1" job="$2" condition="$3"
+	expect_identity_rejection "$name" "$job: helper checkout can run without the identity check" \
+		"/^  $job:\$/,/^  [a-z]*:\$/s#^      - \(\*setup-go\|uses: actions/setup-go@.*\)\$#      - name: Late helper\n$condition        uses: actions/checkout@v7\n        with:\n          repository: example/helper\n&#"
+}
+expect_loose_helper_rejection helper-without-if build ''
+expect_loose_helper_rejection helper-always build '        if: always()\n'
+expect_loose_helper_rejection helper-failure build "        if: \${{ failure() }}\\n"
+expect_loose_helper_rejection helper-widened build \
+	"        if: \${{ inputs.system-packages != '' || matrix.primary }}\\n"
+expect_loose_helper_rejection helper-other-condition build '        if: matrix.primary\n'
+expect_loose_helper_rejection helper-always-unconditional-job vuln '        if: always()\n'
+expect_loose_helper_rejection helper-always-spectral spectral "        if: \${{ !cancelled() }}\\n"
+
+# Every form YAML allows for a job or step is read, so none hides a helper checkout.
+expect_extra_job_rejection() {
+	expect_identity_rejection "$1" 'extra: helper checkout in a job with no identity rule' "\$a\\  $2"
+}
+readonly helper_step='uses: actions/checkout@v7\n        with:\n          repository: example/helper'
+expect_extra_job_rejection job-key-comment "extra: # new job\\n    steps:\\n      - $helper_step"
+expect_extra_job_rejection job-key-quoted "\"extra\":\\n    steps:\\n      - $helper_step"
+expect_extra_job_rejection job-key-flow \
+	'extra: {steps: [{uses: actions/checkout@v7, with: {repository: example/helper}}]}'
+expect_extra_job_rejection step-flow \
+	'extra:\n    steps:\n      - {"uses": "Actions/Checkout@v7", with: {REPOSITORY: example/helper}}'
+expect_extra_job_rejection step-shallow \
+	'extra:\n    steps:\n    - uses: actions/checkout@v7\n      with:\n        repository: example/helper'
+expect_extra_job_rejection step-deep \
+	'extra:\n    steps:\n          - uses: >-\n              actions/checkout@v7\n            with:\n              repository: example/helper'
+# A checkout GitHub may read as one of a named repository counts as one.
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_extra_job_rejection step-with-expression \
+	'extra:\n    steps:\n      - uses: actions/checkout@v7\n        with: ${{ fromJSON(inputs.x) }}'
+expect_extra_job_rejection step-uses-spaced \
+	'extra:\n    steps:\n      - uses: " actions/checkout@v7"\n        with:\n          repository: example/helper'
+# A default shell such as `bash -n {0}` would keep the pinned text and skip the check.
+expect_identity_rejection job-default-shell 'spectral.defaults.run.shell: a default shell is not allowed' \
+	'/^  spectral:$/a\    defaults:\n      run:\n        shell: bash -n {0}'
+expect_identity_rejection workflow-default-shell 'defaults.run.shell: a default shell is not allowed' \
+	'/^jobs:$/i\defaults:\n  run:\n    shell: sh'
+# A variable set for all steps can change how bash reads the pinned script.
+expect_identity_rejection job-shell-options 'jobs.gosec.env.SHELLOPTS: variable for all steps' \
+	'/^  gosec:$/a\    env:\n      SHELLOPTS: noexec'
+expect_identity_rejection workflow-bash-env 'env.BASH_ENV: variable for all steps' \
+	'/^jobs:$/i\env:\n  BASH_ENV: other.sh'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection job-env-expression 'jobs.gosec.env: variable for all steps' \
+	'/^  gosec:$/a\    env: ${{ fromJSON(inputs.x) }}'
+# A container mapping can set the same variables.
+# shellcheck disable=SC2016 # Match and plant literal GitHub expressions.
+readonly container_line='/^  gosec:$/,/^  vuln:$/s/^    container: ${{ inputs.container }}$/'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection container-image-only 'jobs.gosec.container.image: job container is not on the list' \
+	"$container_line"'    container: {image: "${{ inputs.container }}"}/'
+# shellcheck disable=SC2016 # Plant literal GitHub expressions.
+expect_identity_rejection container-env 'jobs.gosec.container.env.SHELLOPTS: job container' \
+	"$container_line"'    container:\n      image: ${{ inputs.container }}\n      env:\n        SHELLOPTS: noexec/'
+# shellcheck disable=SC2016 # Plant literal GitHub expressions.
+expect_identity_rejection container-options 'jobs.gosec.container.options: job container' \
+	"$container_line"'    container: {image: "${{ inputs.container }}", options: --env SHELLOPTS=noexec}/'
+# shellcheck disable=SC2016 # Plant a literal GitHub expression.
+expect_identity_rejection container-expression 'jobs.gosec.container: job container' \
+	"$container_line"'    container: ${{ fromJSON(inputs.container) }}/'
+expect_identity_rejection job-twice 'duplicate key "lint"' "\$a\\  lint: {}" 3
+expect_identity_rejection spectral-continues 'spectral: no pinned identity check step' \
+	's/^        id: workflow-source$/&\n        continue-on-error: true/'
+# The resolve step is pinned whole: a changed result or an early exit is a finding.
+# shellcheck disable=SC2016 # Plant against literal runtime variables.
+expect_identity_rejection spectral-other-output 'spectral: no pinned identity check step' \
+	'/printf .repository=/s/"$sha"/"main"/'
+# shellcheck disable=SC2016 # Plant against literal runtime variables.
+expect_identity_rejection spectral-overwritten 'spectral: no pinned identity check step' \
+	's/^          printf .repository=.*$/          sha=main\n&/'
+expect_identity_rejection spectral-early-exit 'spectral: no pinned identity check step' \
+	'/id: workflow-source$/,/set -euo pipefail/s/set -euo pipefail/&\n          exit 0/'
+# The resolve step calls jq, so nothing may run between the job's checkout and that step.
+expect_identity_rejection spectral-after-helper "spectral: identity check must directly follow the job's checkout" \
+	'/^      - name: Resolve called workflow source$/i\      - uses: actions/checkout@v7\n        with:\n          repository: example/helper'
+# shellcheck disable=SC2016 # Plant a literal runtime variable.
+expect_identity_rejection spectral-earlier-step "spectral: identity check must directly follow the job's checkout" \
+	'/^      - name: Resolve called workflow source$/i\      - run: echo "$PWD/bin" >> "$GITHUB_PATH"'
+expect_identity_rejection spectral-first-step-other "spectral: identity check must directly follow the job's checkout" \
+	'/^  spectral:$/,/^  apidiff:$/s/- \*checkout$/- run: "true"/'
+expect_identity_rejection spectral-first-step-helper "spectral: identity check must directly follow the job's checkout" \
+	'/^  spectral:$/,/^  apidiff:$/s/- \*checkout$/- {uses: actions\/checkout@v7, with: {repository: example\/helper}}/'
+# A condition continued on the next line is read whole, as GitHub reads it.
+expect_loose_helper_rejection helper-continued-condition build \
+	"        if: inputs.system-packages != ''\\n          || always()\\n"
+expect_loose_helper_rejection helper-continued-after-expression vuln \
+	"        if: matrix.primary\\n          || always()\\n"
+expect_loose_helper_rejection helper-block-condition build \
+	"        if: >-\\n          inputs.system-packages != ''\\n          || always()\\n"
+# shellcheck disable=SC2016 # Plant against literal GitHub expressions.
+expect_identity_rejection helper-other-revision 'helper checkout does not take the checked revision' \
+	's/ref: ${{ fromJSON(toJSON(job)).workflow_sha }}/ref: main/'
+# shellcheck disable=SC2016 # Match a literal GitHub expression.
+expect_identity_rejection helper-other-repository 'helper checkout does not take the checked revision' \
+	's#repository: ${{ fromJSON(toJSON(job)).workflow_repository }}#repository: example/helper#'
+# shellcheck disable=SC2016 # Match a literal GitHub expression.
+expect_identity_rejection helper-other-repository-spectral 'spectral: helper checkout does not take the checked revision' \
+	's#repository: ${{ steps.workflow-source.outputs.repository }}#repository: example/helper#'
+expect_identity_rejection helper-no-revision 'helper checkout does not take the checked revision' \
+	'/ref: .*workflow_sha }}$/d'
+expect_identity_rejection helper-revision-twice 'helper checkout does not take the checked revision' \
+	's/^\( *\)ref: .*workflow_sha }}$/&\n\1REF: main/'
+
+# expect_identity_status STATUS TEXT COMMAND...: usage and read errors are not a pass.
+expect_identity_status() {
+	local want="$1" text="$2" output status=0
+	shift 2
+	output="$("$@" 2>&1)" || status=$?
+	if ((status != want)) || [[ "$output" != *"$text"* ]]; then
+		printf 'identity check: exit %d, want %d with "%s": %s\n' "$status" "$want" "$text" "$output" >&2
+		exit 1
+	fi
+}
+readonly identity_policy="$repo_root/scripts/ci/workflow_identity_policy.py"
+printf '\377' >"$suite_root/not-utf8.yml"
+printf 'jobs: [\n' >"$suite_root/not-yaml.yml"
+expect_identity_status 3 'usage:' python3 -B "$identity_policy"
+expect_identity_status 3 'read:' python3 -B "$identity_policy" "$suite_root/missing.yml"
+expect_identity_status 3 'read:' python3 -B "$identity_policy" "$suite_root/not-utf8.yml"
+expect_identity_status 3 'not-yaml.yml: ' python3 -B "$identity_policy" "$suite_root/not-yaml.yml"
+expect_identity_status 3 'read:' env PYTHONPATH="$repo_root/scripts/ci" python3 -B -c '
+import subprocess, sys, unittest.mock
+import workflow_identity_policy as policy
+stopped = (subprocess.TimeoutExpired("parser", 1), TypeError("invalid response"))
+with unittest.mock.patch.object(policy, "scalars", side_effect=stopped):
+    codes = {policy.main(sys.argv[1:]) for _ in stopped}
+sys.exit(3 if codes == {3} else 1)' "$repo_root/.github/workflows/ci-go.yml"
 
 printf 'system package install and verify policy tests passed\n'

@@ -9,9 +9,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-pulumi-sizing-budget.XXXXXX")"
-readonly suite_root
-trap 'find "$suite_root" -depth -delete' EXIT
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-pulumi-sizing-budget"
 check="$repo_root/scripts/ci/pulumi-sizing-budget.sh"
 app_go="$repo_root/deploy/pulumi/app.go"
 sizing_go="$repo_root/examples/minimal/sizing_test.go"
@@ -31,7 +31,7 @@ expect_failure() {
 	fi
 }
 
-bash "$check" >/dev/null
+expect_success bash "$check"
 
 sed -E 's/(taskMemory[[:space:]]*=[[:space:]]*)"512"/\1"1024"/' "$app_go" >"$suite_root/app-mem.go"
 expect_failure 'taskMemory 1024 MiB != sizing default 512 MiB' bash "$check" "$suite_root/app-mem.go" "$sizing_go"

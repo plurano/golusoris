@@ -1,6 +1,7 @@
+// Deprecated: this module moves to github.com/plurano/golusoris/science/plot. The old path gets no versions after the move.
 module github.com/golusoris/golusoris/science/plot
 
-go 1.27.4
+go 1.27.5
 
 require gonum.org/v1/plot v0.17.0
 

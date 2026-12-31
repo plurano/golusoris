@@ -11,9 +11,9 @@ import (
 	dbpgx "github.com/golusoris/golusoris/db/pgx"
 )
 
-// ExampleModule shows the minimal wiring needed to get a *pgxpool.Pool. The
+// Example shows the minimal wiring needed to get a *pgxpool.Pool. The
 // db.dsn config key (env: APP_DB_DSN) is the only required setting.
-func ExampleModule() {
+func Example() {
 	app := fx.New(
 		fx.NopLogger,
 		golusoris.Core,

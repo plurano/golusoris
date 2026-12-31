@@ -1,13 +1,15 @@
-# syntax=docker/dockerfile:1.28@sha256:bb22d9815c728170f72750f4e5b0d672e06176142e1d602c7e66c050100b7e5b
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
 #
 # SPDX-License-Identifier: EUPL-1.2
 
 ARG PYTHON_IMAGE="python:3.11.16-slim-bookworm@sha256:4b4c524dc3dce996864e030c7bd9c6b0e517597189fee48f48e05b499442444b"
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+
 FROM ${PYTHON_IMAGE}
 
 ARG VCS_REF="unknown"
-LABEL org.opencontainers.image.source="https://github.com/golusoris/golusoris" \
+LABEL org.opencontainers.image.source="https://github.com/plurano/golusoris" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.title="Golusoris Gemma trainer"
 
@@ -18,9 +20,11 @@ ENV HOME=/tmp/trainer-home \
     PYTHONUNBUFFERED=1
 
 COPY requirements.lock /tmp/requirements.lock
-RUN python -m venv /opt/venv \
-    && /opt/venv/bin/python -m pip install --disable-pip-version-check \
-       --no-cache-dir --require-hashes -r /tmp/requirements.lock \
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    python -m venv --without-pip /opt/venv \
+    && UV_HTTP_RETRIES=5 UV_HTTP_TIMEOUT=60 UV_PYTHON_DOWNLOADS=never \
+       uv pip install --python /opt/venv/bin/python --no-cache \
+       --require-hashes --link-mode copy --compile-bytecode -r /tmp/requirements.lock \
     && /usr/local/bin/python -m pip uninstall --yes pip setuptools wheel \
     && rm /tmp/requirements.lock \
     && groupadd --gid 65532 trainer \

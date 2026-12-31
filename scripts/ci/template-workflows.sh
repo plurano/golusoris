@@ -8,72 +8,10 @@ set -euo pipefail
 # Bound scanned template files and referenced workflows against runaway inputs.
 readonly max_template_files=64
 readonly max_uses_per_file=64
-readonly allow_regex='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+golusoris/golusoris/\.github/workflows/([A-Za-z0-9._-]+\.ya?ml)@([0-9a-f]{40})[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
+readonly allow_regex='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+plurano/golusoris/\.github/workflows/([A-Za-z0-9._-]+\.ya?ml)@([0-9a-f]{40})[[:space:]]+#[[:space:]]+(v[0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$'
 
 temp_dir=""
 total_matched_pins=0
-
-usage() {
-	printf 'usage: %s [--root PATH]\n' "${0##*/}" >&2
-}
-
-resolve_root() {
-	local root
-	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-	if [[ $# -eq 0 ]]; then
-		printf '%s\n' "$root"
-		return
-	fi
-	if [[ $# -ne 2 || "$1" != --root ]]; then
-		usage
-		return 2
-	fi
-	(cd "$2" && pwd)
-}
-
-# locate_tool prints the override path, else the PATH match; it prints nothing when the tool is absent.
-locate_tool() {
-	local override="$1"
-	local name="$2"
-	local found
-	if [[ -n "$override" ]]; then
-		printf '%s\n' "$override"
-	elif found="$(command -v "$name")"; then
-		printf '%s\n' "$found"
-	fi
-}
-
-check_actionlint() {
-	local actionlint_bin="$1"
-	if [[ -z "$actionlint_bin" || ! -x "$actionlint_bin" ]]; then
-		printf 'actionlint %s is required; executable is unavailable\n' \
-			"$ACTIONLINT_VERSION" >&2
-		return 1
-	fi
-	local actual_actionlint_version
-	actual_actionlint_version="$("$actionlint_bin" -version | awk 'NR == 1 { print $1; exit }')"
-	if [[ "$actual_actionlint_version" != "$ACTIONLINT_VERSION" ]]; then
-		printf 'actionlint version is %s, want %s\n' \
-			"${actual_actionlint_version:-unknown}" "$ACTIONLINT_VERSION" >&2
-		return 1
-	fi
-}
-
-check_shellcheck() {
-	local shellcheck_bin="$1"
-	if [[ -z "$shellcheck_bin" || ! -x "$shellcheck_bin" ]]; then
-		printf 'ShellCheck %s is required by actionlint; executable is unavailable\n' \
-			"$SHELLCHECK_VERSION" >&2
-		return 1
-	fi
-	local actual_shellcheck_version
-	actual_shellcheck_version="$("$shellcheck_bin" --version | awk '$1 == "version:" { print $2; exit }')"
-	if [[ "$actual_shellcheck_version" != "$SHELLCHECK_VERSION" ]]; then
-		printf 'actionlint ShellCheck version is %s, want %s\n' \
-			"${actual_shellcheck_version:-unknown}" "$SHELLCHECK_VERSION" >&2
-		return 1
-	fi
-}
 
 collect_template_files() {
 	local root="$1"
@@ -203,7 +141,7 @@ lint_rewritten_workflow() {
 	local name="${file##*/}"
 	local copy_name="check_${name}"
 
-	sed -E 's|^([[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+)golusoris/golusoris/\.github/workflows/([A-Za-z0-9._-]+\.ya?ml)@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$|\1./.github/workflows/\3|' \
+	sed -E 's|^([[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+)plurano/golusoris/\.github/workflows/([A-Za-z0-9._-]+\.ya?ml)@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$|\1./.github/workflows/\3|' \
 		"$root/$file" > "$repo_dir/.github/workflows/$copy_name"
 
 	local actionlint_status=0
@@ -250,24 +188,17 @@ check_template_file() {
 	lint_rewritten_workflow "$root" "$file" "$repo_dir" "$actionlint_bin" "$shellcheck_bin"
 }
 
+# main lints every template workflow against its pinned reusable workflows; no templates is a failure.
 main() {
+	local script_root
+	script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+	# shellcheck source=scripts/ci/lib/lint-tools.sh
+	. "$script_root/scripts/ci/lib/lint-tools.sh"
 	local root
-	root="$(resolve_root "$@")"
+	root="$(resolve_root "$script_root" "$@")"
 	readonly root
-	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
-	if [[ ! -f "$root/.github/actionlint.yaml" ]]; then
-		printf 'missing actionlint configuration: %s\n' \
-			"$root/.github/actionlint.yaml" >&2
-		return 1
-	fi
-
-	# shellcheck source=/dev/null
-	. "$root/tools/tool-versions.env"
 	local actionlint_bin shellcheck_bin
-	actionlint_bin="$(locate_tool "${ACTIONLINT_BIN:-}" actionlint)"
-	check_actionlint "$actionlint_bin"
-	shellcheck_bin="$(locate_tool "${SHELLCHECK_BIN:-}" shellcheck)"
-	check_shellcheck "$shellcheck_bin"
+	require_actionlint "$root"
 
 	local -a template_files=()
 	collect_template_files "$root"

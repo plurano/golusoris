@@ -129,6 +129,7 @@ type Renderer struct {
 // Call [Renderer.Close] when done to free the browser process.
 // Start-up is bounded by [Options.LaunchTimeout]; a failed launch reports the
 // tail of Chrome's output.
+// A spent LaunchTimeout fails without starting Chrome.
 func NewRendererContext(ctx context.Context, opts Options) (*Renderer, error) {
 	opts = opts.withDefaults()
 	output := &outputTail{}
@@ -144,6 +145,12 @@ func NewRendererContext(ctx context.Context, opts Options) (*Renderer, error) {
 		})
 	}
 	startupCtx, cancelStartup := context.WithTimeout(ctx, opts.LaunchTimeout)
+	// Avoid process startup and teardown when no launch budget remains.
+	if errors.Is(startupCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		cancelStartup()
+		combined()
+		return nil, launchError(startupError(startupCtx.Err(), opts.LaunchTimeout), "")
+	}
 	stopStartup := context.AfterFunc(startupCtx, combined)
 	err := chromedp.Do(browserCtx)
 	startupTimedOut := !stopStartup()
@@ -168,11 +175,13 @@ func startupError(err error, launchTimeout time.Duration) error {
 	return err
 }
 
+// allocatorOptions builds the browser launch options and hands start-up timing to the launch context.
 func allocatorOptions(opts Options, output *outputTail) []chromedp.ExecAllocatorOption {
 	allocOpts := chromedp.DefaultExecAllocatorOptions[:]
 	allocOpts = append(allocOpts,
 		chromedp.Headless,
 		chromedp.CombinedOutput(output),
+		chromedp.StartTimeout(0), // LaunchTimeout alone bounds start-up; chromedp's own limit is 30 s.
 	)
 	if opts.NoSandbox {
 		allocOpts = append(allocOpts, chromedp.NoSandbox)

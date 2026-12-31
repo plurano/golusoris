@@ -26,6 +26,8 @@ import (
 const (
 	fakeChromeEnv    = "GOLUSORIS_PDF_FAKE_CHROME"
 	fakeChromePIDEnv = "GOLUSORIS_PDF_FAKE_CHROME_PID_FILE"
+	// fakeChromeLimitEnv replaces fakeChromeHangLimit for a pipe Chrome.
+	fakeChromeLimitEnv = "GOLUSORIS_PDF_FAKE_CHROME_LIMIT"
 )
 
 const (
@@ -33,9 +35,10 @@ const (
 	fakeChromeExit       = "exit"
 	fakeChromePipe       = "pipe"
 	fakeChromeDiagnostic = "fake chrome: profile still loading"
-	fakeChromeHangLimit  = 30 * time.Second
+	fakeChromeHangLimit  = time.Minute
 	fakeLaunchTimeout    = 2 * time.Second
-	fakeReapMargin       = 2 * time.Second
+	fakeOutliveMargin    = 10 * time.Second
+	fakeOutlivedSuffix   = ".outlived"
 )
 
 func TestMain(m *testing.M) {
@@ -68,7 +71,17 @@ func mutePipeDevTools() {
 	if err := os.WriteFile(os.Getenv(fakeChromePIDEnv), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		os.Exit(4)
 	}
-	time.Sleep(fakeChromeHangLimit)
+	limit := fakeChromeHangLimit
+	if value := os.Getenv(fakeChromeLimitEnv); value != "" {
+		var err error
+		if limit, err = time.ParseDuration(value); err != nil {
+			os.Exit(4)
+		}
+	}
+	time.Sleep(limit)
+	if err := os.WriteFile(os.Getenv(fakeChromePIDEnv)+fakeOutlivedSuffix, nil, 0o600); err != nil {
+		os.Exit(4)
+	}
 	os.Exit(3)
 }
 
@@ -239,10 +252,26 @@ func TestNewRendererReportsChromeExitOutputOnce(t *testing.T) {
 
 func TestNewRendererLaunchTimeoutOwnsSilentPipe(t *testing.T) {
 	t.Setenv(fakeChromeEnv, fakeChromePipe)
+	assertLaunchTimeoutOwnsSilentPipe(t, fakeLaunchTimeout)
+}
+
+// A launch budget above chromedp's own 30-second start limit must still be the one that ends start-up.
+func TestNewRendererLaunchTimeoutOutlivesChromedpStartLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits past chromedp's 30-second start limit")
+	}
+	t.Setenv(fakeChromeEnv, fakeChromePipe)
+	assertLaunchTimeoutOwnsSilentPipe(t, 31*time.Second)
+}
+
+// assertLaunchTimeoutOwnsSilentPipe starts a browser that never answers and checks that launchTimeout ends it cleanly.
+func assertLaunchTimeoutOwnsSilentPipe(t *testing.T, launchTimeout time.Duration) {
+	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "chrome.pid")
 	t.Setenv(fakeChromePIDEnv, pidFile)
+	t.Setenv(fakeChromeLimitEnv, (launchTimeout + fakeOutliveMargin).String())
 	started := time.Now()
-	renderer, err := NewRendererContext(t.Context(), Options{ChromePath: testExecutable(t), LaunchTimeout: fakeLaunchTimeout})
+	renderer, err := NewRendererContext(t.Context(), Options{ChromePath: testExecutable(t), LaunchTimeout: launchTimeout})
 	elapsed := time.Since(started)
 	if err == nil {
 		renderer.Close()
@@ -251,10 +280,19 @@ func TestNewRendererLaunchTimeoutOwnsSilentPipe(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("NewRendererContext() error = %v; want context.DeadlineExceeded", err)
 	}
-	if elapsed < fakeLaunchTimeout || elapsed > fakeLaunchTimeout+fakeReapMargin {
-		t.Errorf("NewRendererContext() elapsed = %s; want [%s, %s]", elapsed, fakeLaunchTimeout, fakeLaunchTimeout+fakeReapMargin)
+	if want := "after " + launchTimeout.String(); !strings.Contains(err.Error(), want) {
+		t.Errorf("NewRendererContext() error = %v; want %q", err, want)
+	}
+	if elapsed < launchTimeout {
+		t.Errorf("NewRendererContext() elapsed = %s; want at least %s", elapsed, launchTimeout)
 	}
 	assertFakeChromeReaped(t, pidFile)
+	// The fake times itself from its own start, so a slow process start on the runner does not count.
+	if _, statErr := os.Stat(pidFile + fakeOutlivedSuffix); statErr == nil {
+		t.Errorf("fake Chrome ran %s past the launch timeout and ended by itself", fakeOutliveMargin)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("stat outlived marker: %v", statErr)
+	}
 	assertChromeGoroutinesStopped(t)
 	t.Logf("silent pipe canceled and reaped after %s", elapsed)
 }
@@ -311,6 +349,25 @@ func TestNewRendererExpiredLaunchTimeout(t *testing.T) {
 		t.Errorf("NewRendererContext() elapsed = %s; want at most 1s", elapsed)
 	}
 	assertChromeGoroutinesStopped(t)
+}
+
+func TestNewRendererSpentLaunchBudgetSkipsChrome(t *testing.T) {
+	t.Setenv(fakeChromeEnv, fakeChromePipe)
+	pidFile := filepath.Join(t.TempDir(), "chrome.pid")
+	t.Setenv(fakeChromePIDEnv, pidFile)
+	renderer, err := NewRendererContext(t.Context(), Options{ChromePath: testExecutable(t), LaunchTimeout: -time.Nanosecond})
+	if err == nil {
+		renderer.Close()
+		t.Fatal("NewRendererContext() = nil error for a spent launch budget")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("NewRendererContext() error = %v; want context.DeadlineExceeded", err)
+	}
+	assertChromeGoroutinesStopped(t)
+	// The pipe-mode fake writes its PID on start, so a missing file proves no launch.
+	if _, statErr := os.Stat(pidFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("fake Chrome started for a spent launch budget: stat %s: %v", pidFile, statErr)
+	}
 }
 
 // testExecutable is this test binary, which TestMain turns into a Chrome stand-in under fakeChromeEnv.

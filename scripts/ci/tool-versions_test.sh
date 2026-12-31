@@ -8,6 +8,37 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
 
+check_llvm_mingw_pin() {
+	python3 - "$1" "$repo_root/renovate.json" <<'PY'
+import json
+import pathlib
+import re
+import sys
+
+content = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+version = re.findall(r"(?m)^LLVM_MINGW_VERSION=([0-9]{8})$", content)
+digest = re.findall(r"(?m)^LLVM_MINGW_UCRT_AARCH64_SHA256=([0-9a-f]{64})$", content)
+if len(version) != 1 or len(digest) != 1:
+    raise SystemExit("llvm-mingw requires one dated version and one SHA-256 archive digest")
+managers = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))["customManagers"]
+paired = [manager for manager in managers if manager.get("depNameTemplate") == "mstorsjo/llvm-mingw"]
+if len(paired) != 1:
+    raise SystemExit("llvm-mingw requires exactly one paired Renovate manager")
+manager = paired[0]
+if manager.get("datasourceTemplate") != "github-release-attachments" or manager.get("versioningTemplate") != "loose":
+    raise SystemExit("llvm-mingw pair requires release-attachment datasource and loose versioning")
+pattern = re.sub(r"\(\?<([A-Za-z]+)>", r"(?P<\1>", manager["matchStrings"][0])
+matches = [match.groupdict() for match in re.finditer(pattern, content)]
+if matches != [dict(currentValue=version[0], currentDigest=digest[0])]:
+    raise SystemExit("llvm-mingw version and digest must match one adjacent Renovate pair")
+for generic_pattern in managers[0]["matchStrings"]:
+    pattern = re.sub(r"\(\?<([A-Za-z]+)>", r"(?P<\1>", generic_pattern)
+    if any("LLVM_MINGW_VERSION=" in match.group() for match in re.finditer(pattern, content)):
+        raise SystemExit("llvm-mingw version must not also match the generic Renovate manager")
+PY
+}
+check_llvm_mingw_pin "$repo_root/tools/tool-versions.env"
+
 duplicate_pins="$(awk -F= '/^[A-Za-z0-9_]+=/ { print $1 }' "$repo_root/tools/tool-versions.env" | sort | uniq -d)"
 if [[ -n "$duplicate_pins" ]]; then
 	printf 'duplicate tool pin in tools/tool-versions.env: %s\n' "$duplicate_pins" >&2
@@ -36,6 +67,7 @@ for value in \
 	"$BUF_VERSION" \
 	"v$SHELLCHECK_VERSION" \
 	"$ACTIONLINT_VERSION" \
+	"$SHFMT_VERSION" \
 	"v$GORELEASER_VERSION" \
 	"v$SYFT_VERSION" \
 	"v$COSIGN_VERSION" \
@@ -84,7 +116,7 @@ if [[ ! "$REUSE_IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
 	printf 'invalid REUSE image digest: %s\n' "$REUSE_IMAGE_DIGEST" >&2
 	exit 1
 fi
-for schema_commit in "$KUBERNETES_SCHEMA_COMMIT" "$CRD_SCHEMA_COMMIT"; do
+for schema_commit in "$KUBERNETES_SCHEMA_COMMIT" "$CRD_SCHEMA_COMMIT" "$SEMGREP_RULES_COMMIT"; do
 	if [[ ! "$schema_commit" =~ ^[0-9a-f]{40}$ ]]; then
 		printf 'invalid schema commit: %s\n' "$schema_commit" >&2
 		exit 1
@@ -124,6 +156,7 @@ for variable in \
 	CONTROLLER_GEN_VERSION \
 	GO_MUTESTING_VERSION \
 	HELM_VERSION \
+	SHFMT_VERSION \
 	ACTIONLINT_VERSION; do
 	if ! grep -Fq "\$(${variable})" "$repo_root/Makefile"; then
 		printf 'tools-bootstrap does not consume %s\n' "$variable" >&2
@@ -372,6 +405,33 @@ check_release_tool_installs "$repo_root/.github/workflows"
 check_ci_go_defaults "$repo_root/.github/workflows/ci-go.yml"
 install_suite="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-tool-installs.XXXXXX")"
 trap 'rm -rf "$install_suite"' EXIT
+for mutation in missing-digest short-digest long-digest invalid-version broken-pair double-tracking; do
+	fixture="$install_suite/llvm-mingw-$mutation.env"
+	expected_error='llvm-mingw requires one dated version and one SHA-256 archive digest'
+	case "$mutation" in
+	missing-digest) sed '/^LLVM_MINGW_UCRT_AARCH64_SHA256=/d' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	short-digest) sed '/^LLVM_MINGW_UCRT_AARCH64_SHA256=/s/.$//' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	long-digest) sed '/^LLVM_MINGW_UCRT_AARCH64_SHA256=/s/$/0/' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	invalid-version) sed '/^LLVM_MINGW_VERSION=/s/.$//' "$repo_root/tools/tool-versions.env" >"$fixture" ;;
+	broken-pair)
+		sed '/^LLVM_MINGW_VERSION=/G' "$repo_root/tools/tool-versions.env" >"$fixture"
+		expected_error='llvm-mingw version and digest must match one adjacent Renovate pair'
+		;;
+	double-tracking)
+		awk '/^LLVM_MINGW_VERSION=/ { print "# renovate: datasource=github-releases depName=mstorsjo/llvm-mingw versioning=loose" } { print }' "$repo_root/tools/tool-versions.env" >"$fixture"
+		expected_error='llvm-mingw version must not also match the generic Renovate manager'
+		;;
+	esac
+	if cmp -s "$repo_root/tools/tool-versions.env" "$fixture"; then
+		printf 'llvm-mingw negative control did not mutate: %s\n' "$mutation" >&2
+		exit 1
+	fi
+	if check_llvm_mingw_pin "$fixture" >"$install_suite/llvm-mingw-error" 2>&1; then
+		printf 'llvm-mingw pin check accepted negative control: %s\n' "$mutation" >&2
+		exit 1
+	fi
+	grep -Fq "$expected_error" "$install_suite/llvm-mingw-error"
+done
 # expect_install_rejection <mutation-name> <file> <sed-expression>
 expect_install_rejection() {
 	local name="$1" file="$2" expression="$3"
@@ -643,7 +703,10 @@ for workflow in "${custom_semgrep_workflows[@]}"; do
 		exit 1
 	fi
 done
-if ! grep -Fq 'SEMGREP_IMAGE_DIGEST' "$repo_root/.github/workflows/security-scan.yml"; then
+if ! grep -Fq 'bash scripts/ci/semgrep-registry.sh' \
+	"$repo_root/.github/workflows/security-scan.yml" || \
+	! grep -Fq 'tools/tool-versions.env' "$repo_root/scripts/ci/semgrep-registry.sh" || \
+	! grep -Fq "@\${SEMGREP_IMAGE_DIGEST}" "$repo_root/scripts/ci/semgrep-registry.sh"; then
 	printf 'registry Semgrep workflow does not consume the image digest authority\n' >&2
 	exit 1
 fi
@@ -732,12 +795,64 @@ if grep -Fq 'golang.org/x/exp/cmd/apidiff' "${apidiff_workflows[@]}"; then
 	printf 'workflow still uses export-bundle apidiff\n' >&2
 	exit 1
 fi
+# check_go_tool_job proves one ci-go.yml job names its tool pin in GO_TOOL and
+# runs the shared install step, read with every YAML alias written out.
+# shellcheck disable=SC2016 # Match literal shell and GitHub expressions in workflow YAML.
+check_go_tool_job() {
+	local workflow="$1" job="$2" module="$3" input="$4" expanded block
+	expanded="$(python3 -B "$repo_root/scripts/ci/workflow_aliases.py" "$workflow")" || return 1
+	block="$(awk -v job="  $job:" '/^  [^ #]/ { active = ($0 == job) } active' <<<"$expanded")"
+	grep -Fxq "      GO_TOOL: $module@\${{ inputs.$input }}" <<<"$block" &&
+		grep -Fxq '          bash "$retry_root/scripts/ci/retry.sh" go install "$GO_TOOL"' <<<"$block"
+}
+
+check_ci_go_api_checker() {
+	check_go_tool_job "$1" apidiff github.com/joelanford/go-apidiff apidiff-version
+}
+
 for workflow in "${apidiff_workflows[@]}"; do
-	if ! grep -Fq "github.com/joelanford/go-apidiff@\${GO_COMPAT_TOOL_VERSION}" "$workflow"; then
+	if [[ "$workflow" == */.github/workflows/ci-go.yml ]]; then
+		check_ci_go_api_checker "$workflow"
+	else
+		grep -Fq "github.com/joelanford/go-apidiff@\${GO_COMPAT_TOOL_VERSION}" "$workflow"
+	fi || {
 		printf 'workflow does not install the repository API checker pin: %s\n' "$workflow" >&2
+		exit 1
+	}
+done
+
+for tool_job in \
+	"lint mvdan.cc/gofumpt gofumpt-version" \
+	"vuln golang.org/x/vuln/cmd/govulncheck govulncheck-version"; do
+	read -r job module input <<<"$tool_job"
+	if ! check_go_tool_job "$repo_root/.github/workflows/ci-go.yml" "$job" "$module" "$input"; then
+		printf 'reusable workflow does not install the repository tool pin: %s\n' "$job" >&2
 		exit 1
 	fi
 done
+
+# Negative controls: a wrong pin, a wrong install command and an unknown alias fail.
+expect_go_tool_rejection() {
+	local name="$1" expression="$2" mutated
+	mutated="$install_suite/go-tool-$name.yml"
+	sed "$expression" "$repo_root/.github/workflows/ci-go.yml" >"$mutated"
+	if cmp -s "$repo_root/.github/workflows/ci-go.yml" "$mutated"; then
+		printf 'negative control %s did not mutate ci-go.yml\n' "$name" >&2
+		exit 1
+	fi
+	if check_ci_go_api_checker "$mutated" 2>/dev/null; then
+		printf 'API checker install check accepted negative control %s\n' "$name" >&2
+		exit 1
+	fi
+}
+expect_go_tool_rejection wrong-module 's|GO_TOOL: github.com/joelanford/go-apidiff@|GO_TOOL: example.com/other@|'
+# shellcheck disable=SC2016 # The expression edits the literal workflow text.
+expect_go_tool_rejection wrong-install 's|go install "$GO_TOOL"|go install "$OTHER_TOOL"|'
+# policy-tests-expanded.sh runs this file on workflows that have no alias to plant in.
+if [[ "${WORKFLOWS_EXPANDED:-}" != 1 ]]; then
+	expect_go_tool_rejection unknown-alias 's|- \*install-go-tool|- *missing|'
+	expect_go_tool_rejection missing-step 's|- \*install-go-tool|- run: "true"|'
+fi
 
 direct_apidiff_workflows=(
 	"$repo_root/.github/workflows/ci.yml"

@@ -7,23 +7,9 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 readonly repo_root
-suite_root="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-mkdocs-policy.XXXXXX")"
-readonly suite_root
-trap 'rm -rf "$suite_root"' EXIT
-
-expect_failure() {
-	local expected="$1"
-	shift
-	local output
-	if output="$("$@" 2>&1)"; then
-		printf 'expected failure: %s\n' "$*" >&2
-		exit 1
-	fi
-	if [[ "$output" != *"$expected"* ]]; then
-		printf 'missing diagnostic %q in: %s\n' "$expected" "$output" >&2
-		exit 1
-	fi
-}
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$repo_root/scripts/ci/lib/policy-test.sh"
+policy_suite_init "golusoris-mkdocs-policy"
 
 new_fixture() {
 	local name="$1"
@@ -68,7 +54,7 @@ chmod +x "$fake_docker"
 clean_root="$(new_fixture fake-clean negative/clean-page.md)"
 fake_log="$suite_root/docker.log"
 FAKE_DOCKER_LOG="$fake_log" DOCKER_BIN="$fake_docker" \
-	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$clean_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$clean_root"
 for required in \
 	'--network none' \
 	'--read-only' \
@@ -82,22 +68,22 @@ for required in \
 done
 
 failure_root="$(new_fixture docker-failure negative/clean-page.md)"
-expect_failure 'synthetic Docker failure' \
+expect_failure_matching 'synthetic Docker failure' \
 	env FAKE_DOCKER_LOG="$fake_log" FAKE_DOCKER_FAIL=true DOCKER_BIN="$fake_docker" \
 	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$failure_root"
 
 symlink_root="$(new_fixture symlink negative/clean-page.md)"
 ln -s index.md "$symlink_root/docs/alias.md"
-expect_failure 'MkDocs build refuses symlink input' \
+expect_failure_matching 'MkDocs build refuses symlink input' \
 	env FAKE_DOCKER_LOG="$fake_log" DOCKER_BIN="$fake_docker" \
 	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$symlink_root"
 
 positive_root="$(new_fixture hiss-positive positive/broken-link.md)"
-expect_failure "contains a link 'missing.md'" \
+expect_failure_matching "contains a link 'missing.md'" \
 	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$positive_root"
 for shape in negative/clean-page.md gap/external-link.md; do
 	hiss_root="$(new_fixture "hiss-${shape%%/*}" "$shape")"
-	bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$hiss_root" >/dev/null
+	expect_success bash "$repo_root/scripts/ci/mkdocs-build.sh" --root "$hiss_root"
 done
 
 printf 'MkDocs hermetic, strict, fail-closed policy and HISS fixtures passed\n'

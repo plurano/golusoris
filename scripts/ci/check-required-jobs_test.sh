@@ -9,6 +9,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
 readonly POLICY="$SCRIPT_DIR/check-required-jobs.sh"
 
+# shellcheck source=scripts/ci/lib/policy-test.sh
+. "$SCRIPT_DIR/lib/policy-test.sh"
+
 run_policy() {
 	env \
 		PR_TITLE="${PR_TITLE:-success}" \
@@ -41,13 +44,6 @@ run_policy() {
 		EVENT_NAME="${EVENT_NAME:-pull_request}" \
 		ACTOR="${ACTOR:-contributor}" \
 		bash "$POLICY"
-}
-
-expect_failure() {
-	if "$@" >/dev/null 2>&1; then
-		printf 'expected failure: %s\n' "$*" >&2
-		exit 1
-	fi
 }
 
 if [[ "${1:-}" == --single ]]; then
@@ -98,5 +94,10 @@ expect_failure env PR_TITLE=skipped EVENT_NAME=merge_group DEPENDENCY_REVIEW=ski
 expect_failure env PR_TITLE=skipped EVENT_NAME=merge_group DEPENDENCY_REVIEW=skipped DCO=skipped ATTRIBUTION=failure bash "$0" --single
 expect_failure env ATTRIBUTION=success bash "$0" --single
 expect_failure env PR_TITLE=skipped EVENT_NAME=push DEPENDENCY_REVIEW=skipped DCO=skipped ATTRIBUTION=success bash "$0" --single
+# The job runs under !cancelled(), not always(); a cancelled leaf still fails it.
+expect_failure env TEST=cancelled bash "$0" --single
+expect_failure env DEPENDENCY_REVIEW=cancelled bash "$0" --single
+expect_failure env PR_TITLE=skipped EVENT_NAME=push DEPENDENCY_REVIEW=cancelled DCO=skipped bash "$0" --single
+expect_failure env PR_TITLE=skipped EVENT_NAME=merge_group DEPENDENCY_REVIEW=skipped DCO=skipped ATTRIBUTION=cancelled bash "$0" --single
 
 printf 'required-job result policy tests passed\n'

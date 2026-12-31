@@ -23,6 +23,16 @@
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-go-edit.sh"
           }
         ]
+      },
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook claude pre-tool",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -32,6 +42,40 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-go-write.sh"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook claude pre-compact",
+            "timeout": 25
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook claude post-compact",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "praetorctl hook claude compact-restore",
+            "timeout": 20
           }
         ]
       }

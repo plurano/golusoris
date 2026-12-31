@@ -104,16 +104,25 @@ tools-bootstrap: ## install repository-managed developer tools at exact versions
 	bash scripts/ci/retry.sh $(GO) install helm.sh/helm/v4/cmd/helm@$(HELM_VERSION)
 	bash scripts/ci/retry.sh $(GO) install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
 	bash scripts/ci/retry.sh $(GO) install github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+	bash scripts/ci/retry.sh $(GO) install mvdan.cc/sh/v3/cmd/shfmt@$(SHFMT_VERSION)
+	bash scripts/ci/retry.sh $(GO) install github.com/mikefarah/yq/v4@$(YQ_VERSION)
+
+.PHONY: lefthook-validate
+lefthook-validate: ## verify lefthook.yml parses and matches the lefthook schema
+	@lefthook validate
 
 .PHONY: ci-policy-test
-ci-policy-test: go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sidecar-publish-policy-test tiny-trainer-locks-policy-test docs-upstream-verify ## verify required-job fail-closed and not-applicable semantics
+ci-policy-test: lefthook-validate go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sidecar-publish-policy-test tiny-trainer-locks-policy-test docs-upstream-verify skill-frontmatter ## verify required-job fail-closed and not-applicable semantics
 	@bash scripts/ci/check-required-jobs_test.sh
 	@bash scripts/ci/sarif-upload-policy_test.sh
 	@bash scripts/ci/check-dco_test.sh
+	@bash scripts/ci/check-merge-comments_test.sh
+	@bash scripts/ci/sqlite-probe-load-summary_test.sh
+	@bash scripts/ci/sqlite-stall-probe-policy_test.sh
+	@bash scripts/ci/lefthook-validate_test.sh
 	@bash scripts/ci/check-attribution_test.sh
 	@bash scripts/ci/tool-versions_test.sh
 	@bash scripts/ci/export-release-tool-pins_test.sh
-	@bash scripts/ci/release-pr-ci_test.sh
 	@bash scripts/ci/readme-badges_test.sh
 	@bash scripts/ci/require-green-ci_test.sh
 	@bash scripts/ci/install-shellcheck_test.sh
@@ -124,12 +133,14 @@ ci-policy-test: go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sid
 	@bash scripts/ci/scalar-bundle-update_test.sh
 	@bash scripts/ci/release-notes-breaking_test.sh
 	@bash scripts/ci/release-depth-evidence_test.sh
+	@bash scripts/ci/publish-core-release_test.sh
 	@bash scripts/ci/generation-policy_test.sh
 	@bash scripts/ci/helm-chart_test.sh
 	@bash scripts/ci/trivy-policy_test.sh
 	@bash scripts/ci/govulncheck-policy_test.sh
 	@bash scripts/ci/semgrep-policy_test.sh
 	@bash scripts/ci/gosec-scan_test.sh
+	@bash scripts/ci/install-gosec_test.sh
 	@bash scripts/ci/security-gates_test.sh
 	@bash scripts/ci/shellcheck-policy_test.sh
 	@bash scripts/ci/shellcheck-hook_test.sh
@@ -137,9 +148,11 @@ ci-policy-test: go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sid
 	@bash scripts/ci/composite-actions-policy_test.sh
 	@bash scripts/ci/template-workflows-policy_test.sh
 	@bash scripts/ci/lib/policy-test_test.sh
+	@bash scripts/ci/lib/lint-tools_test.sh
 	@bash scripts/ci/stop-on-draft-policy_test.sh
 	@bash scripts/ci/terraform-policy_test.sh
 	@bash scripts/ci/mkdocs-build-policy_test.sh
+	@bash scripts/ci/mkdocs-hook_test.sh
 	@bash scripts/ci/allocation-budget-policy_test.sh
 	@bash scripts/ci/core-skew-policy_test.sh
 	@bash scripts/ci/fault-recovery-policy_test.sh
@@ -148,20 +161,32 @@ ci-policy-test: go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sid
 	@bash scripts/ci/check-gofumpt_test.sh
 	@bash scripts/ci/buf-lint-policy_test.sh
 	@bash scripts/ci/reuse-lint-policy_test.sh
-	@bash scripts/ci/docker-hub-mirror_test.sh
 	@bash scripts/ci/verify-upstream-pins_test.sh
 	@bash scripts/ci/python-lint-policy_test.sh
 	@bash scripts/ci/python-tests-policy_test.sh
+	@bash scripts/ci/python-symlink-tmpdir_test.sh
+	@bash scripts/hooks/python-tests_test.sh
+	@bash scripts/hooks/split-modules_test.sh
+	@bash scripts/ci/semgrep-registry-policy_test.sh
 	@bash scripts/ci/c-quality-policy_test.sh
 	@bash scripts/ci/tiny-trainer-smoke_test.sh
+	@bash scripts/ci/media-template-packages_test.sh
 	@python3 -B scripts/ci/renovate-policy-test.py
 	@python3 -B scripts/ci/pull_test_images_test.py
 	@python3 -B scripts/ci/windows-panic-rescan_test.py
 	@python3 -B scripts/ci/release-tool-pins-test.py
 	@python3 -B scripts/ci/shell_flake_policy.py
 	@python3 -B scripts/ci/shell_flake_policy_test.py
+	@python3 -B scripts/ci/comment_proof_policy.py
+	@python3 -B scripts/ci/comment_proof_policy_test.py
 	@bash scripts/ci/retry_test.sh
 	@python3 -B scripts/ci/workflow-concurrency-policy-test.py
+	@python3 -B scripts/ci/workflow_aliases_test.py
+	@bash scripts/ci/policy-tests-expanded_test.sh
+	@python3 -B scripts/ci/workflow_actor_policy_test.py
+	@python3 -B scripts/ci/workflow_actor_policy_uses_test.py
+	@python3 -B scripts/ci/workflow_actor_policy_scan_test.py
+	@python3 -B scripts/ci/workflow_actor_policy_parser_test.py
 	@python3 -B scripts/ci/block_evasion_hook_test.py
 	@python3 -B scripts/ci/claude-hooks-policy-test.py
 	@python3 -B scripts/ci/hiss_coverage_counts_test.py
@@ -170,6 +195,10 @@ ci-policy-test: go-apidiff-test tiny-trainer-publish-policy-test tiny-litert-sid
 	@python3 -B scripts/ci/regenerate.py check
 	@python3 -B scripts/ci/osv-ignores.py selftest
 	@python3 -B scripts/ci/osv-ignores.py check
+
+.PHONY: ci-policy-test-expanded
+ci-policy-test-expanded: ## run the policy tests again with every workflow alias written out
+	@bash scripts/ci/policy-tests-expanded.sh
 
 .PHONY: release-notes-check
 release-notes-check: ## require a migration guide for a breaking newest CHANGELOG entry and no change an earlier tagged release shipped
@@ -185,11 +214,11 @@ python-lint: ## lint every repository-owned Python source with immutable Ruff
 	@bash scripts/ci/python-lint.sh
 
 .PHONY: tiny-trainer-locks-check
-tiny-trainer-locks-check: ## verify tiny trainer hash locks against direct requirements
+tiny-trainer-locks-check: ## verify hash locks for trainers, the sidecar, Copier and pip-audit
 	@bash scripts/ci/tiny-trainer-locks.sh --check
 
 .PHONY: tiny-trainer-vuln
-tiny-trainer-vuln: ## audit tiny trainer hash locks for known Python vulnerabilities
+tiny-trainer-vuln: ## audit hash locks for trainers, the sidecar, Copier and pip-audit
 	@bash scripts/ci/tiny-trainer-locks.sh --audit
 
 .PHONY: tiny-trainer-test
@@ -213,9 +242,12 @@ tiny-litert-sidecar-publish-policy-test: ## verify fail-closed sidecar publicati
 	@bash scripts/ci/tiny-litert-sidecar-publish-policy_test.sh
 	@python3 -B scripts/ci/tiny-litert-sidecar-docs-policy_test.py
 
-.PHONY: python-test python-tests
+.PHONY: python-test python-tests python-symlink-tmpdir-test
 python-test: tiny-trainer-test tiny-litert-sidecar-test ## execute the required Python regression suites
 	@bash scripts/ci/python-tests.sh
+
+python-symlink-tmpdir-test: ## replay every CI Python suite with a symlinked TMPDIR
+	@bash scripts/ci/python-symlink-tmpdir.sh
 
 python-tests: python-test ## alias for the Python regression gate
 
@@ -249,6 +281,10 @@ caveman-context: ## lint every canonical agent-facing context surface
 context-size: ## fail when an AGENTS.md file or AGENTS.md path chain reaches 95% of a coding client's context cap
 	@python3 -B scripts/ci/context_size.py --worktree .
 
+.PHONY: skill-frontmatter
+skill-frontmatter: ## fail when a SKILL.md name or description breaks the Agent Skills specification
+	@python3 -B scripts/ci/skill_frontmatter.py --worktree .
+
 .PHONY: text-register-policy
 text-register-policy: ## verify required register skills and plugin projections
 	@bash scripts/ci/text-register-policy.sh .
@@ -257,6 +293,10 @@ text-register-policy: ## verify required register skills and plugin projections
 .PHONY: semgrep-scan
 semgrep-scan: ## scan every repository-owned Go source with pinned custom Semgrep rules
 	@bash scripts/ci/semgrep-scan.sh
+
+.PHONY: semgrep-registry
+semgrep-registry: ## scan the repository with the pinned registry-pack Semgrep rules that CI security-scan runs
+	@bash scripts/ci/semgrep-registry.sh
 
 .PHONY: shellcheck
 shellcheck: ## lint every repository-owned shell script with the pinned ShellCheck
@@ -335,7 +375,7 @@ hiss-coverage: ## praetor HISS-20 enforcement-coverage catalogue (.config/hiss/c
 docs-upstream: ## print the recipe for refreshing a docs/upstream/ snapshot (see docs/upstream/README.md)
 	@echo "docs/upstream refresh recipe (one dependency at a time):"
 	@echo "  1. resolve the new pin: go list -m -f '{{.Version}}' <module>   (run in the module that requires it: . or core/)"
-	@echo "  2. the merge train regenerates module pin strings in the catalogue and snapshots"
+	@echo "  2. the Horistes action regenerates module pin strings in the catalogue and snapshots"
 	@echo "  3. review the tagged upstream docs and edit curated Changes since prose by hand"
 	@echo "  4. run make docs-upstream-verify after regeneration"
 	@echo "Current pins:"
@@ -396,7 +436,7 @@ endif
 endif
 
 .PHONY: verify-all
-verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size text-register-policy mkdocs-build semgrep-scan shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
+verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test ci-policy-test-expanded release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
 	@echo "All verification gates passed cleanly."
 
 # BEGIN praetor documentation gate

@@ -33,10 +33,16 @@ jobs:
       SOAK_DURATION: ${{ inputs.duration || '2m' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: ./.github/actions/docker-hub-mirror
-      - uses: ./.github/actions/setup-go
-      - name: Verify Docker daemon is reachable
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
+      - &docker-hub-mirror
+        name: Pull Docker Hub images through mirror.gcr.io
+        uses: plurano/horistes/actions/docker-hub-mirror@fbc03b175e79856c5a1ae87195d79c7fec81a357
+      - &setup-go
+        uses: ./.github/actions/setup-go
+      - &docker-info
+        name: Verify Docker daemon is reachable
         run: docker info
       - name: Initialize summary table
         shell: bash
@@ -48,7 +54,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Run soak tests (go -p 4)
         env:
-          # v0.44.0 can reuse a stopped shared Ryuk after a package gap
+          # v0.45.0 can reuse a stopped shared Ryuk after a package gap
           # (testcontainers/testcontainers-go#3867). Keep it alive within this
           # bounded job until testcontainers/testcontainers-go#3868 ships.
           RYUK_RECONNECTION_TIMEOUT: 30m
@@ -75,11 +81,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Pull Docker Hub images through mirror.gcr.io
-        uses: ./.github/actions/docker-hub-mirror
-      - uses: ./.github/actions/setup-go
-      - name: Verify Docker daemon is reachable
-        run: docker info
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: "500000"
+          GIT_HTTP_LOW_SPEED_TIME: "60"
+      - *docker-hub-mirror
+      - *setup-go
+      - *docker-info
       - name: Measure examples/minimal against the Pulumi Fargate task size
         shell: bash
         env:

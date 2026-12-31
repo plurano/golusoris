@@ -5,7 +5,7 @@
 // Package capabilities defines the framework's machine-readable capability
 // contract: the schema of the repository-root capabilities.yaml that maps
 // every golusoris package to the capability keys downstream manifests
-// (.needs.yaml) demand, and the third-party modules each package replaces.
+// (.needs.yaml) demand, and the third-party modules each package replaces or wraps.
 // Governance tooling answers "does the framework cover X, and with what?"
 // against this file instead of guessing from directory names.
 package capabilities
@@ -58,6 +58,15 @@ const (
 	StatusExperimental Status = "experimental"
 )
 
+// UnmarshalYAML decodes through a plain string. The YAML parser drops an
+// unquoted << for a named string type, and an empty status means stable.
+func (s *Status) UnmarshalYAML(decode func(any) error) error {
+	var text string
+	err := decode(&text)
+	*s = Status(text)
+	return err
+}
+
 // Package is one framework package and the capabilities it provides.
 type Package struct {
 	// Import is the full Go import path.
@@ -76,6 +85,10 @@ type Package struct {
 	// Replaces lists third-party module paths this package supersedes, so
 	// migration tooling can derive its catalog from the framework itself.
 	Replaces []string `yaml:"replaces,omitempty" json:"replaces,omitempty"`
+	// Wraps lists third-party modules this package builds on while the consumer keeps the library.
+	Wraps []string `yaml:"wraps,omitempty" json:"wraps,omitempty"`
+	// Builder describes how the application builder wires this package.
+	Builder *Builder `yaml:"builder,omitempty" json:"builder,omitempty"`
 }
 
 // Index is the parsed capabilities.yaml.
@@ -144,7 +157,7 @@ func (idx *Index) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return idx.validateBuilders()
 }
 
 func validateBuilderKits(kits []string) error {
@@ -172,6 +185,7 @@ func validCoordinate(kit string) bool {
 	return len(name) <= 100 && repoRE.MatchString(name) && name != "." && name != ".."
 }
 
+// validatePackage checks one entry: identity, capabilities, module lists, builder block, and status.
 func (idx *Index) validatePackage(p *Package, seen, modules map[string]bool) error {
 	if err := idx.validatePackageIdentity(p, seen, modules); err != nil {
 		return err
@@ -180,7 +194,10 @@ func (idx *Index) validatePackage(p *Package, seen, modules map[string]bool) err
 	if err := validateCapabilities(p); err != nil {
 		return err
 	}
-	if err := validateReplacements(p); err != nil {
+	if err := validateModuleLists(p); err != nil {
+		return err
+	}
+	if err := validateBuilder(p); err != nil {
 		return err
 	}
 	switch p.Status {
@@ -227,16 +244,33 @@ func validateCapabilities(p *Package) error {
 	return nil
 }
 
-func validateReplacements(p *Package) error {
-	replacements := make(map[string]bool, len(p.Replaces))
-	for _, replacement := range p.Replaces {
-		if replacement == "" {
-			return fmt.Errorf("%w: %s: empty replacement", ErrInvalid, p.Import)
+// validateModuleLists checks the replaced and wrapped modules of one entry; a module belongs to one list only.
+func validateModuleLists(p *Package) error {
+	if err := validateModuleList(p.Import, "replacement", p.Replaces); err != nil {
+		return err
+	}
+	if err := validateModuleList(p.Import, "wrap", p.Wraps); err != nil {
+		return err
+	}
+	for _, module := range p.Wraps {
+		if slices.Contains(p.Replaces, module) {
+			return fmt.Errorf("%w: %s: module %q listed in both replaces and wraps", ErrInvalid, p.Import, module)
 		}
-		if replacements[replacement] {
-			return fmt.Errorf("%w: %s: duplicate replacement %q", ErrInvalid, p.Import, replacement)
+	}
+	return nil
+}
+
+// validateModuleList refuses an empty or repeated module path; name labels the list in the error.
+func validateModuleList(importPath, name string, modules []string) error {
+	seen := make(map[string]bool, len(modules))
+	for _, module := range modules {
+		if module == "" {
+			return fmt.Errorf("%w: %s: empty %s", ErrInvalid, importPath, name)
 		}
-		replacements[replacement] = true
+		if seen[module] {
+			return fmt.Errorf("%w: %s: duplicate %s %q", ErrInvalid, importPath, name, module)
+		}
+		seen[module] = true
 	}
 	return nil
 }

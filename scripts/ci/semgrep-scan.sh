@@ -8,6 +8,8 @@ set -euo pipefail
 readonly max_go_files=16384
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly script_dir
+# shellcheck source=scripts/ci/lib/lint-tools.sh
+. "$script_dir/lib/lint-tools.sh"
 
 scan_work=''
 
@@ -18,24 +20,6 @@ cleanup() {
 }
 
 trap cleanup EXIT
-
-usage() {
-	printf 'usage: %s [--root PATH]\n' "${0##*/}" >&2
-}
-
-resolve_root() {
-	local root
-	root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-	if [[ $# -eq 0 ]]; then
-		printf '%s\n' "$root"
-		return
-	fi
-	if [[ $# -ne 2 || "$1" != --root ]]; then
-		usage
-		return 2
-	fi
-	(cd "$2" && pwd)
-}
 
 collect_files() {
 	local root="$1"
@@ -124,9 +108,10 @@ scan_snapshot() {
 	fi
 }
 
+# main scans a snapshot of the selected Go files and fails closed on a missing rule file.
 main() {
 	local root
-	root="$(resolve_root "$@")"
+	root="$(resolve_root "$(cd "$script_dir/../.." && pwd)" "$@")"
 	readonly root
 	git -C "$root" rev-parse --is-inside-work-tree >/dev/null
 	if [[ ! -f "$root/.semgrep.yml" ]]; then

@@ -7,9 +7,9 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # Agent guide — config/
 
 config layer: thin koanf v2 wrapper that loads from env + optional
-YAML/JSON files. File-watch is on by default, so mounted k8s ConfigMap update
+YAML/JSON files. File-watch on by default, so mounted k8s ConfigMap update
 (or `SIGHUP`) fires reload callbacks without pod restart. Apps add structured
-config by `Unmarshal`-ing config key into their own struct.
+config by `Unmarshal`-ing config key into own struct.
 
 ## API
 
@@ -29,13 +29,14 @@ func New(Options) (*Config, error)
 `CompoundKeys []string`, `Logger *slog.Logger` (reload-failure sink; nil =
 `slog.Default()`), `SecretDirs []string`, `FileEnvSuffix string`,
 `MaxSecretBytes int64` (0 = `DefaultMaxSecretBytes`, 64 KiB),
-`DisableEnv bool` (skips layers 3-4).
+`DisableEnv bool` (skips layers 3-4), `ReadFile func(path string) ([]byte, error)`
+(nil = read `Files` from disk), `RequiredFiles []string` (subset of `Files`).
 
 ## Precedence (low -> high)
 
 | Layer | Source | Notes |
 | --- | --- | --- |
-| 1 | `Files` in order | missing skipped; bad extension = error |
+| 1 | `Files` in order | missing skipped unless in `RequiredFiles`; bad extension = error; `ReadFile` set = bytes from hook, path never opened |
 | 2 | `SecretDirs` in order | file name = koanf path; content `TrimSpace`d; dot entries + subdirs skipped; missing dir skipped |
 | 3 | env `APP_*` | `APP_DB_HOST` -> `db.host` |
 | 4 | `APP_*<FileEnvSuffix>` | file content -> target key; both `APP_X` + `APP_X_FILE` = error |
@@ -53,7 +54,7 @@ fx.New(golusoris.Core) // Module is part of Core; provides *config.Config + Opti
 ```
 
 `Module` provides `*Config` from default Options (`APP_` prefix, no files,
-watch on). Override by supplying your own `Options` ahead of it via `fx.Replace`
+watch on). Override: supply own `Options` ahead via `fx.Replace`
 / `fx.Decorate`. File watchers + SIGHUP handler start on `fx.Lifecycle`
 `OnStart` and stop on `OnStop`.
 
@@ -64,7 +65,10 @@ watch on). Override by supplying your own `Options` ahead of it via `fx.Replace`
 - Destination walk: pointer to struct; nested structs/pointers; map, interface, func, chan leaves skipped; embedded fields nested unless `,squash`; `-`, `remain`, inaccessible fields skipped. Explicit queue; max 32 struct levels, 4096 fields; overflow -> error.
 - `DisableEnv` or empty `EnvPrefix` -> no inferred mapping. `FileEnvSuffix` indirection for inferred underscore paths -> unsupported; use explicit `CompoundKeys`.
 - Regression gate: `cd core && go test -race -count=1 ./config/...`; `env_struct_test.go` -> precedence, snapshot/reload, hooks, struct rules, depth/field boundaries.
-- Files load first (later override earlier); env loads on top. Missing files are
- skipped silently; unsupported extension is hard error.
-- `OnChange` callbacks run synchronously in watcher goroutine — keep them
+- Files load first (later override earlier); env loads on top. Missing files
+ skipped silently unless in `RequiredFiles`; unsupported extension -> hard error.
+- `OnChange` callbacks run synchronously in watcher goroutine -> stay
  quick or fan out to worker.
+- `ReadFile` hook: caller hands in verified bytes; no second path read. Called once per file in `New`, watch reload, SIGHUP reload (`reloadAll`); package never opens or stats path for load. `fs.ErrNotExist` match = missing (skipped unless required); other error = `New` returns `config: read <path>: %w`, reload logs `config: reload failed`, old values stay. `Files` only; `SecretDirs` and `*_FILE` unaffected. Runs in watcher goroutine on reload; blocking hook -> own bound.
+- `RequiredFiles` compared after `filepath.Clean`; entry outside `Files` = validation error. Missing required file: `New` returns error matching `fs.ErrNotExist` naming path (nil hook: any `os.Stat` error, wrapped); `startWatch` fails, also with hook set (watch registration stats path, never opens); reload logs failure, old values stay.
+- `loadFile` -> read + parse one file; shared by `New`, `reload` (watch; vanished file logged), `reloadAll` (SIGHUP; vanished optional file skipped).
