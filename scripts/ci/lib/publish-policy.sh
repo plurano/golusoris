@@ -272,6 +272,38 @@ check_calls() {
 	fi
 }
 
+# Write a copy with one line missing, repeated or swapped with the next one.
+plant_line_fault() {
+	awk -v fault="$1" -v line="$2" '
+		NR == line && fault == "missing" { next }
+		NR == line && fault == "swapped" { held = $0; next }
+		{ print }
+		NR == line && fault == "repeated" { print }
+		NR == line + 1 && fault == "swapped" { print held }
+	' "$3" >"$4"
+}
+
+# Derive the plants from the expected transcript, so a call added later is covered too.
+check_call_mutations() {
+	local whole="${suite_root:?}/expected-calls" copy="$suite_root/planted-calls" total line fault
+	expected_calls >"$whole" || return 1
+	check_calls "$whole" || return 1
+	total="$(wc -l <"$whole")" || return 1
+	for fault in missing repeated swapped; do
+		for ((line = 1; line <= total; line++)); do
+			if [[ "$fault" == swapped ]] && ((line == total)); then
+				continue
+			fi
+			plant_line_fault "$fault" "$line" "$whole" "$copy" || return 1
+			expect_failure_msg --exact 'verifier call log differs' check_calls "$copy" || return 1
+		done
+	done
+	: >"$copy" || return 1
+	expect_failure_msg --exact 'verifier call log differs' check_calls "$copy" || return 1
+	{ cat "$whole" && printf 'gh\tversion\n'; } >"$copy" || return 1
+	expect_failure_msg --exact 'verifier call log differs' check_calls "$copy"
+}
+
 # Every verifier copy runs with the same executable stand-ins and isolated transcript.
 run_verifier() {
 	PATH="${suite_root:?}/bin:$PATH" CALL_LOG="$2" FAIL_TOOL="${5:-}" \
@@ -322,7 +354,8 @@ check_publish_policy() {
 # Exercise each refusal independently of the expected transcript.
 check_verifier_mutations() {
 	local verifier="${1:?expected a verifier}" copy="$suite_root/verifier.sh" tool fault
-	for fault in '/--certificate-oidc-issuer/d' '/--repo /d' 's|oci://[$]image|oci://other|' 's/"[$]image" >/"other" >/'; do
+	for fault in '/--certificate-oidc-issuer/d' '/--repo /d' 's|oci://[$]image|oci://other|' 's/"[$]image" >/"other" >/' \
+		's|v1 https://spdx.dev/Document/v2.3;|v1;|' '/^cosign verify/,/>/d'; do
 		sed "$fault" "$verifier" >"$copy" || return 1
 		expect_failure_msg --exact 'verifier call log differs' check_publish_policy "$workflow" "$copy" || return 1
 	done
@@ -402,6 +435,27 @@ check_outline_mutations() {
 	done
 }
 
+# Drop each line of the publish job in turn. A line that leaves the outline as it was, such as script text, is no plant.
+check_outline_gaps() {
+	local path="$1" copy="$suite_root/gap.yml" whole reduced first length line planted=0
+	whole="$(publish_job_block "$path" | publish_outline)" || return 1
+	first="$(awk '/^  publish:/ { print NR; exit }' "$path")" || return 1
+	length="$(publish_job_block "$path" | wc -l)" || return 1
+	for ((line = first; line < first + length; line++)); do
+		plant_line_fault missing "$line" "$path" "$copy" || return 1
+		reduced="$(publish_job_block "$copy" | publish_outline)" || return 1
+		if [[ "$reduced" == "$whole" ]]; then
+			continue
+		fi
+		expect_failure_msg --exact "$copy publish job outline differs" check_publish_outline "$copy" || return 1
+		planted=$((planted + 1))
+	done
+	if ((planted != $(wc -l <<<"$whole"))); then
+		printf 'planted %s missing outline lines in %s, expected one per line\n' "$planted" "$path" >&2
+		return 1
+	fi
+}
+
 # These action inputs sit below the outline and could publish an unverified tag.
 check_push_mutations() {
 	local path="$1" copy="$suite_root/push.yml" key message
@@ -447,7 +501,9 @@ check_publish_mutations() {
 		printf 'missing verifier transcript for the unmodified publish policy\n' >&2
 		return 1
 	fi
+	check_call_mutations || return 1
 	check_outline_mutations "$path" "$verifier" || return 1
+	check_outline_gaps "$path" || return 1
 	check_literal_mutations "$path" || return 1
 	check_push_mutations "$path" || return 1
 	check_count_boundary "$path" exact 1 "$verifier_command" || return 1
@@ -462,6 +518,7 @@ check_publish_mutations() {
 			check_workflow "$copy" || return 1
 	done
 	check_identity_prefix "$path" || return 1
+	check_identity_lines "$path" || return 1
 	check_verifier_mutations "$verifier"
 }
 
@@ -470,6 +527,29 @@ check_identity_prefix() {
 	local copy="$suite_root/bad-verifier-prefix.yml"
 	sed 's/^\( *tiny-[a-z-]*\.yml \)tiny-[a-z-]*-$/\1bad-prefix-/' "$1" >"$copy" || return 1
 	expect_failure_msg --exact "$copy must run $identity_step exactly with $workflow_file $tag_prefix" check_workflow "$copy"
+}
+
+# Plant a missing, repeated and swapped line at every line of the identity step.
+check_identity_lines() {
+	local path="$1" copy="$suite_root/identity.yml" step first length line fault
+	local message="must run $identity_step exactly with $workflow_file $tag_prefix"
+	first="$(awk -v marker="      - name: $identity_step" '$0 == marker { print NR + 1; exit }' "$path")" || return 1
+	# The substitution drops blank lines after the step, which the check ignores too.
+	step="$(policy_step_block "$path" "$identity_step")" || return 1
+	length="$(wc -l <<<"$step")" || return 1
+	if [[ -z "$first" || -z "$step" ]]; then
+		printf '%s has no step %s\n' "$path" "$identity_step" >&2
+		return 1
+	fi
+	for fault in missing repeated swapped; do
+		for ((line = first; line < first + length; line++)); do
+			if [[ "$fault" == swapped ]] && ((line == first + length - 1)); then
+				continue
+			fi
+			plant_line_fault "$fault" "$line" "$path" "$copy" || return 1
+			expect_failure_msg --exact "$copy $message" check_identity_run "$copy" || return 1
+		done
+	done
 }
 
 # Bind workflow expectations once for all checks and faults in an image suite.
@@ -493,6 +573,12 @@ run_publish_suite() {
 		cp "${BASH_SOURCE[0]}" "$suite_root/bin/$tool" || return 1
 		chmod +x "$suite_root/bin/$tool" || return 1
 	done
+	# No transcript exists yet, and an empty one proves nothing either.
+	expect_failure_msg --exact 'missing verifier transcript for the unmodified publish policy' \
+		check_publish_mutations "$workflow" "$verifier" || return 1
+	: >"$suite_root/calls" || return 1
+	expect_failure_msg --exact 'missing verifier transcript for the unmodified publish policy' \
+		check_publish_mutations "$workflow" "$verifier" || return 1
 	check_publish_policy "$workflow" "$verifier" || return 1
 	check_publish_mutations "$workflow" "$verifier"
 }
