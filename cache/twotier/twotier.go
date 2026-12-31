@@ -150,11 +150,12 @@ func (t *Typed[V]) key(k string) string {
 }
 
 // Get returns the value for k, reading through L1 → L2 → loader. The first
-// tier that has it wins and back-fills the faster tiers it skipped. Only views
-// of the same type can reuse a warm L1 recheck. Other waiters and concurrent
-// unfenced misses share one load per key and epoch and decode the stored bytes
-// as their own type. The load fills L1 before releasing waiters unless a
-// concurrent write superseded or fenced the fill, or decoding as the leader's type failed.
+// tier that has it wins and back-fills the faster tiers it skipped. If a
+// second L1 check finds a value, only views of the same type can reuse it.
+// Views of other types share one load with concurrent unfenced misses for
+// the same key and epoch. Each view decodes the stored bytes as its own type.
+// The load fills L1 before releasing waiters unless a concurrent write
+// superseded or fenced the fill, or decoding as the leader's type failed.
 // Views sharing a prefix fill L1 with the load leader's type. A later load can replace it with a different type.
 //
 // Each Get fenced by a pending shared-L2 write reads L2 on its own. A decodable
