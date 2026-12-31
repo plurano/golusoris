@@ -577,7 +577,7 @@ type l1InstallPause struct {
 	released chan struct{}
 }
 
-// l1InstallGetPause is shared by the sequential eviction rows and the serial older-flight test.
+// The eviction rows run sequentially because each fresh decode target reads the same pause pointer.
 var l1InstallGetPause atomic.Pointer[l1InstallPause]
 
 // UnmarshalJSON pauses the chosen decode to hold a Get inside or outside its flight.

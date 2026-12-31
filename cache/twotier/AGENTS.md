@@ -10,7 +10,7 @@ Unified two-tier read-through cache: **L1** in-process ([cache/memory](../memory
 otter) → **L2** distributed ([cache/redis](../redis), rueidis) → origin loader,
 with [singleflight](../singleflight) de-duplication.
 
-read short-circuits at first tier that has key and back-fills faster tiers it skipped. write fans out to both tiers. Concurrent reads of same key share one loader call.
+read short-circuits at first tier that has key and back-fills faster tiers it skipped. write fans out to both tiers. Only identical view types share a warm L1 recheck. Other waiters and ordinary unfenced misses share one L2 read and loader call per key and epoch.
 `cache.twotier.l2 = none` drops L2 (standalone, no Redis); same typed API + singleflight.
 Optional cross-replica invalidation evicts peers' L1 on every Set / Delete / prefix invalidation.
 
