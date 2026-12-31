@@ -62,8 +62,9 @@ type Config struct {
 	MultiStatementEnabled bool
 	MultiStatementMaxSize int
 	// AtomicStep runs a migration file that carries AtomicStepMarker and its
-	// clean version write in one implicit transaction, and writes no dirty
-	// version before it. Files without the marker keep the default order.
+	// clean version write in one implicit transaction. The driver commits
+	// no dirty version beforehand. The batch writes it inside the transaction.
+	// Files without the marker keep the default order.
 	AtomicStep bool
 }
 

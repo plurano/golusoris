@@ -18,7 +18,7 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Scan: string continued after whitespace with newline (`--` comments allowed) keeps escape mode (PostgreSQL 17 `scan.l` quotecontinue); `E'x'` newline `'a\'b'` = one E string.
 - Scan: `BEGIN ATOMIC` opens body only after `CREATE [OR REPLACE] FUNCTION|PROCEDURE` head, outside parentheses (psql rule). Body `END` closes only at statement start; not top level. Semicolon resets head + paren depth.
 - Scan: `PREPARE TRANSACTION` = tx control unless `AS` or `(` follows `TRANSACTION` (then statement name, PostgreSQL `PrepareStmt`).
-- Runtime guard: batch sets transaction-local `migrate.atomic_step` first, writes `(v, true)` row next; guard statement before clean write fails batch unless setting still holds `v`; `runAtomic` reads back, refuses dirty or wrong version. Body reset (`RESET ALL`, `RESET migrate.atomic_step`, `set_config`) rolls back whole; early commit leaves committed dirty row + error, never clean.
+- Runtime guards: batch sets transaction-local `migrate.atomic_step` first, writes `(v, true)` next. Before clean write, setting must still hold `v`. After write, clean row for `v` must exist (no row for `NilVersion`). Either guard failure rolls back open transaction. Early commit leaves committed dirty row + error. After commit, `runAtomic` reads back, refuses dirty or wrong version.
 - `x-atomic-step` + `x-multi-statement` refused (`ErrAtomicStepMultiStatement`).
 - Every driver call carries deadline: `x-statement-timeout` when set, else `migrate.DefaultLockTimeout` for lock, version read/write, table and `standard_conforming_strings` calls, `defaultStepTimeout` (1 h) for body or atomic batch. Upstream waits unbounded.
 - `WithInstance` closes dedicated conn when version-table setup fails; upstream leaks conn.
@@ -41,3 +41,6 @@ Vendored golang-migrate v4.20.1 `database/pgx/v5` driver plus opt-in atomic step
 - Guard-round mutants: guard statement dropped, guard compares wrong value, `AS` after `TRANSACTION` ignored, `(` after `TRANSACTION` ignored, gap error after `TRANSACTION` read as statement name.
 - Continuation mutants: continuation off, newline not required, comment not skipped, continuation forces escape, CR not newline, space not skipped. Double-quoted identifier continuing = equivalent (same bytes, same state).
 - Nesting mutants: atomic depth ignored, routine head check dropped, paren check dropped, body `END` start check dropped, head kept across semicolon, `OR REPLACE` path dropped, leading dirty write dropped.
+- Scan mutants: `maxLexBytes` dropped, doubled quote ends E string, digit starts dollar tag.
+- Version mutants: string mode check dropped, wrong clean version accepted on read-back, clean write skipped for different target.
+- Deadline mutants: `Lock` or `Version` on step bound, `execStatement` on call bound or ignoring `x-statement-timeout`.
