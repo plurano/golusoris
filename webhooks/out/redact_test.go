@@ -19,30 +19,25 @@ import (
 
 const fakeToken = "fake-token-value"
 
-// Delivery.Error is persisted, so a credential in the endpoint URL must not
-// reach it; the blocked-address diagnosis survives as a known sentinel.
+// TestDispatch_deadLetterErrorKeepsTokenOut checks that persisted delivery errors omit endpoint tokens.
 func TestDispatch_deadLetterErrorKeepsTokenOut(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name         string
 		allowPrivate bool
-		closeServer  bool
 		wantText     string
 	}{
-		{"blocked address", false, false, "endpoint resolved to non-public address"},
-		{"connection failure", true, true, ""},
+		{"blocked address", false, "endpoint resolved to non-public address"},
+		{"dropped connection", true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler)
 			}))
 			t.Cleanup(srv.Close)
 			endpointURL := srv.URL + "/hook/" + fakeToken + "?key=" + fakeToken
-			if tt.closeServer {
-				srv.Close()
-			}
 			store := newMemStore()
 			require.NoError(t, store.SaveEndpoint(t.Context(), out.Endpoint{
 				ID: "ep1", URL: endpointURL, Secret: "secret", Active: true,
