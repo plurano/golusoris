@@ -48,19 +48,16 @@ elif [[ $# -ne 0 ]]; then
 fi
 readonly repo_root scan_root
 
-# A broken file can end this shell with another code before the guard of the dot command runs, so try each in a child first.
-lint_tools="$repo_root/scripts/ci/lib/lint-tools.sh"
-versions="$repo_root/tools/tool-versions.env"
-for sourced in "$lint_tools" "$versions"; do
-	if ! "$BASH" -euo pipefail -- "$sourced" >/dev/null; then
-		printf 'REUSE lint cannot load %s\n' "$sourced" >&2
-		exit 3
-	fi
-done
+# A broken file can end this shell with any code, 0 included, so only the line after both loads lifts the trap.
+trap 'printf "REUSE lint cannot load %s\n" "$loading" >&2; exit 3' EXIT
+loading="$repo_root/scripts/ci/lib/lint-tools.sh"
 # shellcheck source=scripts/ci/lib/lint-tools.sh
-. "$lint_tools" || exit 3
+. "$loading"
+declare -F run_unprivileged_container >/dev/null
+loading="$repo_root/tools/tool-versions.env"
 # shellcheck source=/dev/null
-. "$versions" || exit 3
+. "$loading"
+trap - EXIT
 if [[ -z "${REUSE_VERSION:-}" || -z "${REUSE_IMAGE_DIGEST:-}" ]]; then
 	printf 'REUSE lint requires an image version and digest\n' >&2
 	exit 3

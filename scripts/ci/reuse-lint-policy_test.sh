@@ -152,13 +152,18 @@ scratch="$suite_root/scratch"
 mkdir -p "$scratch/scripts/ci/lib" "$scratch/tools"
 cp "$repo_root/scripts/ci/reuse-lint.sh" "$scratch/scripts/ci/"
 expect_failure 3 "REUSE lint cannot load $scratch/scripts/ci/lib/lint-tools.sh" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+printf 'return 0\n' >"$scratch/scripts/ci/lib/lint-tools.sh"
+expect_failure 3 "REUSE lint cannot load $scratch/scripts/ci/lib/lint-tools.sh" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 cp "$repo_root/scripts/ci/lib/lint-tools.sh" "$scratch/scripts/ci/lib/"
 expect_failure 3 "REUSE lint cannot load $scratch/tools/tool-versions.env" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 cp "$repo_root/tools/tool-versions.env" "$scratch/tools/"
 for sourced in scripts/ci/lib/lint-tools.sh tools/tool-versions.env; do
-	# A syntax error, a failing last command and an unset variable end a shell with different codes.
-	for fault in 'if' 'false' ": \"\$REUSE_POLICY_UNSET\""; do
+	# Each fault ends a shell with another code; exit 0 would pass as a clean lint.
+	for fault in 'if' 'false' 'exit' 'exit 0' 'exit 7' 'return 7' ": \"\$REUSE_POLICY_UNSET\""; do
 		printf '%s\n' "$fault" | cat "$repo_root/$sourced" - >"$scratch/$sourced"
+		expect_failure 3 "REUSE lint cannot load $scratch/$sourced" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+		# The first fault must count, not only the status of the last command.
+		printf '%s\n' "$fault" | cat - "$repo_root/$sourced" >"$scratch/$sourced"
 		expect_failure 3 "REUSE lint cannot load $scratch/$sourced" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 	done
 	cp "$repo_root/$sourced" "$scratch/$sourced"
