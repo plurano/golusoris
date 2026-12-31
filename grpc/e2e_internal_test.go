@@ -229,20 +229,19 @@ func TestServerTLS_ConfigErrors(t *testing.T) {
 // return before it has.
 func TestServerHook_StopClosesLateServeListener(t *testing.T) {
 	t.Parallel()
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := ln.Addr().String()
-	require.NoError(t, ln.Close())
-
+	logger, addrs := ServedAddr()
 	srv := grpc.NewServer()
 	srv.Stop() // forces grpc-go's "Serve called after Stop" path
-	hook := serverHook(srv, nil, Config{Listen: addr}, slog.New(slog.DiscardHandler))
+	hook := serverHook(srv, nil, Config{Listen: "127.0.0.1:0"}, logger)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, hook.OnStart(ctx))
 	require.NoError(t, hook.OnStop(ctx))
 
-	again, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-	require.NoError(t, err, "listener must be closed once OnStop returns")
-	require.NoError(t, again.Close())
+	require.Len(t, addrs, 1, "start must log the bound address")
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", <-addrs)
+	if err == nil {
+		_ = conn.Close()
+	}
+	require.Error(t, err, "listener must be closed once OnStop returns")
 }

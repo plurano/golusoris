@@ -309,13 +309,14 @@ func serverHook(srv *grpc.Server, hs *grpchealth.Server, cfg Config, logger *slo
 			if err != nil {
 				return fmt.Errorf("grpc: listen %s: %w", cfg.Listen, err)
 			}
+			addr := ln.Addr().String()
 			go func() {
 				defer close(served)
 				if err := srv.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 					logger.ErrorContext(ctx, "grpc: serve error", "err", err)
 				}
 			}()
-			logger.InfoContext(ctx, "grpc: serving", "addr", cfg.Listen)
+			logger.InfoContext(ctx, "grpc: serving", "addr", addr)
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
