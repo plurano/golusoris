@@ -289,7 +289,7 @@ func New(l1 *memory.Cache, opts Options, logger *slog.Logger, options ...Option)
 		l1TTL:            opts.L1TTL,
 		l2TTL:            opts.L2TTL,
 		l2Timeout:        l2Timeout,
-		group:            singleflight.New[flightKey, []byte](),
+		group:            singleflight.New[flightKey, flightResult](),
 		origin:           rand.Text(),
 		broadcaster:      broadcaster,
 		broadcastTimeout: timeout,
