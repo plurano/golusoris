@@ -31,6 +31,7 @@ panic recovery, and structured slog logging built in. Opt-in via `grpc.Module`.
 - Keepalive defaults: age 2m, grace unlimited, time 1m, timeout 20s; enforcement min_time 5m, no pings without stream. Zero = default. Negative age/grace/time = never (`Infinite`). Negative timeout/min_time fails startup.
 - Long RPCs: rotation no longer cuts in-flight RPCs by default; set a positive `keepalive.max_connection_age_grace` to cap how long an old connection may live after GOAWAY. App `ProvideServerOption(grpc.KeepaliveParams(...))` still overrides (appended last).
 - `k8s/health.Module` wired -> stop hook wrapped by its `core/drain.Gate`: `GracefulStop` starts after `health.drain.delay`; stop ctx expiry -> hard `Stop`.
+- Start log `grpc: serving` carries bound address: `listen` port 0 -> real port.
 - fx Stop returns only after `Serve` returned -> port closed. Covers `Serve` starting after the stop (grpc-go closes that listener on Serve's goroutine; #724).
 - `grpc.health=true` registers `grpc.health.v1`. Optional `*statuspage.Registry` in graph -> Check("") runs readiness-tagged checks (`health.Serving`); gate wired -> its `shutdown` check fails Check("") for whole drain window. fx Stop flips NOT_SERVING before `GracefulStop`. Off by default: app-registered health service would collide.
 - `NewConnFactory()` dials insecure. Module factory reads `grpc.client.*`; zero config = same insecure factory. Per-call `Dial(..., grpc.WithTransportCredentials(...))` still overrides.
