@@ -209,7 +209,8 @@ class WorkflowAliasesTest(unittest.TestCase):
     def test_aliases_of_aliases_stop_at_the_bound(self) -> None:
         """Negative: text that doubles with every line is refused before it is written."""
         values = ["a0: &a0", "  k: x"]
-        for level in range(1, 60):
+        # 14 levels just pass the bound: without it the text stays near 1 MiB instead of filling memory.
+        for level in range(1, 14):
             values += [f"a{level}: &a{level}", f"  l: *a{level - 1}", f"  r: *a{level - 1}"]
         steps = [*STEPS, "      - &one", "        run: |", "          " + "x" * 4096]
         for lines in (values, steps + ["      - *one"] * 300, ["a: &a " + "x" * 4096] + ["b: *a"] * 300):
