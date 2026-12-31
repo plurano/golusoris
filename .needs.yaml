@@ -56,12 +56,12 @@ capabilities:
         - custom.github_com_go_webauthn_webauthn
         - auth.jwt
         - custom.github_com_golang_migrate_migrate_v4
-        - custom.github_com_golusoris_goenvoy_arr_sonarr
-        - custom.github_com_golusoris_goenvoy_arr_v2
-        - custom.github_com_golusoris_goenvoy_metadata
-        - custom.github_com_golusoris_goenvoy_metadata_anime_anilist
-        - custom.github_com_golusoris_goenvoy_metadata_tracking_trakt
-        - custom.github_com_golusoris_goenvoy_metadata_video_tmdb
+        - custom.github_com_plurano_goenvoy_arr_sonarr
+        - custom.github_com_plurano_goenvoy_arr_v2
+        - custom.github_com_plurano_goenvoy_metadata
+        - custom.github_com_plurano_goenvoy_metadata_anime_anilist
+        - custom.github_com_plurano_goenvoy_metadata_tracking_trakt
+        - custom.github_com_plurano_goenvoy_metadata_video_tmdb
         - id.uuid
         - custom.github_com_grafana_grafana_foundation_sdk_go
         - custom.github_com_grafana_pyroscope_go
@@ -561,42 +561,42 @@ dependencies:
       version: v1.3.1
       language: go
       ecosystem: go
-      capability: custom.github_com_golusoris_goenvoy_arr_sonarr
+      capability: custom.github_com_plurano_goenvoy_arr_sonarr
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/arr/v2
       version: v2.1.0
       language: go
       ecosystem: go
-      capability: custom.github_com_golusoris_goenvoy_arr_v2
+      capability: custom.github_com_plurano_goenvoy_arr_v2
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata
       version: v1.3.1
       language: go
       ecosystem: go
-      capability: custom.github_com_golusoris_goenvoy_metadata
+      capability: custom.github_com_plurano_goenvoy_metadata
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata/anime/anilist
       version: v1.3.1
       language: go
       ecosystem: go
-      capability: custom.github_com_golusoris_goenvoy_metadata_anime_anilist
+      capability: custom.github_com_plurano_goenvoy_metadata_anime_anilist
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata/tracking/trakt
       version: v1.3.2
       language: go
       ecosystem: go
-      capability: custom.github_com_golusoris_goenvoy_metadata_tracking_trakt
+      capability: custom.github_com_plurano_goenvoy_metadata_tracking_trakt
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata/video/tmdb
       version: v1.3.2
       language: go
       ecosystem: go
-      capability: custom.github_com_golusoris_goenvoy_metadata_video_tmdb
+      capability: custom.github_com_plurano_goenvoy_metadata_video_tmdb
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/google/uuid

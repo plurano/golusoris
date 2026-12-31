@@ -83,9 +83,8 @@ Leaf keys contain underscores (`base_url`, `api_key`, `access_token`.). env load
 
 - Don't create any bare `*http.Client` without `Timeout`, and never use `http.DefaultClient` — all outbound HTTP must flow through parent `httpx` / `extclient` package (which sets timeout, retry, circuit-breaker, and OTel).
 
-## Version caveat (flag to maintainers)
+## Import path
 
-`metadata/anime/anilist` remains pinned to the reviewed pseudo-version
-`v1.3.1-0.20260906000323-66546eaf9315`; pin it to its own tag once cut.
-Sonarr, TMDb, and Trakt use `v1.3.1` tags. Category modules use `arr/v2`
-`v2.1.0` and `metadata` `v1.3.1`; keep `golusoris/...` import paths.
+- Import `github.com/plurano/goenvoy/...`; never the old
+ `github.com/golusoris/goenvoy/...` path.
+- Versions: root `go.mod`.
