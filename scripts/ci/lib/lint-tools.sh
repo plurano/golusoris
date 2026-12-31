@@ -76,12 +76,11 @@ require_actionlint() {
 		return 1
 	fi
 
-	# A conditional source would suppress errexit inside the pin file.
-	local pin_status
+	# Conditional callers suppress errexit, so check the pins in a strict shell before loading them here.
+	local pin_file="$tree_root/tools/tool-versions.env"
+	"$BASH" -euo pipefail -- "$pin_file" || return
 	# shellcheck source=/dev/null
-	. "$tree_root/tools/tool-versions.env"
-	pin_status=$?
-	((pin_status == 0)) || return "$pin_status"
+	. "$pin_file" || return
 	actionlint_bin="$(locate_tool "${ACTIONLINT_BIN:-}" actionlint)"
 	check_actionlint "$actionlint_bin" || return
 	shellcheck_bin="$(locate_tool "${SHELLCHECK_BIN:-}" shellcheck)"
