@@ -52,6 +52,66 @@ check_go_package_exception() {
 # shellcheck source=scripts/ci/pillow-vex-exception.sh
 . "$repo_root/scripts/ci/pillow-vex-exception.sh"
 
+# OSV-Scanner ignores GHSA-fjhj-hvgg-j937 for every module in a manifest.
+check_otlp_versions() {
+	python3 -B - "$repo_root/scripts/ci" "$1" <<'PY'
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import ci_scope
+import gomod
+import repo_git
+
+root = Path(sys.argv[2])
+otlp = "go.opentelemetry.io/otel/exporters/otlp/"
+minimums = {
+    # The advisory text gives the upper bounds missing from the base modules' OSV ranges.
+    otlp + "otlptrace": "v1.3.0",
+    otlp + "otlpmetric": "v0.26.0",
+    otlp + "internal/retry": None,
+    otlp + "otlptrace/otlptracegrpc": "v1.48.0",
+    otlp + "otlptrace/otlptracehttp": "v1.48.0",
+    otlp + "otlpmetric/otlpmetricgrpc": "v1.48.0",
+    otlp + "otlpmetric/otlpmetrichttp": "v1.48.0",
+    otlp + "otlplog/otlploggrpc": "v0.24.0",
+    otlp + "otlplog/otlploghttp": "v0.24.0",
+}
+
+def check_version(module, version, location):
+    """Apply the same advisory boundary to requirements and replacement targets."""
+    if module not in minimums:
+        return
+    floor = minimums[module]
+    if floor is None:
+        sys.exit(f"{location} has no fixed release for GHSA-fjhj-hvgg-j937")
+    if not version or not gomod.meets_release(version, floor):
+        sys.exit(f"{location} below {floor} for GHSA-fjhj-hvgg-j937")
+
+try:
+    manifests = repo_git.staged_entries(root, "go.mod")
+    if not 1 <= len(manifests) <= ci_scope.MAX_MODULES:
+        print(f"Unexpected tracked go.mod count: {len(manifests)}", file=sys.stderr)
+        sys.exit(3)
+    for path in manifests:
+        manifest = gomod.read_go_mod(root / path)
+        for module, version in manifest.versions:
+            check_version(module, version, f"{path}: {module} {version}")
+        for replacement in manifest.replacements:
+            old = replacement.old_path
+            new = replacement.new_path
+            source = f"{old} {replacement.old_version}" if replacement.old_version else old
+            target = f"{new} {replacement.new_version}" if replacement.new_version else new
+            location = f"{path}: replace {source} => {target}"
+            if old in minimums and old != new:
+                sys.exit(f"{location} changes module path for GHSA-fjhj-hvgg-j937")
+            check_version(new, replacement.new_version, location)
+except (repo_git.GitError, gomod.GoModError) as error:
+    print(error, file=sys.stderr)
+    sys.exit(3)
+PY
+}
+
 # Set refusal_status to the exit code that a case requires; any failure passes without it.
 expect_refusal() {
 	local want="$1" check="$2" output status=0
@@ -98,6 +158,7 @@ jq --arg id "$openpgp_product" 'del(.statements[] | select(any(.products[]; .["@
 expect_refusal 'no statement for' check_go_package_exception \
 	"$fixture_dir/no-openpgp-vex.json" "$openpgp_product" "$openpgp_package" "$graph_dependencies" "$policy_date"
 
+check_otlp_versions "$repo_root"
 check_pillow_exception "$vex_file" "$repo_root"
 (
 	# Keep the fixture independent of the calling hook's index and Git configuration.
@@ -106,6 +167,55 @@ check_pillow_exception "$vex_file" "$repo_root"
 
 	readonly tree="$fixture_dir/python" pillow_vex="$fixture_dir/pillow-vex.json"
 	git init -q "$tree"
+	readonly otlp='go.opentelemetry.io/otel/exporters/otlp'
+	readonly grpc="$otlp/otlptrace/otlptracegrpc"
+	mkdir "$tree/nested"
+	printf 'module example.com/root\n' >"$tree/go.mod"
+	printf 'module example.com/nested\nrequire %s v1.48.0\nrequire %s/otlpmetric v0.26.0\n' "$grpc" "$otlp" >"$tree/nested/go.mod"
+	refusal_status=3 expect_refusal 'tracked go.mod count' check_otlp_versions "$tree"
+	git -C "$tree" add go.mod nested/go.mod
+	check_otlp_versions "$tree"
+	while read -r exporter version; do
+		printf 'module example.com/nested\nrequire %s/%s %s // indirect\n' "$otlp" "$exporter" "$version" >"$tree/nested/go.mod"
+		refusal_status=1 expect_refusal "nested/go.mod: $otlp/$exporter $version" check_otlp_versions "$tree"
+	done <<'CASES'
+otlptrace/otlptracegrpc v1.47.0
+otlptrace/otlptracegrpc v1.9.0
+otlptrace/otlptracehttp v1.48.0-rc.1
+otlpmetric/otlpmetricgrpc v1.47.0
+otlpmetric/otlpmetrichttp v1.48.0-rc.1
+otlplog/otlploggrpc v0.23.0
+otlplog/otlploghttp v0.24.0-rc.1
+otlptrace v1.2.0
+otlpmetric v0.25.0
+CASES
+
+	printf 'module example.com/nested\nrequire %s/internal/retry v1.17.0\n' "$otlp" >"$tree/nested/go.mod"
+	refusal_status=1 expect_refusal "nested/go.mod: $otlp/internal/retry v1.17.0 has no fixed release" check_otlp_versions "$tree"
+
+	# A safe requirement must not mask a replacement in the same manifest.
+	write_otlp_replacement() {
+		printf 'module example.com/nested\nrequire %s v1.48.0\nreplace %s\n' "$grpc" "$1" >"$tree/nested/go.mod"
+	}
+	for directive in \
+		"$grpc => $grpc v1.47.0" \
+		"$grpc v1.48.0 => $grpc v1.47.0" \
+		"$grpc => example.com/fork v1.0.0" \
+		"$grpc => ../local" \
+		"example.com/other => $grpc v1.47.0" \
+		"example.com/other => $otlp/internal/retry v1.18.0"; do
+		write_otlp_replacement "$directive"
+		refusal_status=1 expect_refusal "nested/go.mod: replace $directive" check_otlp_versions "$tree"
+	done
+	for directive in \
+		"$grpc => $grpc v1.48.0" \
+		"$grpc v1.48.0 => $grpc v1.49.0" \
+		"$grpc => $grpc v1.48.1-0.20261201000000-abcdef012345" \
+		"example.com/other => ../local"; do
+		write_otlp_replacement "$directive"
+		check_otlp_versions "$tree"
+	done
+
 	cat >"$pillow_vex" <<'JSON'
 {"statements": [{
   "vulnerability": {"name": "GHSA-fixture"},

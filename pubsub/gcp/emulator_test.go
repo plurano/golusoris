@@ -9,9 +9,12 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,22 +229,37 @@ func TestEmulator_Negative_EmptyProjectID(t *testing.T) {
 	}
 }
 
-func TestEmulator_Negative_ClosedPortPing(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen: %v", err)
+// TestEmulator_Negative_DroppedConnectionPing distinguishes a dropped ping from a setup error.
+func TestEmulator_Negative_DroppedConnectionPing(t *testing.T) {
+	var connections atomic.Uint32
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+			if err := conn.Close(); err != nil {
+				t.Errorf("close ping connection: %v", err)
+			}
+		}
+		if state == http.StateActive {
+			t.Error("ping connection reached HTTP processing before being dropped")
+		}
 	}
-	addr := ln.Addr().String()
-	if err := ln.Close(); err != nil {
-		t.Fatalf("ln.Close: %v", err)
-	}
-	t.Setenv("PUBSUB_EMULATOR_HOST", addr)
+	srv.Start()
+	t.Cleanup(srv.Close)
+	t.Setenv("PUBSUB_EMULATOR_HOST", srv.Listener.Addr().String())
 
-	_, app := newFxClient(t, "proj-closed-port")
+	client, app := newFxClient(t, "proj-dropped-connection")
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Errorf("client.Close: %v", err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
 	if err := app.Start(ctx); err == nil {
-		t.Fatal("expected app.Start to fail when pinging closed port, got nil")
+		t.Fatal("expected app.Start to fail when the ping connection is dropped, got nil")
+	} else if connections.Load() == 0 {
+		t.Fatalf("app.Start failed before connecting to the emulator: %v", err)
 	}
 }

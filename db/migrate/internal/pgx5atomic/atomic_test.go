@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strconv"
@@ -77,9 +78,11 @@ type txControlCase struct {
 	wantErr bool
 }
 
+// TestTopLevelTxControl checks which leading keywords escape SQL quoting and nesting.
 func TestTopLevelTxControl(t *testing.T) {
 	t.Parallel()
 	checkTxControl(t, []txControlCase{
+		{"one byte over scan limit", "COMMIT;" + strings.Repeat(" ", maxLexBytes+1-len("COMMIT;")), "", true},
 		{"plain ddl", "CREATE TABLE t (id int); ALTER TABLE t ADD COLUMN x int;", "", false},
 		{"begin", "BEGIN; CREATE TABLE t (id int); COMMIT;", "BEGIN", false},
 		{"commit late", "CREATE TABLE t (id int);\ncommit;", "COMMIT", false},
@@ -102,9 +105,11 @@ func TestTopLevelTxControl(t *testing.T) {
 		{"string", "SELECT 'x; COMMIT; y';", "", false},
 		{"string doubled quote", "SELECT 'it''s; COMMIT';", "", false},
 		{"escape string", "SELECT E'a\\'; COMMIT;';", "", false},
+		{"doubled quote in escape string", `SELECT E'x''\'; COMMIT; --'`, "", false},
 		{"quoted identifier", `CREATE TABLE "begin" (id int); SELECT "x;commit";`, "", false},
 		{"keyword as column", "SELECT 1 AS commit;", "", false},
 		{"parameter dollar", "PREPARE q(int) AS SELECT $1; COMMIT;", "COMMIT", false},
+		{"digit starts no dollar tag", "SELECT $1$; COMMIT; $1$", "COMMIT", false},
 		{"dollar inside identifiers", "CREATE TABLE a$t$ (id int); COMMIT; CREATE TABLE b$t$ (id int);", "COMMIT", false},
 		{"dollar identifier alone", "CREATE TABLE a$t$ (id int);", "", false},
 		{"dollar identifier before quote", "SELECT x$e'a\\'; COMMIT; --';", "COMMIT", false},
@@ -507,6 +512,15 @@ func TestAtomicSetVersionStashesNil(t *testing.T) {
 	}
 }
 
+// TestAtomicSetVersionDifferentTarget keeps the clean write for a different version.
+func TestAtomicSetVersionDifferentTarget(t *testing.T) {
+	t.Parallel()
+	p := &Postgres{atomicDone: true, atomicVersion: 2}
+	if p.atomicSetVersion(3, false) {
+		t.Fatal("skipped clean write for version 3 after committing version 2")
+	}
+}
+
 // TestAtomicStepDownToNil covers a marked down file whose target is the nil
 // version: a failure keeps version 1 clean, a success leaves no row; the log
 // keeps only the batch's leading dirty -1 write, which the batch then removes.
@@ -598,30 +612,46 @@ func stallDriver(t *testing.T, dsn string) (*Postgres, *atomic.Bool) {
 	return d.(*Postgres), stalled
 }
 
-// TestBookkeepingCallsUseCallTimeout stalls the server under each bookkeeping
-// call: the call must end on the call deadline, not the one-hour step bound.
+// TestBookkeepingCallsUseCallTimeout distinguishes call and statement deadlines on stalled connections.
 //
 //nolint:paralleltest // lowers the package-global migrate.DefaultLockTimeout
 func TestBookkeepingCallsUseCallTimeout(t *testing.T) {
 	dsn := atomicDSN(t)
 	resetDB(t, dsn)
 	cases := []struct {
-		name string
-		call func(*Postgres) error
+		name      string
+		statement bool
+		call      func(*Postgres) error
 	}{
-		{"version write", func(p *Postgres) error { return p.writeVersion(2, false) }},
-		{"string mode check", (*Postgres).requireConformingStrings},
+		{"lock", false, (*Postgres).Lock},
+		{"version read", false, func(p *Postgres) error {
+			_, _, err := p.Version()
+			return err
+		}},
+		{"version write", false, func(p *Postgres) error { return p.writeVersion(2, false) }},
+		{"string mode check", false, (*Postgres).requireConformingStrings},
+		{"statement", true, func(p *Postgres) error { return p.runStatement([]byte("SELECT 1")) }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p, stalled := stallDriver(t, dsn)
 			saved := migrate.DefaultLockTimeout
-			migrate.DefaultLockTimeout = 300 * time.Millisecond
 			t.Cleanup(func() { migrate.DefaultLockTimeout = saved })
+			const timeout = 300 * time.Millisecond
+			migrate.DefaultLockTimeout = timeout
+			if tc.statement {
+				// Both helpers honor an explicit timeout. Only the step survives an expired call bound.
+				migrate.DefaultLockTimeout = 0
+				must(t, tc.call(p))
+				migrate.DefaultLockTimeout = defaultStepTimeout
+				p.config.StatementTimeout = timeout
+			}
 			stalled.Store(true)
 			err := tc.call(p)
 			// database.Error (v4.20.1) has no Unwrap; check its OrigErr.
 			if dbErr, ok := errors.AsType[*database.Error](err); ok {
+				err = dbErr.OrigErr
+			} else if dbErr, ok := errors.AsType[database.Error](err); ok {
 				err = dbErr.OrigErr
 			}
 			if !errors.Is(err, context.DeadlineExceeded) {
@@ -646,6 +676,36 @@ func openGuardDriver(t *testing.T) (*Postgres, *sql.DB) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	return d.(*Postgres), db
+}
+
+// TestAtomicStepStringMode rejects a marked migration before it changes the schema or version.
+func TestAtomicStepStringMode(t *testing.T) {
+	t.Parallel()
+	p, db := openGuardDriver(t)
+	ctx, cancel := p.callContext()
+	defer cancel()
+	// PostgreSQL 19 rejects SET standard_conforming_strings = off, so shadow the lookup on the driver connection.
+	_, err := p.conn.ExecContext(ctx, `
+		CREATE SCHEMA legacy;
+		CREATE FUNCTION legacy.current_setting(text) RETURNS text LANGUAGE SQL RETURN 'off';
+		SET search_path = public, legacy, pg_catalog;`)
+	must(t, err)
+	var mode string
+	must(t, p.conn.QueryRowContext(ctx, "SELECT current_setting('standard_conforming_strings') FROM schema_migrations").Scan(&mode))
+	if mode != "off" {
+		t.Fatalf("standard_conforming_strings = %q, want off", mode)
+	}
+	must(t, p.SetVersion(2, true))
+	err = p.Run(strings.NewReader(marker + "CREATE TABLE t2 (id int);"))
+	if dbErr, ok := errors.AsType[database.Error](err); !ok || !errors.Is(dbErr.OrigErr, ErrAtomicStepStringMode) {
+		t.Fatalf("Run err = %v, want ErrAtomicStepStringMode", err)
+	}
+	if v, dirty := versionRow(t, db); v != 1 || dirty {
+		t.Fatalf("version = (%d, %v), want (1, false)", v, dirty)
+	}
+	if tableExists(t, db, "t2") {
+		t.Fatal("t2 exists after string mode refusal")
+	}
 }
 
 // TestAtomicBatchRuntimeGuard drives the batch past the static scan: a body
@@ -697,22 +757,36 @@ func TestAtomicBatchRowGuard(t *testing.T) {
 	}
 }
 
-// TestAtomicStepReadBack drives a body both guards pass whose deferred trigger
-// marks the row dirty at commit: only the read-back can report that state.
+// TestAtomicStepReadBack changes the row at commit, after both batch guards pass.
 func TestAtomicStepReadBack(t *testing.T) {
 	t.Parallel()
-	p, db := openGuardDriver(t)
-	body := `CREATE TABLE t2 (id int);
-CREATE FUNCTION mark_dirty() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE schema_migrations SET dirty = true; RETURN NULL; END $$;
-CREATE CONSTRAINT TRIGGER mark_dirty AFTER INSERT ON schema_migrations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NOT NEW.dirty) EXECUTE FUNCTION mark_dirty();`
-	if err := p.runAtomic([]byte(body), 2); err == nil || !strings.Contains(err.Error(), "recorded (version 2, dirty true)") {
-		t.Fatalf("runAtomic err = %v, want the read-back to report version 2 dirty", err)
+	cases := []struct {
+		name    string
+		update  string
+		version int
+		dirty   bool
+	}{
+		{"dirty", "dirty = true", 2, true},
+		{"wrong clean version", "version = 3", 3, false},
 	}
-	if v, dirty := versionRow(t, db); v != 2 || !dirty {
-		t.Fatalf("version after the deferred trigger = (%d, %v), want (2, true)", v, dirty)
-	}
-	if !tableExists(t, db, "t2") {
-		t.Fatal("t2 missing: the batch did not commit, so the read-back was not reached")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p, db := openGuardDriver(t)
+			body := `CREATE TABLE t2 (id int);
+CREATE FUNCTION change_version() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE schema_migrations SET ` + tc.update + `; RETURN NULL; END $$;
+CREATE CONSTRAINT TRIGGER change_version AFTER INSERT ON schema_migrations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NOT NEW.dirty) EXECUTE FUNCTION change_version();`
+			want := fmt.Sprintf("recorded (version %d, dirty %v)", tc.version, tc.dirty)
+			if err := p.runAtomic([]byte(body), 2); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("runAtomic err = %v, want %q", err, want)
+			}
+			if v, dirty := versionRow(t, db); v != tc.version || dirty != tc.dirty {
+				t.Fatalf("version after the deferred trigger = (%d, %v), want (%d, %v)", v, dirty, tc.version, tc.dirty)
+			}
+			if !tableExists(t, db, "t2") {
+				t.Fatal("t2 missing: the batch did not commit, so the read-back was not reached")
+			}
+		})
 	}
 }
 

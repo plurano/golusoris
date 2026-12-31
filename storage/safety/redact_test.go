@@ -19,11 +19,13 @@ import (
 
 const fakeSignature = "fake-token-value"
 
-// A presigned URL carries its signature in the query; no fetch error may repeat it.
+// TestFetch_errorKeepsQuerySignatureOut checks that fetch errors never expose presigned queries.
 func TestFetch_errorKeepsQuerySignatureOut(t *testing.T) {
 	t.Parallel()
-	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	closed.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(srv.Close)
 	allowPrivate := defaultFetchOpts()
 	allowPrivate.AllowPrivate = true
 
@@ -35,7 +37,7 @@ func TestFetch_errorKeepsQuerySignatureOut(t *testing.T) {
 		contain string
 	}{
 		{"blocked address", defaultFetchOpts(), "http://127.0.0.1/obj?X-Signature=" + fakeSignature, true, "127.0.0.1"},
-		{"failed dial", allowPrivate, closed.URL + "/obj?X-Signature=" + fakeSignature, false, "storage/safety: fetch:"},
+		{"dropped connection", allowPrivate, srv.URL + "/obj?X-Signature=" + fakeSignature, false, "storage/safety: fetch:"},
 		{"parse error", defaultFetchOpts(), "http://example.invalid/\x7f?X-Signature=" + fakeSignature, false, "storage/safety: parse url:"},
 	}
 	for _, tt := range tests {
