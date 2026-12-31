@@ -174,6 +174,19 @@ for sourced in scripts/ci/lib/lint-tools.sh tools/tool-versions.env; do
 		expect_failure 3 "REUSE lint cannot load $scratch/$sourced" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 	fi
 	chmod 644 "$scratch/$sourced"
+	# The writer sends the intact file, so a script that reads the pipe would go on to the container call.
+	rm "$scratch/$sourced"
+	mkfifo "$scratch/$sourced"
+	cat "$repo_root/$sourced" >"$scratch/$sourced" &
+	writer=$!
+	expect_failure 3 "REUSE lint cannot load $scratch/$sourced" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+	kill "$writer"
+	if wait "$writer"; then
+		printf 'named pipe %s was read\n' "$sourced" >&2
+		exit 1
+	fi
+	rm "$scratch/$sourced"
+	cp "$repo_root/$sourced" "$scratch/$sourced"
 done
 for pin in REUSE_VERSION REUSE_IMAGE_DIGEST; do
 	printf 'REUSE_VERSION=test\nREUSE_IMAGE_DIGEST=test\n%s=\n' "$pin" >"$scratch/tools/tool-versions.env"
@@ -337,7 +350,9 @@ mkdir "$linked/submodule"
 : >"$linked/submodule/child"
 # Two tracked paths change their kind: a file becomes a folder, and a folder becomes a symlink out of the worktree.
 git -C "$linked" update-index --add --cacheinfo "100644,$blob,now-folder" --cacheinfo "100644,$blob,now-link/old/file"
-mkdir -p "$linked/now-folder" "$suite_root/outside/old"
+# Read as a pattern, the name [0]dir also matches the submodule entry 0dir, which sorts first.
+git -C "$linked" update-index --add --cacheinfo "160000,$head,0dir" --cacheinfo "100644,$blob,[0]dir"
+mkdir -p "$linked/now-folder" "$linked/[0]dir" "$suite_root/outside/old"
 : >"$linked/now-folder/child"
 : >"$suite_root/outside/old/file"
 ln -s "$suite_root/outside" "$linked/now-link"
@@ -347,6 +362,7 @@ EXPECT_REPLACED=true TMPDIR="$linked" "${lint[@]}" "$linked" 2>"$suite_root/skip
 }
 sort "$suite_root/skips" >"$suite_root/sorted"
 diff -u - "$suite_root/sorted" <<'EOF'
+REUSE lint found a directory in place of a tracked file: \[0\]dir
 REUSE lint found a directory in place of a tracked file: now-folder
 REUSE lint skipped directory: nested
 REUSE lint skipped directory: submodule

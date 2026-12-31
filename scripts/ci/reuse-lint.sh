@@ -48,13 +48,17 @@ elif [[ $# -ne 0 ]]; then
 fi
 readonly repo_root scan_root
 
-# A broken file can end this shell with any code, 0 included, so only the line after both loads lifts the trap.
+# An exit, return, failing command or syntax error in a loaded file must not end this shell with that file's code.
+# The trap does not cover a file that runs exec or set -n, changes the trap itself or kills the shell.
 trap 'printf "REUSE lint cannot load %s\n" "$loading" >&2; exit 3' EXIT
 loading="$repo_root/scripts/ci/lib/lint-tools.sh"
+# Reading a named pipe would hang. Bash 3.2 ignores set -e for a failed [[ ... ]] test.
+test -f "$loading"
 # shellcheck source=scripts/ci/lib/lint-tools.sh
 . "$loading"
 declare -F run_unprivileged_container >/dev/null
 loading="$repo_root/tools/tool-versions.env"
+test -f "$loading"
 # shellcheck source=/dev/null
 . "$loading"
 trap - EXIT
