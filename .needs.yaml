@@ -557,42 +557,42 @@ dependencies:
       status: covered
       framework_replacement: github.com/golusoris/golusoris/db/migrate
       notes: capabilities.yaml declares github.com/golusoris/golusoris/db/migrate for db.migrate
-    - package: github.com/golusoris/goenvoy/arr/sonarr
+    - package: github.com/plurano/goenvoy/arr/sonarr
       version: v1.3.1
       language: go
       ecosystem: go
       capability: custom.github_com_golusoris_goenvoy_arr_sonarr
       status: gap
       notes: Third-party package without a target framework equivalent
-    - package: github.com/golusoris/goenvoy/arr/v2
+    - package: github.com/plurano/goenvoy/arr/v2
       version: v2.1.0
       language: go
       ecosystem: go
       capability: custom.github_com_golusoris_goenvoy_arr_v2
       status: gap
       notes: Third-party package without a target framework equivalent
-    - package: github.com/golusoris/goenvoy/metadata
+    - package: github.com/plurano/goenvoy/metadata
       version: v1.3.1
       language: go
       ecosystem: go
       capability: custom.github_com_golusoris_goenvoy_metadata
       status: gap
       notes: Third-party package without a target framework equivalent
-    - package: github.com/golusoris/goenvoy/metadata/anime/anilist
+    - package: github.com/plurano/goenvoy/metadata/anime/anilist
       version: v1.3.1
       language: go
       ecosystem: go
       capability: custom.github_com_golusoris_goenvoy_metadata_anime_anilist
       status: gap
       notes: Third-party package without a target framework equivalent
-    - package: github.com/golusoris/goenvoy/metadata/tracking/trakt
+    - package: github.com/plurano/goenvoy/metadata/tracking/trakt
       version: v1.3.2
       language: go
       ecosystem: go
       capability: custom.github_com_golusoris_goenvoy_metadata_tracking_trakt
       status: gap
       notes: Third-party package without a target framework equivalent
-    - package: github.com/golusoris/goenvoy/metadata/video/tmdb
+    - package: github.com/plurano/goenvoy/metadata/video/tmdb
       version: v1.3.2
       language: go
       ecosystem: go

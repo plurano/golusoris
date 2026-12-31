@@ -1158,7 +1158,7 @@ def goenvoy_group_valid(config: dict[str, object]) -> bool:
             continue
         if rule.get("matchDatasources") != ["go"] or rule.get("groupName") != "goenvoy modules":
             continue
-        if rule.get("matchPackageNames") != ["github.com/golusoris/goenvoy/**"]:
+        if rule.get("matchPackageNames") != ["github.com/plurano/goenvoy/**"]:
             return False
         matching += 1
     return matching == 1
@@ -1178,9 +1178,9 @@ def test_goenvoy_group(config: dict[str, object]) -> bool:
         ("renamed", {"groupName": "goenvoy"}),
         (
             "external added",
-            {"matchPackageNames": ["github.com/golusoris/goenvoy/**", "github.com/google/uuid"]},
+            {"matchPackageNames": ["github.com/plurano/goenvoy/**", "github.com/google/uuid"]},
         ),
-        ("single star", {"matchPackageNames": ["github.com/golusoris/goenvoy/*"]}),
+        ("single star", {"matchPackageNames": ["github.com/plurano/goenvoy/*"]}),
     )
     for name, patch in patches:
         mutated = json.loads(json.dumps(config))

@@ -391,7 +391,7 @@ classDef decide fill:#111a35,stroke:#8b5cf6,stroke-width:2px,color:#e2e8f0
 | --- | --- | --- |
 | `geoip/` | MaxMind GeoLite2 country / city / ASN lookups | oschwald/maxminddb-golang |
 | `secrets/` | `Secret` interface + env / file / static backends | custom |
-| `integrations/goenvoy/` | fx adapter for `github.com/golusoris/goenvoy` typed HTTP clients | github.com/golusoris/goenvoy |
+| `integrations/goenvoy/` | fx adapter for `github.com/plurano/goenvoy` typed HTTP clients | github.com/plurano/goenvoy |
 
 ### Big alternative stacks (opt-in)
 

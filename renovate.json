@@ -693,7 +693,7 @@
         "go"
       ],
       "matchPackageNames": [
-        "github.com/golusoris/goenvoy/**"
+        "github.com/plurano/goenvoy/**"
       ],
       "groupName": "goenvoy modules"
     },
