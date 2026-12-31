@@ -1712,7 +1712,8 @@ def test_minimum_age(config: dict[str, object]) -> bool:
     if not minimum_age_valid(config):
         print(
             f"renovate.json must extend {PRESET} (3-day release age), keep the strict filter "
-            "and allow a package age only on the disabled 7-day engine rule",
+            "and allow a package age only on the disabled 7-day engine rule, whose packages "
+            "must equal ENGINE_PACKAGE_NAMES in this file",
             file=sys.stderr,
         )
         return False

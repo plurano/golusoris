@@ -36,11 +36,7 @@ check_config_json() {
 
 # Workflow policy check so release pipelines cannot bypass required supply-chain controls.
 check_workflow() {
-	local path="$1"
-	check_publish_literals "$path" || return 1
-	check_publish_job_shape "$path" || return 1
-	check_manifest_identity "$path" || return 1
-	check_publish_exclusions "$path" 'cosign attach sbom'
+	check_publish_workflow "$1"
 }
 
 # Audit toolchain check so vulnerability scanners cannot resolve unpinned tools at runtime.
@@ -66,11 +62,33 @@ check_audit_toolchain() {
 	fi
 }
 
-workflow="$repo_root/.github/workflows/tiny-trainer-images.yml"
-image="ghcr.io/plurano/tiny-gemma-trainer@sha256:$(printf 'a%.0s' {1..64})"
-source_sha="$(printf 'b%.0s' {1..40})"
-source_ref='refs/tags/tiny-trainers-v1.2.3'
-check_publish_policy "$workflow" "$image" "$source_sha" "$source_ref" tiny-trainer-images.yml tiny-trainers-
+# The trainer publishes both matrix entries under separate concurrency groups.
+readonly publish_title="\${{ matrix.trainer }}"
+readonly publish_group="tiny-trainers-publish-\${{ matrix.trainer }}"
+expected_image_settings() {
+	cat <<-'EOF'
+	    strategy:
+	      fail-fast: false
+	      matrix:
+	        include:
+	          - trainer: gemma
+	            image: tiny-gemma-trainer
+	          - trainer: litert
+	            image: tiny-litert-trainer
+	    env:
+	      IMAGE_NAME: ${{ matrix.image }}
+	EOF
+}
+
+# The library compares this text whole, so it keeps the order of the workflow: mirror first, then pins.
+expected_image_setup() {
+	expected_mirror || return 1
+	expected_pins
+}
+
+publish_fixture tiny-trainer-images.yml tiny-trainers- \
+	tiny-trainer-publish TINY_TRAINER_PUBLISH_ENABLED tiny-gemma-trainer refs/tags/tiny-litert-sidecar-v1.2.3
+run_publish_suite
 
 # shellcheck source=tools/tool-versions.env
 . "$repo_root/tools/tool-versions.env"
@@ -195,27 +213,5 @@ fi
 # revision not 40-hex FAIL
 expect_failure_msg "revision is not a 40-character hex SHA-1" \
 	check_config_json "$valid_amd64_config" linux/amd64 "$test_source" 'not-a-40-hex-revision' "$test_ver"
-
-check_publish_mutations "$workflow"
-
-deprecated_sbom="$suite_root/deprecated-sbom.yml"
-cp "$workflow" "$deprecated_sbom"
-printf '%s\n' '      # cosign attach sbom' >>"$deprecated_sbom"
-expect_failure check_workflow "$deprecated_sbom"
-
-skipped_resume="$suite_root/skipped-resume.yml"
-awk '{ print } /- name: Sign image digest/ { print "        if: steps.existing.outputs.exists != \047true\047" }' \
-	"$workflow" >"$skipped_resume"
-expect_failure check_workflow "$skipped_resume"
-
-with_hardcoded_repo="$suite_root/with-hardcoded-repo.yml"
-sed 's/image: tiny-gemma-trainer/image: ghcr.io\/golusoris\/tiny-gemma-trainer/' \
-	"$workflow" >"$with_hardcoded_repo"
-expect_failure check_workflow "$with_hardcoded_repo"
-
-with_hardcoded_plurano_repo="$suite_root/with-hardcoded-plurano-repo.yml"
-sed 's/image: tiny-gemma-trainer/image: ghcr.io\/plurano\/tiny-gemma-trainer/' \
-	"$workflow" >"$with_hardcoded_plurano_repo"
-expect_failure check_workflow "$with_hardcoded_plurano_repo"
 
 printf 'tiny trainer publication policy tests passed\n'

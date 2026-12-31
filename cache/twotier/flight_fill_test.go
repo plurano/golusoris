@@ -277,6 +277,57 @@ func runFlightFillWriteDuringFlightWins(t *testing.T, tt *TwoTier) {
 	require.Equal(t, 2, got)
 }
 
+// TestFlightFill_DeleteDuringLoad catches Gets that join a pre-Delete load or let it overwrite the new L1 value.
+func TestFlightFill_DeleteDuringLoad(t *testing.T) {
+	t.Parallel()
+	testFlightModes(t, func(t *testing.T, tt *TwoTier) {
+		t.Helper()
+		ctx := t.Context()
+		view := NewTyped[int](tt, "n")
+		entered, release := make(chan struct{}), make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		doneA := startAsyncGet(ctx, view, "a", func(context.Context) (int, error) {
+			close(entered)
+			<-release
+			return 1, nil
+		})
+		awaitFlightFillSignal(t, entered, "Get A never entered its loader")
+		require.NoError(t, view.Delete(ctx, "a"))
+
+		var bLoads atomic.Int32
+		doneB := startAsyncGet(ctx, view, "a", countingLoader(&bLoads, 2))
+		synctest.Wait()
+		if len(doneB) == 0 {
+			// Bypass getAfterMiss to identify which flight blocked Get B.
+			fallback := startLateFallback(ctx, view, view.l1Snapshot("n:a").epoch, func(context.Context) (int, error) {
+				return 0, errUnexpectedLoad
+			})
+			synctest.Wait()
+			require.Len(t, fallback, 1, "Get B joined Get A's pre-Delete loadFlight")
+			t.Fatal("Get B joined Get A's pre-Delete getAfterMiss flight")
+		}
+		outB := awaitAsyncGet(t, doneB, "Get B")
+		require.NoError(t, outB.err)
+		require.Equal(t, 2, outB.value)
+		require.EqualValues(t, 1, bLoads.Load(), "Get B must run its own loader once")
+
+		unblock()
+		outA := awaitAsyncGet(t, doneA, "Get A")
+		require.NoError(t, outA.err)
+		require.Equal(t, 1, outA.value)
+
+		var cLoads atomic.Int32
+		got, err := view.Get(ctx, "a", countingLoader(&cLoads, 3))
+		require.NoError(t, err)
+		require.Zero(t, cLoads.Load(), "Get C must not run its loader")
+		require.Equal(t, 2, got, "Get A overwrote Get B's post-Delete L1 value")
+		if stub, ok := tt.l2.(*stubL2); ok {
+			require.EqualValues(t, 2, stub.getCalls.Load(), "Get C must hit L1 without reading L2")
+		}
+	})
+}
+
 // TestFlightFill_L2Decodes guards against decoding a validated L2 hit again for L1.
 func TestFlightFill_L2Decodes(t *testing.T) {
 	t.Parallel()
