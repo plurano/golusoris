@@ -108,6 +108,10 @@ if [[ "${CHECK_SOURCES:-false}" == true ]]; then
 		printf 'expected staged directory without swap/ignored.txt\n' >&2
 		exit 1
 	fi
+	if [[ "${EXPECT_REPLACED:-false}" == true && ( ! -f "$data/now-folder/child" || ! -L "$data/now-link" ) ]]; then
+		printf 'expected staged now-folder/child and symlink now-link\n' >&2
+		exit 1
+	fi
 	for file in "$data"/src/*.txt; do
 		if ! grep -Fq 'SPDX-License-''Identifier:' "$file"; then
 			printf 'missing licence: %s\n' "${file##*/}" >&2
@@ -136,6 +140,7 @@ check_direct "$fixture"
 
 FAKE_FAIL=true expect_failure 9 'synthetic REUSE failure' "${lint[@]}" "$fixture"
 expect_failure 2 'usage:' "${lint[@]}"
+expect_failure 2 'usage:' "${lint[@]}" ''
 expect_failure 2 'usage:' "${lint[@]}" "$fixture" extra
 expect_failure 2 'usage:' bash "$repo_root/scripts/ci/reuse-lint.sh" --unknown
 expect_failure 3 'nonexistent' "${lint[@]}" "$suite_root/nonexistent"
@@ -146,9 +151,25 @@ DOCKER_BIN="$fixture/REUSE.toml" expect_failure 3 'Docker is required' "${lint[@
 scratch="$suite_root/scratch"
 mkdir -p "$scratch/scripts/ci/lib" "$scratch/tools"
 cp "$repo_root/scripts/ci/reuse-lint.sh" "$scratch/scripts/ci/"
-expect_failure 3 "REUSE lint cannot read $scratch/scripts/ci/lib/lint-tools.sh" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+expect_failure 3 "REUSE lint cannot load $scratch/scripts/ci/lib/lint-tools.sh" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
 cp "$repo_root/scripts/ci/lib/lint-tools.sh" "$scratch/scripts/ci/lib/"
-expect_failure 3 "REUSE lint cannot read $scratch/tools/tool-versions.env" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+expect_failure 3 "REUSE lint cannot load $scratch/tools/tool-versions.env" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+cp "$repo_root/tools/tool-versions.env" "$scratch/tools/"
+for sourced in scripts/ci/lib/lint-tools.sh tools/tool-versions.env; do
+	# A syntax error, a failing last command and an unset variable end a shell with different codes.
+	for fault in 'if' 'false' ": \"\$REUSE_POLICY_UNSET\""; do
+		printf '%s\n' "$fault" | cat "$repo_root/$sourced" - >"$scratch/$sourced"
+		expect_failure 3 "REUSE lint cannot load $scratch/$sourced" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+	done
+	cp "$repo_root/$sourced" "$scratch/$sourced"
+	chmod 000 "$scratch/$sourced"
+	if [[ -r "$scratch/$sourced" ]]; then
+		printf 'skipped unreadable %s: this user reads every file\n' "$sourced"
+	else
+		expect_failure 3 "REUSE lint cannot load $scratch/$sourced" bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
+	fi
+	chmod 644 "$scratch/$sourced"
+done
 for pin in REUSE_VERSION REUSE_IMAGE_DIGEST; do
 	printf 'REUSE_VERSION=test\nREUSE_IMAGE_DIGEST=test\n%s=\n' "$pin" >"$scratch/tools/tool-versions.env"
 	expect_failure 3 'image version and digest' bash "$scratch/scripts/ci/reuse-lint.sh" --root "$fixture"
@@ -161,7 +182,7 @@ rmdir "$missing/LICENSES"
 : >"$missing/REUSE.toml"
 expect_failure 3 'REUSE lint requires REUSE.toml and LICENSES/' "${lint[@]}" "$missing"
 
-special=('comma,path' 'quote"path' 'both,"path')
+special=('comma,path' 'quote"path' 'both,"path' 'trailing space ')
 for name in "${special[@]}"; do
 	root="$suite_root/$name"
 	git init -q "$root"
@@ -302,22 +323,37 @@ REAL_GIT="$(command -v git)" PATH="$suite_root/bin:$PATH" \
 REAL_GIT=false PATH="$suite_root/bin:$PATH" \
 	expect_failure 3 'failed to read the Git worktree' "${lint[@]}" "$linked"
 
-# Only the two Git directory entries should warn, even with a deleted file and an in-tree stage.
+# Only entries that are directories should warn, even with a deleted file and an in-tree stage.
 git init -q "$linked/nested"
 : >"$linked/nested/child"
 head="$(git -C "$linked" rev-parse HEAD)"
 git -C "$linked" update-index --add --cacheinfo "160000,$head,submodule"
 mkdir "$linked/submodule"
 : >"$linked/submodule/child"
-TMPDIR="$linked" "${lint[@]}" "$linked" 2>"$suite_root/skips" || {
+# Two tracked paths change their kind: a file becomes a folder, and a folder becomes a symlink out of the worktree.
+git -C "$linked" update-index --add --cacheinfo "100644,$blob,now-folder" --cacheinfo "100644,$blob,now-link/old/file"
+mkdir -p "$linked/now-folder" "$suite_root/outside/old"
+: >"$linked/now-folder/child"
+: >"$suite_root/outside/old/file"
+ln -s "$suite_root/outside" "$linked/now-link"
+EXPECT_REPLACED=true TMPDIR="$linked" "${lint[@]}" "$linked" 2>"$suite_root/skips" || {
 	cat "$suite_root/skips" >&2
 	exit 1
 }
 sort "$suite_root/skips" >"$suite_root/sorted"
 diff -u - "$suite_root/sorted" <<'EOF'
+REUSE lint found a directory in place of a tracked file: now-folder
 REUSE lint skipped directory: nested
 REUSE lint skipped directory: submodule
 EOF
+cat >"$suite_root/bin/git" <<'EOF'
+#!/usr/bin/env bash
+if [[ " $* " == *' --stage '* ]]; then exit 1; fi
+exec "$REAL_GIT" "$@"
+EOF
+REAL_GIT="$(command -v git)" PATH="$suite_root/bin:$PATH" \
+	expect_failure 3 'failed to list' "${lint[@]}" "$linked"
+rm "$suite_root/bin/git"
 rm "$linked/src/dangling"
 expect_failure 1 'missing staged source' "${lint[@]}" "$linked"
 
@@ -332,7 +368,7 @@ TMPDIR="$empty" expect_failure 3 'no files to scan' "${lint[@]}" "$empty"
 # A checkout with its own .git folder is mounted as it is: a runner's container engine may not see TMPDIR.
 check_direct "$primary"
 
-if [[ "$(wc -l <"$fake_log.calls")" -ne 18 ]]; then
+if [[ "$(wc -l <"$fake_log.calls")" -ne 20 ]]; then
 	printf 'expected one container call per scan and none on setup errors\n' >&2
 	exit 1
 fi
