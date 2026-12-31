@@ -3,8 +3,8 @@
   "@id": "https://github.com/golusoris/golusoris/security/vex/2026-09-19",
   "author": "https://github.com/golusoris",
   "timestamp": "2026-09-19T20:56:00Z",
-  "last_updated": "2026-12-22T08:00:00Z",
-  "version": 8,
+  "last_updated": "2026-12-31T00:21:39Z",
+  "version": 9,
   "statements": [
     {
       "vulnerability": {
@@ -36,6 +36,22 @@
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "The advisory covers a crash in ImageMath integer division and modulo in Pillow through 13.0.0. No fixed release is available. The TFLite sidecar uses only Image.open, load, convert and resize for image preprocessing, and refuses anything but PNG and JPEG before decoding. No repository code references ImageMath or _imagingmath. Of the nine wheels locked for the sidecar, only Pillow itself contains either name. Category A. Remove this statement when the lock moves to a Pillow release that fixes the advisory.",
       "status_notes": "expires: 2027-01-16"
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-fjhj-hvgg-j937",
+        "aliases": ["CVE-2026-162186"]
+      },
+      "timestamp": "2026-12-31T00:21:39Z",
+      "products": [
+        {
+          "@id": "pkg:golang/go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_present",
+      "impact_statement": "The otlptrace module at v1.48.0 contains no retry code and all concrete OTLP exporters in use include the fix. The advisory places the vulnerable code in otlptrace from v1.0.0-RC1 through v1.2.0, but the OSV SEMVER range omits the upper bound recorded as < 1.3.0 in the advisory metadata. The policy test checks the trace and metric exporters against v1.48.0 and the log exporters against v0.24.0 because OSV-Scanner ignores the advisory by ID. MEL category D. Remove this statement when OSV adds the upper bound to the otlptrace range.",
+      "status_notes": "expires: 2027-04-30"
     }
   ]
 }

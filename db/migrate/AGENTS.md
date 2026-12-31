@@ -32,7 +32,7 @@ other golang-migrate database URL whose driver program registers.
   programs do not link SQLite driver. Opens own connection with `db/sqlite`
   pragmas (`URL`); refuses `:memory:` and read-only databases.
 - Clean db past newest source version -> `Up` skips + warns (rolling upgrade/rollback); dirty db, version gap below newest, or joined unlock failure -> error. `Open` walks source once (bounded, `maxSourceVersions`).
-- `Options.AtomicStep` (code only, `koanf:"-"`): `Open` uses vendored `internal/pgx5atomic` with `x-atomic-step=true`. File whose leading comments carry `-- migrate:atomic-step` + clean version write = one transaction. Failure before commit -> previous version stays clean. Error after commit -> step may be applied, version clean or dirty. Call `Migrator.Version` before retrying. pgx5:// only; other scheme refused, error never echoes URL. Drop copy once upstream ships option (#1619); copy rules: `internal/pgx5atomic/AGENTS.md`.
+- `Options.AtomicStep` (code only, `koanf:"-"`): `Open` uses vendored `internal/pgx5atomic` with `x-atomic-step=true`. File whose leading comments carry `-- migrate:atomic-step` + clean version write = one transaction. Statements forbidden in transactions (`CREATE INDEX CONCURRENTLY`, `VACUUM`) fail in marked files. Failure before commit -> previous version stays clean. Error after commit -> step may be applied, version clean or dirty. Call `Migrator.Version` before retrying. pgx5:// only; other scheme refused, error never echoes URL. Drop copy once upstream ships option (#1619); copy rules: `internal/pgx5atomic/AGENTS.md`.
 
 ## Don't
 
