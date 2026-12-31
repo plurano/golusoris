@@ -25,6 +25,29 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 - `sqlscan.go` splits statements: comments dropped, quoted text kept; dollar quote, backslash in literal,
   unterminated quote/comment -> no repair.
 
+## PostgreSQL atomic step
+
+Set `Options.AtomicStep` in Go and put `-- migrate:atomic-step` alone on a line
+before the first statement of each file to run atomically. `Open` requires a
+`pgx5://` URL and sets `x-atomic-step=true`. Unmarked files keep the usual
+dirty write before the migration runs.
+
+The driver refuses `x-multi-statement=true`. It rejects a marked file if it
+contains top-level transaction control or exceeds 64 MiB. On servers before
+PostgreSQL 19, it also rejects marked files when `standard_conforming_strings`
+is off. [PostgreSQL 19 and later](https://www.postgresql.org/docs/19/runtime-config-compatible.html)
+require this setting to be on.
+
+PostgreSQL rejects
+[`CREATE INDEX CONCURRENTLY`](https://www.postgresql.org/docs/19/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY)
+and [`VACUUM`](https://www.postgresql.org/docs/19/sql-vacuum.html) inside a
+transaction, so either statement fails in a marked file.
+
+The dirty write, migration and clean version write share one transaction.
+A failure before commit leaves the previous version clean. After commit,
+an error can leave the migration applied with a clean or dirty version.
+Check `Migrator.Version` before retrying.
+
 ## Source URLs and lock timeout
 
 - golang-migrate file parser joins URL host + path. Windows drive path ->
