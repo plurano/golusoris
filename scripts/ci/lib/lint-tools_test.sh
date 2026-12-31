@@ -56,6 +56,7 @@ tree="$suite_root/tree"
 mkdir -p "$tree/sub" "$tree/vendor" "$tree/third_party" "$tree/.config/hiss/testdata"
 touch "$tree/a.c" "$tree/b.c" "$tree/c.c" "$tree/vendor/v.c" "$tree/third_party/t.c" "$tree/.config/hiss/testdata/f.c"
 ln -s a.c "$tree/link.c"
+ln -s missing.c "$tree/dangling.c"
 
 # Fixtures cannot inherit the caller's repository or Git configuration.
 for git_var in "${!GIT_@}"; do unset "$git_var"; done
@@ -97,6 +98,7 @@ expect_failure_matching "$pins" require_actionlint "$tree"
 printf 'ACTIONLINT_VERSION=%s\nsh -c "exit 7"\nSHELLCHECK_VERSION=%s\n' \
 	"$ACTIONLINT_VERSION" "$SHELLCHECK_VERSION" >"$pins"
 expect_status 7 strict_require "$tree"
+expect_status 7 require_actionlint "$tree"
 mv "$pins.saved" "$pins"
 SHELLCHECK_BIN="$suite_root/wrong" expect_failure_matching 'ShellCheck version is 0.0.0' require_actionlint "$tree"
 
@@ -127,8 +129,9 @@ expect_failure resolve_root "$tree" --root "$tree/missing"
 for arguments in '--root' '--root a b' '--other a' 'a'; do
 	status=0
 	# shellcheck disable=SC2086 # Each word is one argument of the bad command line.
-	message="$(resolve_root "$tree" $arguments 2>&1)" || status=$?
+	message="$(resolve_root "$tree" $arguments 2>&1 >"$suite_root/stdout")" || status=$?
 	((status == 2)) || fail "resolve_root returned $status for: $arguments"
+	[[ ! -s "$suite_root/stdout" ]] || fail "resolve_root wrote to stdout for: $arguments"
 	[[ "$message" == 'usage: lint-tools_test.sh [--root PATH]' ]] || fail "wrong usage text: $message"
 done
 
@@ -137,6 +140,7 @@ done
 	fail 'append_source_files kept a path outside the scan'
 expect_failure_matching 'Sample file bound exceeded: 3 > 2' collect a.c b.c c.c
 expect_failure_matching 'Sample refuses symlink input: link.c' collect a.c link.c
+expect_failure_matching 'Sample refuses symlink input: dangling.c' collect a.c dangling.c
 
 expected="run --rm --security-opt no-new-privileges -u $(id -u):$(id -g)"
 expected+=' --tmpfs /tmp:rw,noexec,nosuid,size=8m --network none image lint'
