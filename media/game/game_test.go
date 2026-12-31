@@ -72,6 +72,7 @@ var resolveWindowTests = []struct {
 	},
 }
 
+// TestResolveWindow checks the defaults, the custom values and the scale limits.
 func TestResolveWindow(t *testing.T) {
 	t.Parallel()
 	for _, tc := range resolveWindowTests {
@@ -84,6 +85,8 @@ func TestResolveWindow(t *testing.T) {
 	}
 }
 
+// TestApplyWindow checks that size, fullscreen and vsync reach ebiten.
+//
 //nolint:paralleltest // ebiten window settings are process-global.
 func TestApplyWindow(t *testing.T) {
 	width, height := ebiten.WindowSize()

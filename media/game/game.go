@@ -49,6 +49,7 @@ type windowConfig struct {
 	vsync      bool
 }
 
+// resolveWindow fills in the default title and size, then applies the window scale.
 func resolveWindow(opts Options) windowConfig {
 	if opts.Width <= 0 {
 		opts.Width = 640
