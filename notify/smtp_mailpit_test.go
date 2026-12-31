@@ -7,12 +7,15 @@ package notify_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -397,25 +400,32 @@ func testNegativeTLS(t *testing.T, host string, port int, httpBase string, clien
 	}
 }
 
-func testNegativeConnect(t *testing.T) {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen: %v", err)
+// TestSMTPSender_DroppedConnection distinguishes a dropped greeting from a validation error.
+func TestSMTPSender_DroppedConnection(t *testing.T) {
+	t.Parallel()
+	var connections atomic.Uint32
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+			if err := conn.Close(); err != nil {
+				t.Errorf("close SMTP connection: %v", err)
+			}
+		}
 	}
-	addr := listener.Addr()
-	if closeErr := listener.Close(); closeErr != nil {
-		t.Fatalf("listener.Close: %v", closeErr)
-	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	addr := srv.Listener.Addr()
 	tcpAddr, ok := addr.(*net.TCPAddr)
 	if !ok {
 		t.Fatalf("listener address %T, want *net.TCPAddr", addr)
 	}
-	closedPort := tcpAddr.Port
 
 	s, err := notify.NewSMTPSender(notify.SMTPOptions{
-		Host:                   "127.0.0.1",
-		Port:                   closedPort,
+		Host:                   tcpAddr.IP.String(),
+		Port:                   tcpAddr.Port,
+		From:                   "sender@example.test",
 		AllowInsecurePlaintext: true,
 		Timeout:                2 * time.Second,
 	})
@@ -428,11 +438,17 @@ func testNegativeConnect(t *testing.T) {
 
 	err = s.Send(ctx, notify.Message{
 		To:      []string{"to@example.test"},
-		Subject: "connect failure probe",
-		Text:    "must fail to connect",
+		Subject: "dropped connection",
+		Text:    "must not be sent",
 	})
 	if err == nil {
-		t.Fatal("Send error = nil, want connect failure")
+		t.Fatal("Send error = nil, want dropped connection error")
+	}
+	if connections.Load() == 0 {
+		t.Fatalf("Send failed before connecting to SMTP: %v", err)
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		t.Fatalf("Send timed out waiting for the SMTP greeting: %v", err)
 	}
 }
 
@@ -453,8 +469,5 @@ func TestSMTPSender_Mailpit(t *testing.T) {
 	})
 	t.Run("negative_tls", func(t *testing.T) {
 		testNegativeTLS(t, host, port, httpBase, client)
-	})
-	t.Run("negative_connect", func(t *testing.T) {
-		testNegativeConnect(t)
 	})
 }
