@@ -372,12 +372,23 @@ check_literal_mutations() {
 	done <<<"$rows"
 }
 
-# The same grant outside permissions must not satisfy the outline.
+# Check the entire publish job, including keys and steps after the expected outline.
 check_outline_mutations() {
 	local path="$1" verifier="$2" fault copy="$suite_root/outline.yml"
-	for fault in move extra smoke tolerance env; do
+	for fault in move extra smoke tolerance env retag job_key; do
 		awk -v fault="$fault" -v smoke="      - name: $smoke_step" '
-			/^  [^ #]/ { job = ($0 == "  publish:") }
+			# Append inside the job whether another job follows or the file ends.
+			function append_fault() {
+				if (fault == "retag") {
+					print "      - name: Retag latest"
+					print "        run: echo retag"
+				}
+				if (fault == "job_key") print "    continue-on-error: true"
+			}
+			/^  [^ #]/ {
+				if (job) append_fault()
+				job = ($0 == "  publish:")
+			}
 			job && fault == "move" && /^      packages: write$/ { next }
 			{ print }
 			job && fault == "move" && /^    env:$/ { print "      packages: write" }
@@ -385,6 +396,7 @@ check_outline_mutations() {
 			job && fault == "smoke" && $0 == smoke { print "        \"if\": false" }
 			job && fault == "tolerance" && /^  publish:/ { print "    \"continue-on-error\": true" }
 			job && fault == "env" && /^    env:$/ { print "      BASH_ENV: injected" }
+			END { if (job) append_fault() }
 		' "$path" >"$copy" || return 1
 		expect_failure_msg --exact "$copy publish job outline differs" check_publish_policy "$copy" "$verifier" || return 1
 	done
@@ -430,6 +442,11 @@ check_count_boundary() {
 # Each plant names the exact message it expects, so another check cannot refuse it by accident.
 check_publish_mutations() {
 	local path="${1:?expected a workflow file}" verifier="$2" copy="$suite_root/excluded.yml" owner
+	# Only the unmodified pair can have produced a transcript before the first plant.
+	if [[ ! -s "$suite_root/calls" ]]; then
+		printf 'missing verifier transcript for the unmodified publish policy\n' >&2
+		return 1
+	fi
 	check_outline_mutations "$path" "$verifier" || return 1
 	check_literal_mutations "$path" || return 1
 	check_push_mutations "$path" || return 1

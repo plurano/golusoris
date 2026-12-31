@@ -17,9 +17,10 @@ policy_suite_init "tiny-litert-sidecar-publish-policy"
 
 # Smoke skip-build check so tests validate the exact pulled candidate without rebuilding.
 check_smoke_skips_build() {
-	local path="$1"
-	local candidate_step
-	if ! { candidate_step="$(grep -A 10 "name: $smoke_step" "$path")" && grep -Fq 'SIDECAR_SKIP_BUILD: '"'1'" <<<"$candidate_step"; }; then
+	local path="$1" job candidate_step
+	job="$(publish_job_block "$path")" || return 1
+	candidate_step="$(policy_step_block - "$smoke_step" <<<"$job")" || return 1
+	if ! grep -Fxq "          SIDECAR_SKIP_BUILD: '1'" <<<"$candidate_step"; then
 		printf '%s must set SIDECAR_SKIP_BUILD=1 when smoking publish candidate\n' "$path" >&2
 		return 1
 	fi
@@ -66,21 +67,35 @@ run_publish_suite
 
 # Planted negatives on mutated workflow copies
 without_pillow="$suite_root/without-pillow.yml"
+pillow_error='contracts must check the Pillow exception unconditionally'
 sed '/pillow-vex-exception.sh/d' "$workflow" >"$without_pillow"
-expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$without_pillow"
+expect_failure_msg --exact "$without_pillow $pillow_error" check_workflow "$without_pillow"
 
 for key in 'if: false' 'continue-on-error: true'; do
 	conditional_pillow="$suite_root/conditional-pillow.yml"
 	awk -v key="        $key" '{ print } /pillow-vex-exception.sh/ { print key }' \
 		"$workflow" >"$conditional_pillow"
-	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
+	expect_failure_msg --exact "$conditional_pillow $pillow_error" check_workflow "$conditional_pillow"
 	awk -v key="        $key" '{ print } /pillow-vex-exception.sh/ { print "\n      # A comment."; print key }' \
 		"$workflow" >"$conditional_pillow"
-	expect_failure_msg 'contracts must check the Pillow exception' check_workflow "$conditional_pillow"
+	expect_failure_msg --exact "$conditional_pillow $pillow_error" check_workflow "$conditional_pillow"
 done
 
-without_skip="$suite_root/without-skip.yml"
-sed '/SIDECAR_SKIP_BUILD:/d' "$workflow" >"$without_skip"
-expect_failure_msg 'must set SIDECAR_SKIP_BUILD=1' check_workflow "$without_skip"
+for fault in missing disabled commented moved; do
+	skip_copy="$suite_root/skip-$fault.yml"
+	awk -v fault="$fault" '
+		/SIDECAR_SKIP_BUILD:/ {
+			if (fault == "disabled") { sub(/1/, "0"); print }
+			if (fault == "commented") print "#" $0
+			if (fault == "moved") pending = $0
+			next
+		}
+		{ print }
+		pending && /^        env:$/ { print pending; pending = "" }
+		END { if (pending) exit 1 }
+	' "$workflow" >"$skip_copy"
+	expect_failure_msg --exact "$skip_copy must set SIDECAR_SKIP_BUILD=1 when smoking publish candidate" \
+		check_workflow "$skip_copy"
+done
 
 printf 'tiny litert sidecar publication policy tests passed\n'
