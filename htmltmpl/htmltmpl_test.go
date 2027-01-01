@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jonboulle/clockwork"
 	"go.uber.org/fx"
@@ -299,22 +300,26 @@ func TestHotReload(t *testing.T) {
 	})
 }
 
-// TestNowHelperDeterministic asserts the now helper reads the injected clock.
+// TestNowHelperDeterministic steps the injected clock over a year change: the now
+// function must follow that clock, whatever the real date is.
 func TestNowHelperDeterministic(t *testing.T) {
 	t.Parallel()
 	files := fstest.MapFS{"t.gohtml": {Data: []byte(`{{ now.Year }}`)}}
-	fake := clock.NewFake()
+	year := clock.NewFake().Now().Year()
+	fake := clockwork.NewFakeClockAt(time.Date(year, time.December, 31, 23, 59, 59, 0, time.UTC))
 	r, err := htmltmpl.New(htmltmpl.Options{}, testLogger(), fake, files, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	want := fake.Now().Year()
-	var buf bytes.Buffer
-	if err = r.Render(context.Background(), &buf, "t.gohtml", nil); err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	if got := buf.String(); got != strconv.Itoa(want) {
-		t.Fatalf("now.Year = %q, want %d", got, want)
+	for _, want := range []int{year, year + 1} {
+		var buf bytes.Buffer
+		if err = r.Render(context.Background(), &buf, "t.gohtml", nil); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		if got := buf.String(); got != strconv.Itoa(want) {
+			t.Fatalf("now.Year = %q, want %d", got, want)
+		}
+		fake.Advance(time.Second)
 	}
 }
 
