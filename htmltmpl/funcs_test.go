@@ -34,8 +34,7 @@ func renderTmpl(t *testing.T, body string, data any) (string, error) {
 	return buf.String(), nil
 }
 
-// TestDefaultFuncs renders one template per default function and compares the output.
-// The now function has its own test, TestNowHelperDeterministic.
+// TestDefaultFuncs leaves out now, because TestNowHelperDeterministic needs a clock it can step.
 func TestDefaultFuncs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

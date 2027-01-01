@@ -300,18 +300,17 @@ func TestHotReload(t *testing.T) {
 	})
 }
 
-// TestNowHelperDeterministic steps the injected clock over a year change: the now
-// function must follow that clock, whatever the real date is.
+// TestNowHelperDeterministic starts before the Unix epoch so that a now function on the real clock always fails.
 func TestNowHelperDeterministic(t *testing.T) {
 	t.Parallel()
 	files := fstest.MapFS{"t.gohtml": {Data: []byte(`{{ now.Year }}`)}}
-	year := clock.NewFake().Now().Year()
-	fake := clockwork.NewFakeClockAt(time.Date(year, time.December, 31, 23, 59, 59, 0, time.UTC))
+	start := time.Unix(-1, 0).UTC()
+	fake := clockwork.NewFakeClockAt(start)
 	r, err := htmltmpl.New(htmltmpl.Options{}, testLogger(), fake, files, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	for _, want := range []int{year, year + 1} {
+	for _, want := range []int{start.Year(), start.Year() + 1} {
 		var buf bytes.Buffer
 		if err = r.Render(context.Background(), &buf, "t.gohtml", nil); err != nil {
 			t.Fatalf("Render: %v", err)
