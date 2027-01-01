@@ -34,6 +34,7 @@ func renderTmpl(t *testing.T, body string, data any) (string, error) {
 	return buf.String(), nil
 }
 
+// TestDefaultFuncs leaves out now, because TestNowHelperDeterministic needs a clock it can step.
 func TestDefaultFuncs(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -55,7 +56,6 @@ func TestDefaultFuncs(t *testing.T) {
 		{"join anys", `{{ join "-" .V }}`, map[string]any{"V": []any{1, 2}}, "1-2"},
 		{"dict into template", `{{ index (dict "k" "v") "k" }}`, nil, "v"},
 		{"nl2br", `{{ nl2br .V }}`, map[string]any{"V": "a\nb"}, "a<br>b"},
-		{"now year", `{{ now.Year }}`, nil, "2026"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
