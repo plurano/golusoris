@@ -1,7 +1,7 @@
-github.com/chromedp/cdproto v0.162.6 h1:agVqogZWik8LoD5Ui3SR60CsJyWx5EWzdzGvdqIaisc=
-github.com/chromedp/cdproto v0.162.6/go.mod h1:h68JaIuFr9o3yiayxEYhBdvaxgYO3shDrPSYhNlyfu0=
-github.com/chromedp/chromedp v0.24.8 h1:4G5nbRfAwyd77xBn9W0xstMOBUlWjzeE6q6APQDmKjg=
-github.com/chromedp/chromedp v0.24.8/go.mod h1:hbK42YeL5ZGITwaX49ro9A1DEWaE3wIPkcHvkKv9Kfo=
+github.com/chromedp/cdproto v0.162.8 h1:1kRbS20nKySNq0oeu/IG3p5sxHHg1d9NBorMNY8hZgQ=
+github.com/chromedp/cdproto v0.162.8/go.mod h1:h68JaIuFr9o3yiayxEYhBdvaxgYO3shDrPSYhNlyfu0=
+github.com/chromedp/chromedp v0.25.0 h1:NuxZ5T0Co6BzhZSOTK/rRT4lS7Pq/NY2SHqTP7KD2EI=
+github.com/chromedp/chromedp v0.25.0/go.mod h1:srrfn1jl/7w5WCu11lFXYY7sVWEiT/DDHZwxH1mkIQw=
 github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJv2v7Vk=
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 h1:UADEEmDKgfXbtnGJZ97beY5XLo9ZechG1nlU4KnRrkE=
