@@ -67,15 +67,7 @@ jobs:
 
       # cosign goes first: goreleaser-action verifies its checksums signature
       # with the cosign it finds on PATH.
-      - name: Install pinned cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: v${{ env.COSIGN_VERSION }}
-
-      - name: Install pinned Syft
-        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          syft-version: v${{ env.SYFT_VERSION }}
+      - uses: ./.github/actions/setup-image-signing
 
       - name: Install pinned GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -88,8 +80,6 @@ jobs:
         run: |
           set -euo pipefail
           for tool in cosign syft goreleaser gh; do command -v "$tool"; done
-          cosign_version="$(cosign version)"; grep -Eq "^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\+dirty)?[[:space:]]*$" <<<"$cosign_version"
-          syft_version="$(syft version)"; grep -Eq "Version:[[:space:]]+${SYFT_VERSION//./\\.}([[:space:]]|$)" <<<"$syft_version"
           goreleaser_version="$(goreleaser --version)"; grep -Eq "GitVersion:[[:space:]]+v?${GORELEASER_VERSION//./\\.}([[:space:]]|$)" <<<"$goreleaser_version"
 
       - name: Compose the breaking-change notes header

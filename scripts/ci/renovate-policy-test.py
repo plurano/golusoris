@@ -19,17 +19,24 @@ from collections import Counter
 from collections.abc import Generator
 from pathlib import Path
 
+import composite_expand
 import renovate_vulnerability
 import repo_git
 
 ROOT = Path(__file__).resolve().parents[2]
+BINFMT_PATHS = (
+    ".github/actions/publish-tiny-image/action.yml",
+    ".github/workflows/rebuild-on-base.yml",
+    ".github/workflows/tiny-litert-sidecar-image.yml",
+    ".github/workflows/tiny-trainer-images.yml",
+)
 INPUTS = (
     ".devcontainer/devcontainer.json",
     ".gitea/workflows/ci.yml",
     ".gitea/workflows/publish-github.yml",
     ".gitea/workflows/security-scan.yml",
     ".github/workflows/ci-go.yml",
-    ".github/workflows/rebuild-on-base.yml",
+    *BINFMT_PATHS,
     ".github/testcontainers-images.txt",
     ".github/testcontainers-split-images.txt",
     "container/registry/credentials/ecr/internal/motodev/images.go",
@@ -51,7 +58,7 @@ PRIVATE_JOB_WORKFLOWS = (
 )
 
 EXPECTED = {
-    (".github/workflows/rebuild-on-base.yml", "tonistiigi/binfmt", "docker"),
+    *((path, "tonistiigi/binfmt", "docker") for path in BINFMT_PATHS),
     (".github/workflows/rebuild-on-base.yml", "docker/buildx", "github-releases"),
     (".github/workflows/rebuild-on-base.yml", "sigstore/cosign", "github-releases"),
     (".github/workflows/rebuild-on-base.yml", "anchore/syft", "github-releases"),
@@ -1404,6 +1411,22 @@ def test_pin_inventory(found: list[dict[str, str]]) -> bool:
     return True
 
 
+def test_binfmt_manager(config: dict, contents: dict[str, str]) -> bool:
+    """Keep tag and digest together under the same manager in every build."""
+    managers = [m for m in config["customManagers"] if m.get("depNameTemplate") == "tonistiigi/binfmt"]
+    if len(managers) != 1:
+        return False
+    sources = {path: contents[path] for path in BINFMT_PATHS}
+    manager = {"customManagers": managers}
+    pins = extract(manager, sources)
+    if Counter(pin["path"] for pin in pins if pin["current_digest"]) != Counter(BINFMT_PATHS):
+        print("binfmt manager must capture one digest per build", file=sys.stderr)
+        return False
+    action = BINFMT_PATHS[0]
+    broken = {action: sources[action].replace("@sha256:", "@missing:")}
+    return not extract(manager, broken)
+
+
 def test_digest_inventory(found: list[dict[str, str]]) -> bool:
     """Require every digest-coupled dependency and no undeclared additions."""
     digest_names = {item["dep_name"] for item in found if item["current_digest"]}
@@ -2034,7 +2057,7 @@ def find_syft_literal_inputs(workflows: dict[str, str]) -> list[str]:
 def test_syft_workflow_pins(config: dict[str, object]) -> bool:
     """Every workflow download-syft step must read the pinned environment variable."""
     workflows = {
-        path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8")
+        path.relative_to(ROOT).as_posix(): composite_expand.expand_workflow(path)
         for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))
     }
     if not any(SYFT_USE in content for content in workflows.values()):
@@ -2065,6 +2088,7 @@ def main() -> int:
     checks = (
         test_pin_inventory(found),
         test_digest_inventory(found),
+        test_binfmt_manager(config, contents),
         test_semgrep_rule_review(config),
         test_llvm_mingw_pair(config, found, contents),
         test_image_authorities_match(found),

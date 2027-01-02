@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+import composite_expand
 import go_helper
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -146,6 +147,11 @@ ALLOWED_LINES: dict[tuple[str, str, str], str] = {
         "goreleaser",
         "username: ${{ github.actor }}",
     ): "GHCR docker/login-action username.",
+    (
+        ".github/actions/publish-tiny-image/action.yml",
+        "<top>",
+        "username: ${{ github.actor }}",
+    ): "GHCR login in the shared publish step, checked again under each caller.",
     (
         ".github/workflows/tiny-litert-sidecar-image.yml",
         "publish",
@@ -839,6 +845,14 @@ def _parsed_line_scope(
     if action_input is None:
         return True
     shape, action_prefix = action_input
+    if key[0] == ".github/actions/publish-tiny-image/action.yml":
+        return (
+            len(path) == 5
+            and path[:2] == ["runs", "steps"]
+            and re.fullmatch(r"#[0-9]+", path[2]) is not None
+            and path[3:] == ["with", "username"]
+            and step_uses.get(tuple(path[:3]), "").startswith(action_prefix)
+        )
     if (
         len(path) != 6
         or (path[0], path[2], path[4], path[5]) != shape
@@ -1075,6 +1089,13 @@ def scan_with_hits(
             findings.append(item.error)
             continue
         findings.extend(_check_text(item.name, item.text, hits, local_ctx))
+        if item.name.startswith(".github/workflows/") and "./.github/actions/publish-tiny-image" in item.text:
+            try:
+                expanded = composite_expand.expand_workflow(root / item.name, root)
+            except (OSError, ValueError) as exc:
+                findings.append(f"{item.name}: composite expansion failed: {exc}")
+                continue
+            findings.extend(_check_text(item.name, expanded, hits, local_ctx))
     return findings, hits.allowed_ifs, hits.allowed_lines
 
 

@@ -25,7 +25,10 @@ class WorkflowActorPolicyScanTest(unittest.TestCase):
             )
 
     def test_all_allowances_are_hit_by_repository_scan(self) -> None:
-        self.assertEqual(len(policy.ALLOWED_LINES), 21)
+        """The repository scan must use every allowance, so a stale entry fails."""
+        action = (".github/actions/publish-tiny-image/action.yml", "<top>", "username: ${{ github.actor }}")
+        self.assertIn(action, policy.ALLOWED_LINES)
+        self.assertEqual(len(policy.ALLOWED_LINES.keys() - {action}), 21)
         for (path, job, line_text), reason in list(policy.ALLOWED_LINES.items())[
             : policy.MAX_WORKFLOW_LINES
         ]:
@@ -34,6 +37,20 @@ class WorkflowActorPolicyScanTest(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual(hit_ifs, set(policy.ALLOWED))
         self.assertEqual(hit_lines, set(policy.ALLOWED_LINES))
+
+    def test_publish_username_requires_login(self) -> None:
+        """The publish action must restrict the actor to the login username."""
+        name = ".github/actions/publish-tiny-image/action.yml"
+        text = (policy.REPO_ROOT / name).read_text(encoding="utf-8")
+        changed = text.replace("docker/login-action@", "actions/checkout@")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            policy.write_fixture(root, name, changed)
+            policy.write_fixture(
+                root, ".github/actions/setup-image-signing/action.yml",
+                "runs:\n  using: composite\n  steps: []\n",
+            )
+            self.assertTrue(any("disallowed parsed scalar" in row for row in policy.scan(root)))
 
     def test_scan_with_hits_omits_unhit_allowances(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

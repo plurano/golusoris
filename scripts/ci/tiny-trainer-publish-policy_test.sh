@@ -80,10 +80,9 @@ expected_image_settings() {
 	EOF
 }
 
-# The library compares this text whole, so it keeps the order of the workflow: mirror first, then pins.
+# Trainers use the mirror directly after checkout.
 expected_image_setup() {
-	expected_mirror || return 1
-	expected_pins
+	expected_mirror
 }
 
 publish_fixture tiny-trainer-images.yml tiny-trainers- \

@@ -57,6 +57,22 @@ class DockerMirrorOrderTest(TestCase):
             _, findings = policy.check_root(Path(root))
         return code, [finding.rule for finding in findings], out.getvalue()
 
+    def test_publish_without_mirror_fails(self) -> None:
+        """A composite must not hide a Docker Hub pull from the job check."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / ".github/workflows/fixture.yml"
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                workflow(CHECKOUT, "      - uses: ./.github/actions/publish-tiny-image\n"),
+                encoding="utf-8",
+            )
+            action = root / ".github/actions/publish-tiny-image/action.yml"
+            action.parent.mkdir(parents=True)
+            action.write_text("runs:\n  using: composite\n  steps:\n" + QEMU[2:], encoding="utf-8")
+            _, findings = policy.check_root(root)
+            self.assertEqual([item.rule for item in findings], ["pull-before-mirror"])
+
     def test_r1_qemu_before_mirror_fails(self) -> None:
         """Planted case: QEMU pulls binfmt from Docker Hub before the mirror is configured."""
         code, rules, out = self.check(workflow(CHECKOUT, QEMU, MIRROR))

@@ -1,0 +1,332 @@
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+name: Publish a tiny image
+description: Validate an immutable tiny image candidate before tagging and attesting it
+
+inputs:
+  version:
+    description: Requested immutable vX.Y.Z version
+    required: false
+    default: ''
+  tag-prefix:
+    description: Release tag prefix including the trailing hyphen
+    required: true
+  error-prefix:
+    description: Runner temporary error file prefix
+    required: true
+  context:
+    description: Repository folder to audit and build
+    required: true
+  build-contexts:
+    description: Additional named Docker build contexts
+    required: false
+    default: ''
+  trainer:
+    description: Trainer name for smoke tests and SBOM generation
+    required: false
+    default: ''
+  sidecar-skip-build:
+    description: Skip rebuilding the exact sidecar smoke candidate
+    required: false
+    default: ''
+  smoke-script:
+    description: Allow-listed repository script to smoke the pulled candidate
+    required: true
+  sbom-path:
+    description: Generated SPDX SBOM path
+    required: true
+  token:
+    description: GitHub token with package write permission
+    required: true
+  workflow-file:
+    description: Caller workflow filename for verification
+    required: true
+
+outputs:
+  version:
+    description: Validated immutable image version
+    value: ${{ steps.version.outputs.value }}
+  digest:
+    description: Verified published image digest
+    value: ${{ steps.image.outputs.digest }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compute image repository
+      shell: bash
+      run: |
+        set -euo pipefail
+        image_repo="$IMAGE_REGISTRY/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE_NAME"
+        echo "IMAGE_REPO=$image_repo" >> "$GITHUB_ENV"
+
+    - name: Read release tool pins
+      shell: bash
+      run: bash scripts/ci/export-release-tool-pins.sh
+
+    - name: Resolve and validate immutable version
+      id: version
+      shell: bash
+      env:
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        DISPATCH_VERSION: ${{ inputs.version }}
+        EVENT_NAME: ${{ github.event_name }}
+        FULL_REF: ${{ github.ref }}
+        REF_NAME: ${{ github.ref_name }}
+        REF_TYPE: ${{ github.ref_type }}
+        SOURCE_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        if [[ "$EVENT_NAME" == push ]]; then
+          version=${REF_NAME#"$TAG_PREFIX"}
+        else
+          version=$DISPATCH_VERSION
+        fi
+        if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          printf 'version must match vX.Y.Z, got %q\n' "$version" >&2
+          exit 1
+        fi
+        expected_tag="$TAG_PREFIX$version"
+        if [[ "$REF_TYPE" != tag || "$REF_NAME" != "$expected_tag" || \
+          "$FULL_REF" != "refs/tags/$expected_tag" ]]; then
+          printf 'publication requires exact tag refs/tags/%s, got %q\n' \
+            "$expected_tag" "$FULL_REF" >&2
+          exit 1
+        fi
+        checked_out_sha=$(git rev-parse HEAD)
+        if [[ "$checked_out_sha" != "$SOURCE_SHA" ]]; then
+          printf 'checked-out SHA %s differs from event SHA %s\n' \
+            "$checked_out_sha" "$SOURCE_SHA" >&2
+          exit 1
+        fi
+        echo "value=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+      with:
+        image: docker.io/tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      with:
+        version: v${{ env.BUILDX_VERSION }}
+
+    - name: Log in to GHCR
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+
+    - uses: ./.github/actions/setup-image-signing
+
+    - name: Resolve trusted resumable immutable tag
+      id: existing
+      shell: bash
+      env:
+        ERROR_PREFIX: ${{ inputs.error-prefix }}
+        IMAGE: ${{ env.IMAGE_REPO }}
+        VERSION: ${{ steps.version.outputs.value }}
+      run: |
+        set -euo pipefail
+        error_file="$RUNNER_TEMP/$ERROR_PREFIX-inspect-error"
+        if digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" \
+          --format '{{json .Manifest.Digest}}' 2>"$error_file" | tr -d '"'); then
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            printf 'registry returned invalid digest: %q\n' "$digest" >&2
+            exit 1
+          fi
+          docker buildx imagetools inspect "$IMAGE@$digest" --raw | \
+            python3 -B scripts/ci/tiny-trainer-manifest-identity.py "$digest" --index
+          echo 'exists=true' >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        elif grep -Eqi '404 Not Found|manifest unknown|not found' "$error_file"; then
+          echo 'exists=false' >> "$GITHUB_OUTPUT"
+        else
+          cat "$error_file" >&2
+          exit 1
+        fi
+
+    # A pushed tag is immutable, so only a new image needs a clean audit.
+    - name: Audit hash-locked dependencies before publishing
+      if: steps.existing.outputs.exists != 'true'
+      shell: bash
+      env:
+        AUDIT_FOLDER: ${{ inputs.context }}
+      run: |
+        set -euo pipefail
+        case "$AUDIT_FOLDER" in
+          ai/tiny/serve/tflite/sidecar|ai/tiny/trainers/gemma|ai/tiny/trainers/litert) ;;
+          *) printf 'unsupported audit folder: %q\n' "$AUDIT_FOLDER" >&2; exit 1 ;;
+        esac
+        bash scripts/ci/tiny-trainer-locks.sh --audit "$AUDIT_FOLDER"
+
+    - name: Build and push multi-arch candidate by digest
+      id: push
+      if: steps.existing.outputs.exists != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+      with:
+        context: ${{ inputs.context }}
+        file: ${{ inputs.context }}/Dockerfile
+        build-contexts: ${{ inputs.build-contexts }}
+        build-args: |
+          VCS_REF=${{ github.sha }}
+        platforms: linux/amd64,linux/arm64
+        outputs: type=image,name=${{ env.IMAGE_REPO }},push-by-digest=true,name-canonical=true,push=true
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.revision=${{ github.sha }}
+          org.opencontainers.image.version=${{ steps.version.outputs.value }}
+
+    - name: Select candidate digest
+      id: candidate
+      shell: bash
+      env:
+        EXISTING_DIGEST: ${{ steps.existing.outputs.digest }}
+        IMAGE: ${{ env.IMAGE_REPO }}
+        PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+      run: |
+        set -euo pipefail
+        candidate=${EXISTING_DIGEST:-$PUSHED_DIGEST}
+        if [[ ! "$candidate" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+          printf 'publish path did not produce one expected digest: %q\n' \
+            "$candidate" >&2
+          exit 1
+        fi
+        docker buildx imagetools inspect "$IMAGE@$candidate" --raw | \
+          python3 -B scripts/ci/tiny-trainer-manifest-identity.py "$candidate" --index
+        echo "digest=$candidate" >> "$GITHUB_OUTPUT"
+
+    - name: Smoke exact publish candidate
+      shell: bash
+      env:
+        DIGEST: ${{ steps.candidate.outputs.digest }}
+        IMAGE: ${{ env.IMAGE_REPO }}
+        SIDECAR_SKIP_BUILD: ${{ inputs.sidecar-skip-build }}
+        TRAINER: ${{ inputs.trainer }}
+        SMOKE_SCRIPT: ${{ inputs.smoke-script }}
+      run: |
+        set -euo pipefail
+        digest="$DIGEST"
+        docker pull --platform linux/amd64 "$IMAGE@$digest"
+        case "$SMOKE_SCRIPT" in
+          scripts/ci/tiny-litert-sidecar-smoke.sh|scripts/ci/tiny-trainer-smoke.sh) ;;
+          *) printf 'unsupported smoke script: %q\n' "$SMOKE_SCRIPT" >&2; exit 1 ;;
+        esac
+        TMPDIR="$RUNNER_TEMP" bash "$SMOKE_SCRIPT" ${TRAINER:+"$TRAINER"} "$IMAGE@$digest"
+
+    - name: Verify release identity of every platform
+      shell: bash
+      env:
+        DIGEST: ${{ steps.candidate.outputs.digest }}
+        IMAGE: ${{ env.IMAGE_REPO }}
+        SOURCE_SHA: ${{ github.sha }}
+        SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        VERSION: ${{ steps.version.outputs.value }}
+      run: |
+        set -euo pipefail
+        digest="$DIGEST"
+        for platform in linux/amd64 linux/arm64; do
+          docker buildx imagetools inspect "$IMAGE@$digest" \
+            --format "{{json (index .Image \"$platform\")}}" | \
+            python3 -B scripts/ci/tiny-trainer-manifest-identity.py \
+            --config "$platform" "$SOURCE_URL" "$SOURCE_SHA" "$VERSION"
+        done
+
+    - name: Tag verified candidate
+      if: steps.existing.outputs.exists != 'true'
+      shell: bash
+      env:
+        ERROR_PREFIX: ${{ inputs.error-prefix }}
+        DIGEST: ${{ steps.candidate.outputs.digest }}
+        IMAGE: ${{ env.IMAGE_REPO }}
+        VERSION: ${{ steps.version.outputs.value }}
+      run: |
+        set -euo pipefail
+        digest="$DIGEST"
+        error_file="$RUNNER_TEMP/$ERROR_PREFIX-tag-check-error"
+        if docker buildx imagetools inspect "$IMAGE:$VERSION" \
+          --format '{{json .Manifest.Digest}}' 2>"$error_file"; then
+          printf 'tag appeared concurrently: %s:%s\n' "$IMAGE" "$VERSION" >&2
+          exit 1
+        elif ! grep -Eqi '404 Not Found|manifest unknown|not found' "$error_file"; then
+          cat "$error_file" >&2
+          exit 1
+        fi
+        docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$digest"
+
+    - name: Verify immutable published image
+      id: image
+      shell: bash
+      env:
+        CANDIDATE_DIGEST: ${{ steps.candidate.outputs.digest }}
+        IMAGE: ${{ env.IMAGE_REPO }}
+        VERSION: ${{ steps.version.outputs.value }}
+      run: |
+        set -euo pipefail
+        expected_digest="$CANDIDATE_DIGEST"
+        if [[ ! "$expected_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+          printf 'publish path did not produce one expected digest: %q\n' \
+            "$expected_digest" >&2
+          exit 1
+        fi
+        digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
+        if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+          printf 'registry returned invalid digest: %q\n' "$digest" >&2
+          exit 1
+        fi
+        if [[ "$digest" != "$expected_digest" ]]; then
+          printf 'published digest differs from tested push: %s != %s\n' \
+            "$digest" "$expected_digest" >&2
+          exit 1
+        fi
+        docker buildx imagetools inspect "$IMAGE@$digest" --raw | \
+          python3 -B scripts/ci/tiny-trainer-manifest-identity.py "$digest" --index
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+    - name: Sign image digest
+      shell: bash
+      env:
+        IMAGE: ${{ env.IMAGE_REPO }}@${{ steps.image.outputs.digest }}
+      run: cosign sign --yes "$IMAGE"
+
+    - name: Attest build provenance
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+      with:
+        subject-name: ${{ env.IMAGE_REPO }}
+        subject-digest: ${{ steps.image.outputs.digest }}
+        push-to-registry: true
+
+    - name: Generate SPDX SBOM
+      shell: bash
+      env:
+        SBOM_PATH: ${{ inputs.sbom-path }}
+        IMAGE: ${{ env.IMAGE_REPO }}@${{ steps.image.outputs.digest }}
+      run: |
+        set -euo pipefail
+        syft packages "$IMAGE" -o spdx-json > "$SBOM_PATH"
+
+    - name: Attest SBOM
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      with:
+        subject-name: ${{ env.IMAGE_REPO }}
+        subject-digest: ${{ steps.image.outputs.digest }}
+        sbom-path: ${{ inputs.sbom-path }}
+        push-to-registry: true
+
+    - name: Verify published supply-chain identity
+      shell: bash
+      env:
+        WORKFLOW_FILE: ${{ inputs.workflow-file }}
+        TAG_PREFIX: ${{ inputs.tag-prefix }}
+        GH_TOKEN: ${{ inputs.token }}
+        IMAGE: ${{ env.IMAGE_REPO }}@${{ steps.image.outputs.digest }}
+        SOURCE_REF: ${{ github.ref }}
+        SOURCE_REPOSITORY: ${{ github.repository }}
+        SOURCE_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        bash scripts/ci/tiny-trainer-verify-image.sh \
+          "$IMAGE" "$SOURCE_REPOSITORY" "$SOURCE_SHA" "$SOURCE_REF" \
+          "$WORKFLOW_FILE" "$TAG_PREFIX"

@@ -53,9 +53,8 @@ expected_image_settings() {
 	printf '%s\n' '    env:' '      IMAGE_NAME: tiny-litert-sidecar'
 }
 
-# Only the sidecar has Go and uv steps between the pins and the mirror.
+# Only the sidecar has Go and uv steps before the mirror.
 expected_image_setup() {
-	expected_pins || return 1
 	printf '%s\n' '      - uses: ./.github/actions/setup-go' \
 		'      - name: Install uv' '        uses: astral-sh/setup-uv'
 	expected_mirror

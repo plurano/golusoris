@@ -142,7 +142,7 @@ class PullTestImagesTest(TestCase):
             for name in (".devcontainer", ".gitea", "container", "internal", "scripts", "template", "tools", "core", "ai", "go.mod", "renovate.json"):
                 (fixture / name).symlink_to(ROOT / name)
             (fixture / ".github").mkdir()
-            for name in ("workflows", "testcontainers-images.txt"):
+            for name in ("actions", "workflows", "testcontainers-images.txt"):
                 (fixture / ".github" / name).symlink_to(ROOT / ".github" / name)
             manifest_path = ".github/testcontainers-split-images.txt"
             content = (ROOT / manifest_path).read_text()

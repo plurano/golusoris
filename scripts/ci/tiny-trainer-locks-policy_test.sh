@@ -749,7 +749,17 @@ audit_run=$'        shell: bash\n        run: bash scripts/ci/tiny-trainer-locks
 contracts_if=$'        if: github.event_name != \'push\' && !inputs.publish\n'
 publish_if=$'        if: steps.existing.outputs.exists != \'true\'\n'
 contracts_audit_head=$'      - name: Audit hash-locked dependencies\n'"$contracts_if$audit_run"
-publish_audit_head=$'      - name: Audit hash-locked dependencies before publishing\n'"$publish_if$audit_run"
+publish_audit_head=$'      - name: Audit hash-locked dependencies before publishing\n'"$publish_if"$'        shell: bash\n        env:\n          AUDIT_FOLDER: '
+publish_audit_run="$(cat <<-'EOF'
+	        run: |
+	          set -euo pipefail
+	          case "$AUDIT_FOLDER" in
+	            ai/tiny/serve/tflite/sidecar|ai/tiny/trainers/gemma|ai/tiny/trainers/litert) ;;
+	            *) printf 'unsupported audit folder: %q\n' "$AUDIT_FOLDER" >&2; exit 1 ;;
+	          esac
+	          bash scripts/ci/tiny-trainer-locks.sh --audit "$AUDIT_FOLDER"
+	EOF
+)"
 publish_build=$'      - name: Build and push multi-arch candidate by digest\n'
 
 # Matching the whole step leaves no room for another condition, another scope or an ignored failure.
@@ -793,15 +803,16 @@ EOF
 }
 
 for name in tiny-litert-sidecar-image tiny-trainer-images; do
-	workflow="$repo_root/.github/workflows/$name.yml"
+	workflow="$suite_root/$name.yml"
+	python3 -B "$repo_root/scripts/ci/composite_expand.py" "$repo_root/.github/workflows/$name.yml" >"$workflow"
 	# shellcheck disable=SC2016 # The workflow expression stays literal.
-	contracts_scope='' publish_scope=' "ai/tiny/trainers/${{ matrix.trainer }}"'
+	contracts_scope='' publish_scope='ai/tiny/trainers/${{ matrix.trainer }}'
 	if [[ "$name" == tiny-litert-sidecar-image ]]; then
 		contracts_scope=" ${sidecar_lock%/requirements.lock}"
-		publish_scope="$contracts_scope"
+		publish_scope="${contracts_scope# }"
 	fi
 	contracts_audit="$contracts_audit_head$contracts_scope"$'\n\n'
-	publish_audit="$publish_audit_head$publish_scope"$'\n\n'
+	publish_audit="$publish_audit_head$publish_scope"$'\n'"$publish_audit_run"$'\n\n'
 	refusal="$(check_workflow_audits "$workflow")"
 	if [[ -n "$refusal" ]]; then
 		printf '%s: %s\n' "$workflow" "$refusal" >&2
@@ -815,7 +826,7 @@ for name in tiny-litert-sidecar-image tiny-trainer-images; do
 	assert_workflow_refused "$workflow" "$publish_audit" \
 		"$publish_audit"$'      # A comment.\n        continue-on-error: true\n' "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit" "${publish_audit/"$publish_if"/}" "$refusal"
-	assert_workflow_refused "$workflow" "$publish_audit" "$publish_audit_head"$' ai/tiny/other\n\n' "$refusal"
+	assert_workflow_refused "$workflow" "$publish_audit" "${publish_audit/"$publish_scope"/ai\/tiny\/other}" "$refusal"
 	assert_workflow_refused "$workflow" "$publish_audit" \
 		$'      - uses: docker/build-push-action@v0\n\n'"$publish_audit" 'publish must not push before the audit'
 	step="${contracts_audit%$'\n'}"
