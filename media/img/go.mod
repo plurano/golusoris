@@ -4,7 +4,7 @@ module github.com/golusoris/golusoris/media/img
 go 1.27.5
 
 require (
-	github.com/davidbyttow/govips/v2 v2.20.0
+	github.com/davidbyttow/govips/v2 v2.21.0
 	github.com/golusoris/golusoris/core v0.12.1
 	github.com/jonboulle/clockwork v0.5.0
 	go.uber.org/fx v1.24.0

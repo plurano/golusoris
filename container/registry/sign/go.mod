@@ -5,7 +5,7 @@ go 1.27.5
 
 require (
 	github.com/cyberphone/json-canonicalization v0.0.0-20261011152517-32a48195b9b2
-	github.com/digitorus/timestamp v0.0.0-20260914073129-b4b58b92aa51
+	github.com/digitorus/timestamp v0.0.0-20261228112630-e02b325e7186
 	github.com/go-openapi/runtime v0.36.0
 	github.com/golusoris/golusoris/container/registry v0.0.0-20261029154245-7aa9db9cdd8c
 	github.com/golusoris/golusoris/core v0.12.1
@@ -27,7 +27,7 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
-	github.com/digitorus/pkcs7 v0.0.0-20260914070511-d678ea5ea03f // indirect
+	github.com/digitorus/pkcs7 v0.0.0-20261228112323-89cf63bcfe98 // indirect
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
