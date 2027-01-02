@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.15.0](https://github.com/plurano/golusoris/compare/core/v0.14.2...core/v0.15.0) (2027-01-02)
+
+
+### Features
+
+* **core/capabilities:** add wraps list for retained libraries ([#1826](https://github.com/plurano/golusoris/issues/1826)) ([9b3f865](https://github.com/plurano/golusoris/commit/9b3f865d616919d064e26d48b6ea3b65d4112e8f))
+* **core:** describe builder modules in the capability index ([#1793](https://github.com/plurano/golusoris/issues/1793)) ([306e0a3](https://github.com/plurano/golusoris/commit/306e0a37dec825ec2cd1c2af1f29ae408b6403d0))
+
 ## [0.14.2](https://github.com/plurano/golusoris/compare/core/v0.14.1...core/v0.14.2) (2026-12-29)
 
 
