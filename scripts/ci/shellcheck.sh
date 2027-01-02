@@ -126,6 +126,13 @@ verify_shellcheck() {
 	fi
 }
 
+# --list prints one path per line, so a script or workflow name must fit on one.
+refuse_newline() {
+	[[ "$1" == *$'\n'* ]] || return 0
+	printf 'ShellCheck path contains newline: %s\n' "$1" >&2
+	return 1
+}
+
 # collect_path_mode_files categorises supplied path arguments into shell scripts and workflows.
 collect_path_mode_files() {
 	local root="$1"
@@ -137,19 +144,17 @@ collect_path_mode_files() {
 		if (( path_idx > max_shell_files )); then
 			break
 		fi
-		if [[ "$path" == *$'\n'* ]]; then
-			printf 'ShellCheck path contains newline: %s\n' "$path" >&2
-			return 1
-		fi
 		case "$path" in
 			.github/workflows/* | .gitea/workflows/*)
 				if [[ -f "$root/$path" && ! -L "$root/$path" ]]; then
+					refuse_newline "$path" || return 1
 					workflow_files+=("$path")
 				fi
 				;;
 			*)
 				[[ -f "$root/$path" || -L "$root/$path" ]] || continue
 				is_shell_file "$root" "$path" || continue
+				refuse_newline "$path" || return 1
 				if [[ -L "$root/$path" ]]; then
 					printf 'ShellCheck refuses symlink input: %s\n' "$path" >&2
 					return 1

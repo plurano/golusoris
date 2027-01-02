@@ -707,8 +707,8 @@ class ShellFlakePolicyPushedTest(unittest.TestCase):
         section = "\n".join(block)
         self.assertIn("    shell-flake-policy:", section)
         expected = (
-            "      run: sh .config/lefthook/python.sh -B scripts/ci/shell_flake_policy.py "
-            "--pre-push"
+            "      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/shell_flake_policy.py "
+            "--pre-push'"
         )
         self.assertIn(expected, section)
         job_lines = block[block.index("    shell-flake-policy:") + 1 :]

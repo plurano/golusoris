@@ -460,7 +460,9 @@ class DocstringCoveragePolicyTest(unittest.TestCase):
         block = hook.split("pre-push:")[1].split("\n\n", 1)[0]
         stanza = (
             "    docstring-coverage:\n"
-            "      run: sh .config/lefthook/python.sh -B scripts/ci/docstring_coverage_policy.py --pre-push\n"
+            "      files: echo lefthook.yml\n"
+            "      run: ': {files}; sh .config/lefthook/python.sh -B "
+            "scripts/ci/docstring_coverage_policy.py --pre-push'\n"
             "      use_stdin: true"
         )
         self.assertIn(stanza, block)

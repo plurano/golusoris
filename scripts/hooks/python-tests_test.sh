@@ -100,6 +100,8 @@ mutations = {
     "bypass": ('env -u CI_SCOPE_BASE bash "$root/scripts/ci/python-tests.sh" --root "$root" ${suites[@]+"${suites[@]}"} || return $?', 'true'),
     "scope": ('env -u CI_SCOPE_BASE bash "$root/scripts/ci/python-tests.sh"', 'bash "$root/scripts/ci/python-tests.sh"'),
     "suites": ('${suites[@]+"${suites[@]}"} || return $?', '|| return $?'),
+    "deleted": ('if [[ -f "$root/$path" ]]; then suites+=(--suite "$path"); fi', 'suites+=(--suite "$path")'),
+    "leftover": ('if ! git -C "$root" cat-file -e "HEAD:$path" 2>/dev/null && ', 'if false && '),
     "dirty": ('if ! git -C "$root" diff --quiet HEAD -- "$path"; then', 'if ! true; then'),
 }
 for name, (marker, replacement) in mutations.items():
@@ -142,6 +144,57 @@ assert_replay_contract() {
 	rm "$root/runner.pass" "$root/replay.fail" "$root/replay.called"
 }
 
+# A file the push deletes but the worktree keeps would still run, so it stops the push.
+assert_leftover_refused() {
+	local hook="$1" root="$2" path="$3" output rc=0
+	rm -f "$root/runner.called"
+	output="$(bash "$hook" --pushed "$path" 2>&1)" || rc=$?
+	if [[ "$rc" != 1 || "$output" != *"python-tests: $path is deleted in the pushed commit but still in the worktree"* || -e "$root/runner.called" ]]; then
+		printf 'leftover Python file was not refused (rc %s): %s\n' "$rc" "$output" >&2
+		return 1
+	fi
+}
+
+# Suite, helper and dangling symlink, each untracked at a path HEAD no longer has.
+assert_leftover_cases() {
+	local root="$1" path
+	mkdir -p "$root/.config/lefthook/scripts"
+	for path in .config/lefthook/scripts/test_added.py scripts/ci/gone_helper.py; do
+		printf '# untracked\n' >"$root/$path"
+		assert_leftover_refused "$root/scripts/hooks/python-tests.sh" "$root" "$path"
+		expect_failure_matching 'leftover Python file was not refused' \
+			assert_leftover_refused "$root/scripts/hooks/leftover.sh" "$root" "$path"
+		rm "$root/$path"
+	done
+	ln -s absent "$root/scripts/ci/gone_helper.py"
+	assert_leftover_refused "$root/scripts/hooks/python-tests.sh" "$root" scripts/ci/gone_helper.py
+	rm "$root/scripts/ci/gone_helper.py"
+}
+
+# Exactly 64 suites run; one more is refused before the runner starts.
+assert_suite_bound() {
+	local root="$1" output i rc=0
+	local -a many=()
+	for ((i = 0; i < 65; i++)); do
+		many+=("scripts/ci/bound_${i}_test.py")
+		printf '# fixture\n' >"$root/${many[i]}"
+	done
+	git -C "$root" add scripts/ci
+	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
+		commit -q -m 'add 65 suites'
+	rm -f "$root/runner.called"
+	touch "$root/runner.pass"
+	output="$(bash "$root/scripts/hooks/python-tests.sh" --pushed ${many[@]+"${many[@]}"} 2>&1)" || rc=$?
+	if [[ "$rc" != 2 || "$output" != *'more than 64 changed suites'* || -e "$root/runner.called" ]]; then
+		printf '65 suites were not refused (rc %s): %s\n' "$rc" "$output" >&2
+		return 1
+	fi
+	unset 'many[64]'
+	bash "$root/scripts/hooks/python-tests.sh" --pushed ${many[@]+"${many[@]}"}
+	rm "$root/runner.called" "$root/runner.pass"
+}
+
+# main checks the hook on failing, passing, deleted and dirty suites, then each mutant.
 main() {
 	local root="$suite_root/repo" output path expected
 	write_fixture "$root"
@@ -165,7 +218,7 @@ main() {
 	output="$(bash "$root/scripts/hooks/python-tests.sh" --pushed)"
 	[[ "$output" == 'python-tests: no Python policy files pushed, skipping' ]]
 	[[ ! -e "$root/runner.called" ]]
-	grep -Fq '      run: bash scripts/hooks/python-tests.sh --pushed {push_files}' "$repo_root/lefthook.yml"
+	grep -Fq "      run: ': {files}; bash scripts/hooks/pushed-files.sh python-tests'" "$repo_root/lefthook.yml"
 	write_mutants "$root"
 	assert_replay_contract "$root"
 	expect_failure_matching 'Python failure swallowed: expected exit 23, got 0' \
@@ -175,6 +228,15 @@ main() {
 	expected="$(printf '%s\n' --root "$root" --suite scripts/ci/new_thing_test.py)"
 	expect_failure_matching 'pushed suite arguments mismatch' \
 		assert_suite_arguments "$root/scripts/hooks/suites.sh" "$root" scripts/ci/new_thing_test.py "$expected"
+	git -C "$root" rm -q .config/lefthook/scripts/test_added.py
+	git -C "$root" -c user.name=policy -c user.email=policy@example.invalid -c commit.gpgsign=false \
+		commit -q -m 'delete a suite'
+	expected="$(printf '%s\n' --root "$root")"
+	assert_suite_arguments "$root/scripts/hooks/python-tests.sh" "$root" .config/lefthook/scripts/test_added.py "$expected"
+	expect_failure_matching 'pushed suite arguments mismatch' \
+		assert_suite_arguments "$root/scripts/hooks/deleted.sh" "$root" .config/lefthook/scripts/test_added.py "$expected"
+	assert_leftover_cases "$root"
+	assert_suite_bound "$root"
 	printf '# dirty\n' >>"$root/scripts/ci/new_thing_test.py"
 	assert_dirty_refused "$root/scripts/hooks/python-tests.sh" "$root"
 	expect_failure_matching 'dirty pushed Python file was not refused' \

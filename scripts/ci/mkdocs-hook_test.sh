@@ -225,7 +225,7 @@ check_lefthook_wiring() {
 		section == "pre-push:" && job == "mkdocs:" && !/^ *#/ { print }
 	' "$1")"
 	# lefthook skips a job when its own push list is empty, unless {files} names a file.
-	[[ "$block" == "      files: git ls-files mkdocs.yml
+	[[ "$block" == "      files: echo lefthook.yml
       run: ': {files}; bash scripts/hooks/mkdocs.sh'
       use_stdin: true" ]]
 }
@@ -236,7 +236,7 @@ if ! check_lefthook_wiring "$repo_root/lefthook.yml"; then
 fi
 wiring_bad="$suite_root/lefthook-bad.yml"
 for edit in '/hooks\/mkdocs.sh/d' "s|: {files}; bash scripts/hooks/mkdocs.sh|bash scripts/hooks/mkdocs.sh|" \
-	's|hooks/mkdocs.sh|hooks/mkdocs.sh {push_files}|' '/files: git ls-files mkdocs.yml/d'; do
+	's|hooks/mkdocs.sh|hooks/mkdocs.sh {push_files}|' '/files: echo lefthook.yml/d'; do
 	sed "$edit" "$repo_root/lefthook.yml" >"$wiring_bad"
 	expect_failure check_lefthook_wiring "$wiring_bad"
 done

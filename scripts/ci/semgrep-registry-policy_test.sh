@@ -338,11 +338,15 @@ test_h1() {
 	(( rc == 1 )) || fail_case H1 "expected exit 1 on failed scan, got $rc"
 }
 
+# A deleted path and an excluded path leave nothing to scan, so Docker is never called.
 test_h2() {
 	local root="$1"
 	reset_fake_docker
 	local out='' rc=0
+	# deleted.py stands untracked at a path the push deletes.
+	printf '# untracked\n' >"$root/deleted.py"
 	out="$(bash "$root/scripts/hooks/semgrep.sh" --pushed deleted.py .config/hiss/testdata/x.go 2>&1)" || rc=$?
+	rm "$root/deleted.py"
 	(( rc == 0 )) || fail_case H2 "expected exit 0, got $rc ($out)"
 	[[ "$out" == *'semgrep: no pushed files to scan, skipping'* ]] || \
 		fail_case H2 "missing skip line in: $out"
@@ -656,7 +660,7 @@ test_s1() {
 	local want_step=$'        shell: bash\n        run: bash scripts/ci/semgrep-registry.sh'
 	[[ "$step_block" == "$want_step" ]] || \
 		fail_case S1 "unexpected Run Semgrep step in security-scan.yml: $step_block"
-	grep -Fq 'run: bash scripts/hooks/semgrep.sh --pushed {push_files}' "$repo_root/lefthook.yml" || \
+	grep -Fq "run: ': {files}; bash scripts/hooks/pushed-files.sh semgrep'" "$repo_root/lefthook.yml" || \
 		fail_case S1 'lefthook.yml missing pre-push semgrep command'
 }
 

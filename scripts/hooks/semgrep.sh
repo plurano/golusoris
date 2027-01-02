@@ -20,6 +20,7 @@ is_excluded_path() {
 	return 1
 }
 
+# select_pushed_files adds each committed, scannable path to selected and refuses one with uncommitted changes.
 select_pushed_files() {
 	local root="$1"
 	shift
@@ -33,6 +34,8 @@ select_pushed_files() {
 		path="${path//\\//}"
 		[[ ! -L "$root/$path" && -f "$root/$path" ]] || continue
 		is_excluded_path "$path" && continue
+		# An untracked file can stand where the push deletes one.
+		git -C "$root" cat-file -e "HEAD:$path" 2>/dev/null || continue
 		if ! git -C "$root" diff --quiet HEAD -- "$path"; then
 			printf 'semgrep: %s has uncommitted changes; commit them before pushing\n' "$path" >&2
 			return 1
