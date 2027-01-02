@@ -39,8 +39,8 @@ PROCESS_PIPE_JOIN_SECONDS = 1.0
 PROCESS_TASKKILL_SECONDS = 5.0
 MAX_PATH_COMPONENTS = 64
 DISCOVERY_TIMEOUT_SECONDS = 60
-DOWNLOAD_ATTEMPTS = 3
-DOWNLOAD_RETRY_SECONDS = 5
+DOWNLOAD_RETRY_DELAYS_SECONDS = (5, 15, 45, 90)
+DOWNLOAD_ATTEMPTS = len(DOWNLOAD_RETRY_DELAYS_SECONDS) + 1
 DOWNLOAD_TIMEOUT_SECONDS = 600
 LIST_TIMEOUT_SECONDS = 300
 PHASE_TIMEOUT_SECONDS = 900
@@ -556,11 +556,12 @@ def _download_with_retries(
             _refuse_repaired_metadata(module, before, cause=error)
             last_error = error
             if attempt < DOWNLOAD_ATTEMPTS:
+                delay = DOWNLOAD_RETRY_DELAYS_SECONDS[attempt - 1]
                 print(
-                    f"    download attempt {attempt}/{DOWNLOAD_ATTEMPTS} failed; retrying in {DOWNLOAD_RETRY_SECONDS}s",
+                    f"    download attempt {attempt}/{DOWNLOAD_ATTEMPTS} failed; retrying in {delay}s",
                     flush=True,
                 )
-                time.sleep(DOWNLOAD_RETRY_SECONDS)
+                time.sleep(delay)
         else:
             _refuse_repaired_metadata(module, before)
             return attempt
