@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golusoris/goenvoy/arr/sonarr"
-	"github.com/golusoris/goenvoy/metadata/anime/anilist"
-	"github.com/golusoris/goenvoy/metadata/tracking/trakt"
-	"github.com/golusoris/goenvoy/metadata/video/tmdb"
+	"github.com/plurano/goenvoy/arr/sonarr"
+	"github.com/plurano/goenvoy/metadata/anime/anilist"
+	"github.com/plurano/goenvoy/metadata/tracking/trakt"
+	"github.com/plurano/goenvoy/metadata/video/tmdb"
 	"go.uber.org/fx"
 
 	"github.com/golusoris/golusoris/cache/memory"

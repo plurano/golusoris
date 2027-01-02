@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golusoris/goenvoy/metadata/video/tmdb"
+	"github.com/plurano/goenvoy/metadata/video/tmdb"
 
 	"github.com/golusoris/golusoris/httpx/client"
 	"github.com/golusoris/golusoris/integrations/goenvoy"
