@@ -457,7 +457,7 @@ class Bash32CompatTest(unittest.TestCase):
         compat_idx = block.index("    bash32-compat:")
         self.assertGreater(compat_idx, flake_idx)
         self.assertIn(
-            "      run: sh .config/lefthook/python.sh -B scripts/ci/bash32_compat.py --hooks",
+            "      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/bash32_compat.py --hooks'",
             block[compat_idx + 1 : compat_idx + 3],
         )
 

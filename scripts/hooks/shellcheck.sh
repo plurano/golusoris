@@ -159,7 +159,10 @@ main() {
 			if (( sel_count > max_paths )); then
 				break
 			fi
-			[[ -n "$item" ]] && selected+=("$item")
+			[[ -n "$item" ]] || continue
+			# An untracked file can stand where the push deletes one.
+			[[ "$mode" != --pushed ]] || git -C "$root" cat-file -e "HEAD:$item" 2>/dev/null || continue
+			selected+=("$item")
 		done <<<"$list_output"
 	fi
 

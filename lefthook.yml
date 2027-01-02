@@ -63,34 +63,52 @@ post-commit:
 
 pre-push:
   parallel: false
+  # Unless {files} names a file, lefthook skips a job when a push only deletes files, or only renames them on a branch pushed before.
   commands:
     build-test:
-      run: bash scripts/hooks/pre-push.sh
+      skip:
+        - run: git diff --quiet origin/main...HEAD
+      files: echo lefthook.yml
+      run: ': {files}; bash scripts/hooks/pre-push.sh'
     security:
-      run: if command -v govulncheck >/dev/null 2>&1; then GO_MODULE_GROUP=primary scripts/ci/go-modules.sh vuln; else echo govulncheck is not installed, skipping >&2; fi
+      skip:
+        - run: git diff --quiet origin/main...HEAD
+      files: echo lefthook.yml
+      run: ': {files}; if command -v govulncheck >/dev/null 2>&1; then GO_MODULE_GROUP=primary scripts/ci/go-modules.sh vuln; else echo govulncheck is not installed, skipping >&2; fi'
     audit:
-      run: sh .config/lefthook/engine.sh audit
+      files: echo lefthook.yml
+      run: ': {files}; sh .config/lefthook/engine.sh audit'
     merge-comments:
-      run: bash scripts/hooks/merge-comments.sh
+      files: echo lefthook.yml
+      run: ': {files}; bash scripts/hooks/merge-comments.sh'
       use_stdin: true
     python-tests:
-      run: bash scripts/hooks/python-tests.sh --pushed {push_files}
+      files: echo lefthook.yml
+      run: ': {files}; bash scripts/hooks/pushed-files.sh python-tests'
+      use_stdin: true
     semgrep:
-      run: bash scripts/hooks/semgrep.sh --pushed {push_files}
+      files: echo lefthook.yml
+      run: ': {files}; bash scripts/hooks/pushed-files.sh semgrep'
+      use_stdin: true
     shellcheck:
-      run: bash scripts/hooks/shellcheck.sh --pushed {push_files}
+      files: echo lefthook.yml
+      run: ': {files}; bash scripts/hooks/pushed-files.sh shellcheck'
+      use_stdin: true
     mkdocs:
-      # Without a resolved {files}, lefthook skips a push that only renames or deletes docs.
-      files: git ls-files mkdocs.yml
+      files: echo lefthook.yml
       run: ': {files}; bash scripts/hooks/mkdocs.sh'
       use_stdin: true
     docstring-coverage:
-      run: sh .config/lefthook/python.sh -B scripts/ci/docstring_coverage_policy.py --pre-push
+      files: echo lefthook.yml
+      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/docstring_coverage_policy.py --pre-push'
       use_stdin: true
     shell-flake-policy:
-      run: sh .config/lefthook/python.sh -B scripts/ci/shell_flake_policy.py --pre-push
+      files: echo lefthook.yml
+      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/shell_flake_policy.py --pre-push'
       use_stdin: true
     bash32-compat:
-      run: sh .config/lefthook/python.sh -B scripts/ci/bash32_compat.py --hooks
+      files: echo lefthook.yml
+      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/bash32_compat.py --hooks'
     comment-proof-policy:
-      run: sh .config/lefthook/python.sh -B scripts/ci/comment_proof_policy.py
+      files: echo lefthook.yml
+      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/comment_proof_policy.py'

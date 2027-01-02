@@ -283,6 +283,27 @@ git -C "$pushed_div_root" -c user.name=test -c user.email=test@example.com commi
 write_clean_script "$pushed_div_root/planted.sh"
 expect_failure_matching 'uncommitted' run_hook "$pushed_div_root" --pushed planted.sh
 
+# A newline in a file name stops the hook only when the file is a shell script.
+newline_root="$(new_repo newline-name)"
+printf 'text\n' >"$newline_root/li"$'\n''ne.txt'
+write_clean_script "$newline_root/ok.sh"
+git -C "$newline_root" add .
+git -C "$newline_root" -c user.name=test -c user.email=test@example.com commit -m 'commit names' -q
+run_hook "$newline_root" --pushed ok.sh "li"$'\n''ne.txt'
+write_clean_script "$newline_root/li"$'\n''ne.sh'
+git -C "$newline_root" add .
+git -C "$newline_root" -c user.name=test -c user.email=test@example.com commit -m 'commit script' -q
+expect_failure_matching 'ShellCheck path contains newline' run_hook "$newline_root" --pushed ok.sh "li"$'\n''ne.sh'
+
+# Recreated: an untracked script at a path the push deletes is not read.
+recreated_root="$(new_repo recreated)"
+write_clean_script "$recreated_root/gone.sh"
+out="$(run_hook "$recreated_root" --pushed gone.sh 2>&1)"
+if [[ "$out" != *'skip: no changed shell scripts or workflows'* ]]; then
+	printf 'expected skip for an untracked script at a deleted path, got: %s\n' "$out" >&2
+	exit 1
+fi
+
 # Staged then removed: staged script deleted from worktree fails naming the file.
 removed_root="$(new_repo staged-removed)"
 write_clean_script "$removed_root/gone.sh"
@@ -408,7 +429,7 @@ check_lefthook_wiring() {
 			if (/^[ ]+glob:/) {
 				has_error = 1
 			}
-			if ($0 ~ /^[ ]+run:[ ]+bash scripts\/hooks\/shellcheck\.sh --pushed \{push_files\}$/) {
+			if ($0 ~ /^[ ]+run:[ ]+\047: \{files\}; bash scripts\/hooks\/pushed-files\.sh shellcheck\047$/) {
 				pre_push_ok = 1
 			}
 		}
@@ -421,7 +442,7 @@ check_lefthook_wiring() {
 }
 
 if ! check_lefthook_wiring "$repo_root/lefthook.yml"; then
-	printf 'lefthook.yml must run the shellcheck hook with --staged {staged_files} in pre-commit and --pushed {push_files} in pre-push, without glob\n' >&2
+	printf 'lefthook.yml must run the shellcheck hook with --staged {staged_files} in pre-commit and through pushed-files.sh in pre-push, without glob\n' >&2
 	exit 1
 fi
 
@@ -432,13 +453,13 @@ expect_failure check_lefthook_wiring "$wiring_tmp"
 
 # Negative wiring: glob re-added
 wiring_glob_tmp="$suite_root/lefthook-glob.yml"
-awk '/bash scripts\/hooks\/shellcheck\.sh --pushed/ { print "      glob: \"*.sh\"" } { print }' \
+awk '/bash scripts\/hooks\/pushed-files\.sh shellcheck/ { print "      glob: \"*.sh\"" } { print }' \
 	"$repo_root/lefthook.yml" >"$wiring_glob_tmp"
 expect_failure check_lefthook_wiring "$wiring_glob_tmp"
 
-# Negative wiring: --pushed swapped to --staged
+# Negative wiring: the pre-push job swapped to --staged
 wiring_swap_tmp="$suite_root/lefthook-swap.yml"
-sed 's/--pushed {push_files}/--staged {staged_files}/g' \
+sed 's/pushed-files.sh shellcheck/shellcheck.sh --staged {staged_files}/g' \
 	"$repo_root/lefthook.yml" >"$wiring_swap_tmp"
 expect_failure check_lefthook_wiring "$wiring_swap_tmp"
 

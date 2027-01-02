@@ -296,7 +296,8 @@ class CommentProofPolicyTest(TestCase):
         """Keep the policy in the pre-push hooks."""
         block = pre_push_block(REPO_ROOT / "lefthook.yml")
         self.assertIn(
-            "      run: sh .config/lefthook/python.sh -B scripts/ci/comment_proof_policy.py", block
+            "      run: ': {files}; sh .config/lefthook/python.sh -B scripts/ci/comment_proof_policy.py'",
+            block,
         )
 
     def test_make_wiring(self) -> None:
