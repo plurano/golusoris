@@ -560,21 +560,52 @@ class PortabilityDriverTest(TestCase):
         self.assertEqual(runner.commands, [(module, ("go", "mod", "download"))])
         sleep.assert_not_called()
 
+    def test_download_modules_recovers_after_first_pause(self) -> None:
+        """Recover on the second attempt after one pause and report that delay."""
+        first_delay = portability.DOWNLOAD_RETRY_DELAYS_SECONDS[0]
+        stdout = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory)
+            runner = FakeRunner(("go.mod",), download_failures=1)
+            with (
+                mock.patch.object(portability.time, "sleep") as sleep,
+                contextlib.redirect_stdout(stdout),
+            ):
+                attempt = portability.download_modules(
+                    module, runner, {"GOFLAGS": "-mod=readonly"}
+                )
+        self.assertEqual(attempt, 2)
+        self.assertEqual(runner.commands, [(module, ("go", "mod", "download"))] * 2)
+        self.assertEqual(sleep.call_args_list, [mock.call(first_delay)])
+        self.assertEqual(
+            stdout.getvalue().splitlines(),
+            [
+                f"    download attempt 1/{portability.DOWNLOAD_ATTEMPTS} failed; retrying in {first_delay}s"
+            ],
+        )
+
     def test_download_modules_recovers_on_last_attempt(self) -> None:
+        """Recover on the final attempt after sleeping through every configured delay in order."""
         failures = portability.DOWNLOAD_ATTEMPTS - 1
+        stdout = io.StringIO()
         with tempfile.TemporaryDirectory() as directory:
             module = Path(directory)
             runner = FakeRunner(("go.mod",), download_failures=failures)
             try:
                 with (
                     mock.patch.object(portability.time, "sleep") as sleep,
-                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stdout(stdout),
                 ):
                     attempt = portability.download_modules(
                         module, runner, {"GOFLAGS": "-mod=readonly"}
                     )
             except portability.PortabilityError as error:
                 self.fail(f"download_modules did not recover on final attempt: {error}")
+        self.assertIsInstance(portability.DOWNLOAD_RETRY_DELAYS_SECONDS, tuple)
+        self.assertEqual(
+            portability.DOWNLOAD_ATTEMPTS,
+            len(portability.DOWNLOAD_RETRY_DELAYS_SECONDS) + 1,
+        )
         self.assertEqual(attempt, portability.DOWNLOAD_ATTEMPTS)
         self.assertEqual(
             runner.commands,
@@ -582,17 +613,28 @@ class PortabilityDriverTest(TestCase):
         )
         self.assertEqual(
             sleep.call_args_list,
-            [mock.call(portability.DOWNLOAD_RETRY_SECONDS)] * failures,
+            [mock.call(delay) for delay in portability.DOWNLOAD_RETRY_DELAYS_SECONDS],
+        )
+        self.assertEqual(
+            stdout.getvalue().splitlines(),
+            [
+                f"    download attempt {index}/{portability.DOWNLOAD_ATTEMPTS} failed; retrying in {delay}s"
+                for index, delay in enumerate(
+                    portability.DOWNLOAD_RETRY_DELAYS_SECONDS, start=1
+                )
+            ],
         )
 
     def test_download_modules_fails_after_all_attempts(self) -> None:
+        """Fail after all attempts with every retry delay used once and no pause after the final failure."""
         attempts = portability.DOWNLOAD_ATTEMPTS
+        stdout = io.StringIO()
         with tempfile.TemporaryDirectory() as directory:
             module = Path(directory)
             runner = FakeRunner(("go.mod",), download_failures=attempts)
             with (
                 mock.patch.object(portability.time, "sleep") as sleep,
-                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stdout(stdout),
                 self.assertRaisesRegex(
                     portability.PortabilityError,
                     f"failed after {attempts} attempts",
@@ -605,23 +647,55 @@ class PortabilityDriverTest(TestCase):
         self.assertEqual(len(download_commands), attempts)
         self.assertEqual(
             sleep.call_args_list,
-            [mock.call(portability.DOWNLOAD_RETRY_SECONDS)] * (attempts - 1),
+            [mock.call(delay) for delay in portability.DOWNLOAD_RETRY_DELAYS_SECONDS],
+        )
+        self.assertEqual(
+            stdout.getvalue().splitlines(),
+            [
+                f"    download attempt {index}/{attempts} failed; retrying in {delay}s"
+                for index, delay in enumerate(
+                    portability.DOWNLOAD_RETRY_DELAYS_SECONDS, start=1
+                )
+            ],
         )
 
+    def test_download_modules_retry_delays_grow_and_span_two_minutes(self) -> None:
+        """Require retry pauses to grow strictly and total at least 120 seconds."""
+        with tempfile.TemporaryDirectory() as directory:
+            module = Path(directory)
+            runner = FakeRunner(("go.mod",), download_failures=portability.DOWNLOAD_ATTEMPTS)
+            with (
+                mock.patch.object(portability.time, "sleep") as sleep,
+                contextlib.redirect_stdout(io.StringIO()),
+                self.assertRaises(portability.PortabilityError),
+            ):
+                portability.download_modules(module, runner, {"GOFLAGS": "-mod=readonly"})
+        pauses = [call.args[0] for call in sleep.call_args_list]
+        self.assertGreaterEqual(len(pauses), 2)
+        self.assertGreater(pauses[0], 0)
+        for index in range(len(pauses) - 1):
+            self.assertLess(pauses[index], pauses[index + 1])
+        self.assertGreaterEqual(sum(pauses), 120)
+
     def test_verify_repository_stops_before_build_when_download_fails(self) -> None:
+        """Stop repository verification before build after exhausting module download retries."""
         manifests = ("go.mod", "nested/go.mod")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             create_repository(root, manifests)
             runner = FakeRunner(manifests, download_failures=portability.DOWNLOAD_ATTEMPTS)
             with (
-                mock.patch.object(portability.time, "sleep"),
+                mock.patch.object(portability.time, "sleep") as sleep,
                 self.assertRaisesRegex(
                     portability.PortabilityError,
                     f"failed after {portability.DOWNLOAD_ATTEMPTS} attempts",
                 ),
             ):
                 verify_quiet(root, runner)
+        self.assertEqual(
+            sleep.call_args_list,
+            [mock.call(delay) for delay in portability.DOWNLOAD_RETRY_DELAYS_SECONDS],
+        )
         build_commands = [argv for _, argv in runner.commands if argv == ("go", "build", "./...")]
         self.assertEqual(build_commands, [])
 
