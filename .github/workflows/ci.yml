@@ -816,6 +816,8 @@ jobs:
         run: make release-notes-check
       - name: Require depth evidence for a minor or major release
         run: make release-depth-check
+      - name: Check .needs.yaml against the module graphs and capability contract
+        run: make needs-check
 
   terraform:
     name: Terraform modules
