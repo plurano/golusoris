@@ -558,42 +558,42 @@ dependencies:
       framework_replacement: github.com/golusoris/golusoris/db/migrate
       notes: capabilities.yaml declares github.com/golusoris/golusoris/db/migrate for db.migrate
     - package: github.com/plurano/goenvoy/arr/sonarr
-      version: v1.3.1
+      version: v1.7.0
       language: go
       ecosystem: go
       capability: custom.github_com_plurano_goenvoy_arr_sonarr
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/arr/v2
-      version: v2.1.0
+      version: v2.8.0
       language: go
       ecosystem: go
       capability: custom.github_com_plurano_goenvoy_arr_v2
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata
-      version: v1.3.1
+      version: v1.5.0
       language: go
       ecosystem: go
       capability: custom.github_com_plurano_goenvoy_metadata
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata/anime/anilist
-      version: v1.3.1
+      version: v1.4.0
       language: go
       ecosystem: go
       capability: custom.github_com_plurano_goenvoy_metadata_anime_anilist
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata/tracking/trakt
-      version: v1.3.2
+      version: v1.4.0
       language: go
       ecosystem: go
       capability: custom.github_com_plurano_goenvoy_metadata_tracking_trakt
       status: gap
       notes: Third-party package without a target framework equivalent
     - package: github.com/plurano/goenvoy/metadata/video/tmdb
-      version: v1.3.2
+      version: v1.4.0
       language: go
       ecosystem: go
       capability: custom.github_com_plurano_goenvoy_metadata_video_tmdb
