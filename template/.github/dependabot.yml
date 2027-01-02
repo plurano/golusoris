@@ -13,6 +13,7 @@ updates:
       golusoris:
         patterns:
           - "github.com/golusoris/*"
+          - "github.com/plurano/goenvoy/*"
 
   - package-ecosystem: github-actions
     directory: /
