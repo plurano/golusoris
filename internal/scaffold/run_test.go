@@ -6,6 +6,7 @@ package scaffold
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -74,16 +75,43 @@ func TestRunReturnsWhenGrandchildKeepsOutputOpen(t *testing.T) {
 	requireGitTool(t)
 	runner, err := NewRunner(t.Context())
 	require.NoError(t, err)
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	name, args := helperCommand("orphan", 0, 0)
-	t.Cleanup(func() { killRecordedProcess(t, pidFile) })
-	started := time.Now()
+	for _, tt := range []struct {
+		name     string
+		held     string
+		exitCode int
+		split    bool
+	}{
+		{name: "success", held: "both"},
+		{name: "failure, stdout held", held: "stdout", exitCode: 7},
+		{name: "failure, stderr held", held: "stderr", exitCode: 7},
+		{name: "failure, stdout held, streams apart", held: "stdout", exitCode: 7, split: true},
+		{name: "failure, stderr held, streams apart", held: "stderr", exitCode: 7, split: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			pidFile := filepath.Join(t.TempDir(), "pid")
+			name, args := helperCommand("orphan", 0, tt.exitCode)
+			t.Cleanup(func() { killRecordedProcess(t, pidFile) })
+			cmd := Command{Name: name, Args: append(args, pidFile, tt.held), OutputLimit: 128}
+			started := time.Now()
 
-	_, err = runner.Run(t.Context(), Command{Name: name, Args: append(args, pidFile), OutputLimit: 128})
+			var runErr error
+			if tt.split {
+				_, _, runErr = runner.RunStdout(t.Context(), cmd)
+			} else {
+				_, runErr = runner.Run(t.Context(), cmd)
+			}
 
-	require.Less(t, time.Since(started), 15*time.Second)
-	require.ErrorIs(t, err, exec.ErrWaitDelay)
-	requireSingleScaffoldPrefix(t, err)
+			require.Less(t, time.Since(started), 15*time.Second)
+			require.ErrorIs(t, runErr, exec.ErrWaitDelay)
+			requireSingleScaffoldPrefix(t, runErr)
+			var exitErr *exec.ExitError
+			require.Equal(t, tt.exitCode != 0, errors.As(runErr, &exitErr))
+			if exitErr != nil {
+				require.Equal(t, tt.exitCode, exitErr.ExitCode())
+			}
+		})
+	}
 }
 
 // TestRunPreservesEarlierCallerDeadline verifies that an earlier caller deadline overrides Command.Timeout.
@@ -168,6 +196,8 @@ func TestRunCapsOutputAtBoundary(t *testing.T) {
 			}
 			require.Error(t, runErr)
 			require.NotErrorIs(t, runErr, context.DeadlineExceeded)
+			require.NotErrorIs(t, runErr, exec.ErrWaitDelay)
+			require.EqualError(t, runErr, fmt.Sprintf("scaffold: run %s: exit status %d", name, tt.exitCode))
 			requireSingleScaffoldPrefix(t, runErr)
 			var exitErr *exec.ExitError
 			require.ErrorAs(t, runErr, &exitErr)
@@ -175,6 +205,45 @@ func TestRunCapsOutputAtBoundary(t *testing.T) {
 			require.Equal(t, tt.exitCode, exitErr.ExitCode())
 		})
 	}
+}
+
+// TestRunStdoutSeparatesStreams verifies parsed output never mixes with stderr and is refused once cut.
+func TestRunStdoutSeparatesStreams(t *testing.T) {
+	t.Parallel()
+	requireGitTool(t)
+	runner, err := NewRunner(t.Context())
+	require.NoError(t, err)
+	const outputLimit = 128
+	for _, tt := range []struct {
+		name        string
+		outputBytes int
+		exitCode    int
+		wantStdout  string
+		wantErr     string
+	}{
+		{name: "at limit", outputBytes: 2 * outputLimit, wantStdout: strings.Repeat("o", outputLimit)},
+		{name: "over limit", outputBytes: 2*outputLimit + 2, wantErr: "stdout exceeded its output limit"},
+		{name: "command failure", outputBytes: 4, exitCode: 7, wantStdout: "oo", wantErr: "exit status 7"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			name, args := helperCommand("output", tt.outputBytes, tt.exitCode)
+
+			stdout, stderr, runErr := runner.RunStdout(t.Context(), Command{Name: name, Args: args, OutputLimit: outputLimit})
+
+			require.Equal(t, tt.wantStdout, stdout)
+			require.Equal(t, strings.Repeat("e", tt.outputBytes/2), stderr)
+			if tt.wantErr == "" {
+				require.NoError(t, runErr)
+				return
+			}
+			require.ErrorContains(t, runErr, tt.wantErr)
+			requireSingleScaffoldPrefix(t, runErr)
+		})
+	}
+
+	_, _, err = runner.RunStdout(t.Context(), Command{})
+	require.ErrorContains(t, err, "command name is empty")
 }
 
 // TestRunRefusesInvalidLimitsAndCommands verifies negative bounds, empty names, and zero-value runners fail closed.
@@ -582,18 +651,27 @@ func runBlockingMode(args []string) {
 	time.Sleep(helperBlockFor)
 }
 
-// runOrphanMode leaves a blocking child behind that shares this process's output, and records its process ID.
+// runOrphanMode leaves a blocking child behind that holds the output named by args[4], records its process ID and exits with args[2].
 func runOrphanMode(args []string) {
 	name, childArgs := helperCommand("block", 0, 0)
 	child := exec.CommandContext(context.Background(), name, childArgs...)
-	child.Stdout, child.Stderr = os.Stdout, os.Stderr
-	if err := child.Start(); err != nil {
+	if args[4] != "stderr" {
+		child.Stdout = os.Stdout
+	}
+	if args[4] != "stdout" {
+		child.Stderr = os.Stderr
+	}
+	exitCode, err := strconv.Atoi(args[2])
+	if err != nil {
 		panic(err)
 	}
-	if err := os.WriteFile(args[3], []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+	if err = child.Start(); err != nil {
 		panic(err)
 	}
-	os.Exit(0)
+	if err = os.WriteFile(args[3], []byte(strconv.Itoa(child.Process.Pid)), 0o600); err != nil {
+		panic(err)
+	}
+	os.Exit(exitCode)
 }
 
 // killRecordedProcess ends the process whose ID runOrphanMode wrote to pidFile.

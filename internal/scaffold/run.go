@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,9 @@ const (
 	commandWaitDelay       = time.Second
 	commandOutputTruncated = "\n...[output truncated]"
 )
+
+// errStdoutTruncated marks RunStdout output cut at OutputLimit.
+var errStdoutTruncated = errors.New("stdout exceeded its output limit")
 
 // Command describes one bounded helper program invocation.
 type Command struct {
@@ -46,6 +50,7 @@ type boundedCommandOutput struct {
 	bytes     []byte
 	limit     int
 	truncated bool
+	cutOff    bool
 }
 
 // NewRunner queries Git for repository-local environment variables once and builds a sanitized child environment.
@@ -81,23 +86,41 @@ func NewRunner(ctx context.Context) (*Runner, error) {
 
 // Run executes cmd under the sanitized environment, enforcing timeout and combined-output bounds.
 // Timeout or cancellation kills only the direct child. Descendants can outlive Run.
-// If the child exits 0 but a descendant holds output open past WaitDelay, Run returns incomplete output and wraps exec.ErrWaitDelay.
+// If a descendant holds output open past WaitDelay after the child exits, Run returns incomplete output and wraps exec.ErrWaitDelay, next to *exec.ExitError for a nonzero exit.
+// A descendant that closed or redirected its output is not seen.
 func (r *Runner) Run(ctx context.Context, cmd Command) (string, error) {
+	out, _, err := r.run(ctx, cmd, nil)
+	return out, err
+}
+
+// RunStdout is Run with stdout and stderr returned apart, for output a parser reads.
+// OutputLimit bounds stdout, and stdout over that bound is an error; stderr keeps the default bound and its truncation marker.
+func (r *Runner) RunStdout(ctx context.Context, cmd Command) (stdout, stderr string, err error) {
+	diagnostics := &boundedCommandOutput{limit: defaultOutputLimit}
+	out, truncated, err := r.run(ctx, cmd, diagnostics)
+	if err == nil && truncated {
+		return "", diagnostics.String(), fmt.Errorf("scaffold: run %s: %w", cmd.Name, errStdoutTruncated)
+	}
+	return out, diagnostics.String(), err
+}
+
+// run validates cmd and executes it under the sanitized environment; a nil stderr joins both streams.
+func (r *Runner) run(ctx context.Context, cmd Command, stderr *boundedCommandOutput) (string, bool, error) {
 	if r == nil || len(r.localEnvVars) == 0 || r.env == nil {
-		return "", errors.New("scaffold: runner is not initialized")
+		return "", false, errors.New("scaffold: runner is not initialized")
 	}
 	if cmd.Name == "" {
-		return "", errors.New("scaffold: command name is empty")
+		return "", false, errors.New("scaffold: command name is empty")
 	}
 	timeout, outputLimit, err := resolveLimits(cmd.Timeout, cmd.OutputLimit)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	out, _, runErr := runBounded(ctx, cmd, timeout, outputLimit, r.env, nil)
+	out, truncated, runErr := runBounded(ctx, cmd, timeout, outputLimit, r.env, stderr)
 	if runErr != nil {
-		return out, fmt.Errorf("scaffold: run %s: %w", cmd.Name, runErr)
+		return out, truncated, fmt.Errorf("scaffold: run %s: %w", cmd.Name, runErr)
 	}
-	return out, nil
+	return out, truncated, nil
 }
 
 // resolveLimits applies package defaults to zero bounds and rejects negative values.
@@ -219,7 +242,29 @@ func runBounded(
 	if ctxErr := runCtx.Err(); ctxErr != nil {
 		return output.String(), output.isTruncated(), ctxErr
 	}
-	return output.String(), output.isTruncated(), err
+	return output.String(), output.isTruncated(), joinWaitDelay(err, output, stderr)
+}
+
+// joinWaitDelay adds exec.ErrWaitDelay to a nonzero exit whose output was cut off, because os/exec reports only the exit.
+func joinWaitDelay(err error, outputs ...*boundedCommandOutput) error {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || !slices.ContainsFunc(outputs, (*boundedCommandOutput).isCutOff) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", err, exec.ErrWaitDelay)
+}
+
+// ReadFrom copies r through Write and marks the output as cut off when r fails before its end.
+func (o *boundedCommandOutput) ReadFrom(r io.Reader) (int64, error) {
+	// The wrapper hides ReadFrom, so io.Copy cannot call back into it.
+	n, err := io.Copy(struct{ io.Writer }{o}, r)
+	if err != nil {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.cutOff = true
+		return n, fmt.Errorf("read command output: %w", err)
+	}
+	return n, nil
 }
 
 // Write appends up to the remaining byte budget and marks any overflow as truncated.
@@ -253,4 +298,14 @@ func (o *boundedCommandOutput) isTruncated() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.truncated
+}
+
+// isCutOff reports whether reading stopped before the command's output ended; a nil output was never read.
+func (o *boundedCommandOutput) isCutOff() bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.cutOff
 }

@@ -10,17 +10,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/golusoris/golusoris/internal/scaffold"
 )
 
 const fakeGoHelper = "GOLUSORIS_BUMP_TEST_BINARY"
@@ -218,47 +222,89 @@ func requireGoTool(t *testing.T) {
 	}
 }
 
-func setupBumpProxy(t *testing.T) string {
-	t.Helper()
-	proxyDir := filepath.Join(t.TempDir(), "proxy")
-	modDir := filepath.Join(proxyDir, "github.com", "golusoris", "golusoris", "@v")
-	require.NoError(t, os.MkdirAll(modDir, 0o750))
-
-	require.NoError(t, os.WriteFile(filepath.Join(modDir, "list"), []byte("v0.1.0\nv0.2.0\n"), 0o600))
-	for _, v := range []string{"v0.1.0", "v0.2.0"} {
-		info := `{"Version":"` + v + `","Time":"2026-01-01T00:00:00Z"}` + "\n"
-		require.NoError(t, os.WriteFile(filepath.Join(modDir, v+".info"), []byte(info), 0o600))
-		mod := "module github.com/golusoris/golusoris\n\ngo 1.22\n"
-		require.NoError(t, os.WriteFile(filepath.Join(modDir, v+".mod"), []byte(mod), 0o600))
-		zipBytes, err := createModuleZip(v)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(modDir, v+".zip"), zipBytes, 0o600))
-	}
-	path := filepath.ToSlash(proxyDir)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	return (&url.URL{Scheme: "file", Path: path}).String()
+type proxyModuleRelease struct {
+	version string
+	files   map[string]string
 }
 
-func createModuleZip(version string) ([]byte, error) {
+// setupBumpProxy publishes old-path framework releases into a temporary file-based GOPROXY.
+func setupBumpProxy(t *testing.T) string {
+	t.Helper()
+	proxyDir, proxyURL := newFileProxyDir(t)
+	publishProxyModule(
+		t,
+		proxyDir,
+		"github.com/golusoris/golusoris",
+		proxyModuleRelease{
+			version: "v0.1.0",
+			files:   map[string]string{"golusoris.go": "package golusoris\n\nconst Version = \"v0.1.0\"\n"},
+		},
+		proxyModuleRelease{
+			version: "v0.2.0",
+			files:   map[string]string{"golusoris.go": "package golusoris\n\nconst Version = \"v0.2.0\"\n"},
+		},
+	)
+	return proxyURL
+}
+
+// newFileProxyDir creates an empty file-based GOPROXY directory and returns its path and file:// URL.
+func newFileProxyDir(t *testing.T) (string, string) {
+	t.Helper()
+	proxyDir := filepath.Join(t.TempDir(), "proxy")
+	require.NoError(t, os.MkdirAll(proxyDir, 0o750))
+	slashPath := filepath.ToSlash(proxyDir)
+	if !strings.HasPrefix(slashPath, "/") {
+		slashPath = "/" + slashPath
+	}
+	return proxyDir, (&url.URL{Scheme: "file", Path: slashPath}).String()
+}
+
+// publishProxyModule writes a module's @v/{list,info,mod,zip} artifacts into proxyDir.
+func publishProxyModule(t *testing.T, proxyDir, modulePath string, releases ...proxyModuleRelease) {
+	t.Helper()
+	modDir := filepath.Join(proxyDir, filepath.FromSlash(modulePath), "@v")
+	require.NoError(t, os.MkdirAll(modDir, 0o750))
+
+	versions := make([]string, 0, len(releases))
+	for _, rel := range releases {
+		versions = append(versions, rel.version)
+		info := `{"Version":"` + rel.version + `","Time":"2026-01-01T00:00:00Z"}` + "\n"
+		require.NoError(t, os.WriteFile(filepath.Join(modDir, rel.version+".info"), []byte(info), 0o600))
+		modContent := rel.files["go.mod"]
+		if modContent == "" {
+			modContent = "module " + modulePath + "\n\ngo 1.22\n"
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(modDir, rel.version+".mod"), []byte(modContent), 0o600))
+		zipBytes, zipErr := createModuleZip(modulePath, rel.version, modContent, rel.files)
+		require.NoError(t, zipErr)
+		require.NoError(t, os.WriteFile(filepath.Join(modDir, rel.version+".zip"), zipBytes, 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(modDir, "list"), []byte(strings.Join(versions, "\n")+"\n"), 0o600))
+}
+
+// createModuleZip packages go.mod and module files under modulePath@version/ in a module zip archive.
+func createModuleZip(modulePath, version, modContent string, files map[string]string) ([]byte, error) {
 	buf := new(bytes.Buffer)
 	zw := zip.NewWriter(buf)
-	prefix := "github.com/golusoris/golusoris@" + version + "/"
-	modContent := "module github.com/golusoris/golusoris\n\ngo 1.22\n"
-	pkgContent := "package golusoris\n\nconst Version = \"" + version + "\"\n"
+	prefix := modulePath + "@" + version + "/"
 	if err := writeZipEntry(zw, prefix+"go.mod", modContent); err != nil {
 		return nil, err
 	}
-	if err := writeZipEntry(zw, prefix+"golusoris.go", pkgContent); err != nil {
-		return nil, err
+	for _, relPath := range slices.Sorted(maps.Keys(files)) {
+		if relPath == "go.mod" {
+			continue
+		}
+		if writeErr := writeZipEntry(zw, prefix+relPath, files[relPath]); writeErr != nil {
+			return nil, writeErr
+		}
 	}
-	if err := zw.Close(); err != nil {
-		return nil, err
+	if closeErr := zw.Close(); closeErr != nil {
+		return nil, closeErr
 	}
 	return buf.Bytes(), nil
 }
 
+// writeZipEntry writes a single text entry into zw.
 func writeZipEntry(zw *zip.Writer, name, content string) error {
 	w, err := zw.Create(name)
 	if err != nil {
@@ -297,6 +343,14 @@ func configureBumpEnv(t *testing.T, proxyURL, consumerDir string) {
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOWORK", "off")
 	t.Chdir(consumerDir)
+}
+
+// newBumpRunner builds the shared runner from the environment the test has set up so far.
+func newBumpRunner(t *testing.T) *scaffold.Runner {
+	t.Helper()
+	runner, err := scaffold.NewRunner(t.Context())
+	require.NoError(t, err)
+	return runner
 }
 
 func executeBump(t *testing.T, version string) error {
