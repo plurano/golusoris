@@ -4,6 +4,7 @@
 # The Horistes regenerate action packages only these paths in regenerated-<head sha>.
 # The merge train checks the default branch list before committing (Horistes ADR-0032).
 # scripts/ci/regenerate.py refuses a list that differs from its own table.
+.needs.yaml
 ai/tiny/serve/tflite/sidecar/requirements.lock
 ai/tiny/trainers/gemma/requirements.lock
 ai/tiny/trainers/litert/requirements.lock

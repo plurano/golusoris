@@ -38,6 +38,8 @@ pre-commit:
       run: python3 -B scripts/ci/context_size.py .
     skill-frontmatter:
       run: python3 -B scripts/ci/skill_frontmatter.py .
+    needs-check:
+      run: sh .config/lefthook/engine.sh needs scan --path=. --workstation-config=.config/needs/framework.yaml --check
     hiss-audit:
       run: sh .config/lefthook/engine.sh audit
     hiss-coverage:

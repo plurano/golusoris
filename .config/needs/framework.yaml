@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+#
+# SPDX-License-Identifier: EUPL-1.2
+
+version: 1
+framework:
+  targets:
+    go:
+      module: github.com/golusoris/golusoris
+      builder_kits: [golusoris/golusoris, golusoris/goenvoy]
+      contract: ../../capabilities.yaml
+    typescript:
+      builder_kits: [golusoris/sveltesentio]

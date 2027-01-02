@@ -355,6 +355,18 @@ buf-lint: ## lint tracked protobuf files and check the vendored KEDA contract ag
 capabilities-check: ## capabilities.yaml ↔ tree drift guard
 	$(GO) test -count=1 -run 'TestCapabilities' .
 
+.PHONY: needs-check
+needs-check: ## verify .needs.yaml matches a fresh scan against capabilities.yaml
+	@sh .config/lefthook/engine.sh needs scan --path=. --workstation-config=.config/needs/framework.yaml --check || { \
+		rc=$$?; \
+		printf 'repair .needs.yaml with: make needs-write\n' >&2; \
+		exit "$$rc"; \
+	}
+
+.PHONY: needs-write
+needs-write: ## regenerate .needs.yaml while preserving updated_at
+	@python3 -B scripts/ci/regenerate.py needs
+
 .PHONY: hiss-fixtures
 hiss-fixtures: ## HISS-20 replay: .semgrep.yml vs the .config/hiss/testdata corpus
 	bash scripts/hiss/semgrep-fixtures.sh
@@ -436,7 +448,7 @@ endif
 endif
 
 .PHONY: verify-all
-verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test ci-policy-test-expanded release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
+verify-all: fmt-check-all gci-hook-test tidy-check-all fix-check-all ci-policy-test ci-policy-test-expanded release-notes-check release-depth-check go-modules-test portability-test build-all ci-all python-lint python-test python-symlink-tmpdir-test c-quality allocation-budget core-skew fault-recovery trivy-scan capabilities-check needs-check caveman-context context-size skill-frontmatter text-register-policy mkdocs-build semgrep-scan semgrep-registry shellcheck actionlint template-workflows terraform-validate kubeconform buf-lint compile-context-verify audit dedupe-scan hiss-fixtures hiss-coverage docs-upstream-verify reuse-lint ## the universal verification gate
 	@echo "All verification gates passed cleanly."
 
 # BEGIN praetor documentation gate
