@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -178,6 +179,10 @@ NEEDS_WRITE_CMD: tuple[str, ...] = (
 NEEDS_UPDATED_AT_CANDIDATE = re.compile(r"\s*updated_at(?:\s*:|$).*")
 NEEDS_UPDATED_AT_LINE = re.compile(
     r"updated_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?Z"
+)
+CLEAN_TREE_RESTORE_HINT = (
+    "working tree was clean before this run; "
+    "git restore . undoes the partial output before the next try"
 )
 
 
@@ -1281,28 +1286,85 @@ def _needs_updated_at(text: str, stage: str) -> tuple[int, str, list[str]]:
     return idx, raw_line, lines
 
 
+def _read_needs_mode(path: Path) -> int:
+    """Return the permission bits of path or raise CheckError naming .needs.yaml."""
+    try:
+        return stat.S_IMODE(path.stat().st_mode)
+    except OSError as error:
+        raise CheckError(f"{NEEDS_FILE}: could not stat: {error}") from error
+
+
+def _write_needs_atomic(needs_path: Path, payload: bytes, mode: int) -> None:
+    """Write payload to a sibling temporary file, keep mode, and replace needs_path."""
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=needs_path.parent,
+            prefix=f"{NEEDS_FILE}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = Path(handle.name)
+            handle.write(payload)
+            handle.flush()
+        # Close before chmod and replace so Windows permits atomic replace and unlink.
+        tmp_path.chmod(mode)
+        os.replace(tmp_path, needs_path)
+        tmp_path = None
+    except BaseException:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+        raise
+
+
+def _restore_needs_or_raise(
+    needs_path: Path,
+    before_bytes: bytes,
+    mode: int,
+    cause: BaseException,
+) -> None:
+    """Restore prior .needs.yaml bytes or surface restore failure in cause."""
+    try:
+        _write_needs_atomic(needs_path, before_bytes, mode)
+    except OSError as restore_error:
+        detail = f"could not restore {NEEDS_FILE}: {restore_error}"
+        if isinstance(cause, CheckError):
+            raise CheckError(f"{cause}; {detail}") from restore_error
+        prefix = f"{cause}; " if str(cause) else ""
+        if isinstance(cause, KeyboardInterrupt):
+            raise KeyboardInterrupt(f"{prefix}{detail}") from restore_error
+        label = prefix or f"{type(cause).__name__}; "
+        raise CheckError(f"{label}{detail}") from restore_error
+
+
 def regenerate_needs(root: Path, hooks: NeedsHooks | None = None) -> None:
-    """Regenerate .needs.yaml in place while preserving the committed updated_at line."""
+    """Regenerate .needs.yaml atomically while preserving committed updated_at."""
     if not (root / NEEDS_CONFIG).is_file():
         raise CheckError(f"{NEEDS_CONFIG}: settings file not found")
     if hooks is None and not (root / NEEDS_ENGINE).is_file():
         raise CheckError(f"{NEEDS_ENGINE}: engine launcher not found")
     needs_path = root / NEEDS_FILE
     before_bytes, before_text = _read_needs_bytes(needs_path)
+    before_mode = _read_needs_mode(needs_path)
     _before_idx, before_line, _before_lines = _needs_updated_at(before_text, "before")
     active = hooks if hooks is not None else NeedsHooks(NEEDS_WRITE_CMD)
     try:
         run_update_command(list(active.cmd), root, NEEDS_TIMEOUT_SECONDS, active.env)
         _after_bytes, after_text = _read_needs_bytes(needs_path)
         after_idx, after_line, after_lines = _needs_updated_at(after_text, "after")
-    except CheckError:
-        # Restore prior bytes so a failed or malformed scan leaves .needs.yaml untouched.
-        with contextlib.suppress(OSError):
-            needs_path.write_bytes(before_bytes)
+        ending = after_lines[after_idx][len(after_line) :]
+        after_lines[after_idx] = before_line + ending
+        final_bytes = "".join(after_lines).encode("utf-8")
+        try:
+            _write_needs_atomic(needs_path, final_bytes, before_mode)
+        except OSError as error:
+            raise CheckError(f"{NEEDS_FILE}: could not write: {error}") from error
+    except BaseException as error:
+        # Engine writes in place, so every exit before replace restores old bytes.
+        _restore_needs_or_raise(needs_path, before_bytes, before_mode, error)
         raise
-    ending = after_lines[after_idx][len(after_line) :]
-    after_lines[after_idx] = before_line + ending
-    needs_path.write_bytes("".join(after_lines).encode("utf-8"))
 
 
 def write_regenerated(
@@ -1317,16 +1379,19 @@ def write_regenerated(
     if git_status_bytes(root):
         raise CheckError("working tree is dirty before regeneration")
 
-    allowed = set(get_generated_files(root))
-    tidy_until_stable(root, discover_modules(root), allowed, after_pass)
-    if (root / "scripts/ci/scalar-bundle-update.sh").is_file():
-        scalar_cmd = ["bash", "scripts/ci/scalar-bundle-update.sh", "regenerate"]
-        run_update_command(scalar_cmd, root, SCALAR_TIMEOUT_SECONDS)
-    regenerate_upstream_pins(root)
-    regenerate_module_sums(root, module_env)
-    regenerate_release_digests(root, digest_hooks)
-    regenerate_trainer_locks(root, lock_hooks)
-    regenerate_needs(root, needs_hooks)
+    try:
+        allowed = set(get_generated_files(root))
+        tidy_until_stable(root, discover_modules(root), allowed, after_pass)
+        if (root / "scripts/ci/scalar-bundle-update.sh").is_file():
+            scalar_cmd = ["bash", "scripts/ci/scalar-bundle-update.sh", "regenerate"]
+            run_update_command(scalar_cmd, root, SCALAR_TIMEOUT_SECONDS)
+        regenerate_upstream_pins(root)
+        regenerate_module_sums(root, module_env)
+        regenerate_release_digests(root, digest_hooks)
+        regenerate_trainer_locks(root, lock_hooks)
+        regenerate_needs(root, needs_hooks)
+    except CheckError as error:
+        raise CheckError(f"{error}\n{CLEAN_TREE_RESTORE_HINT}") from error
 
 
 FIXTURE_NEEDS_UPDATED_AT = "updated_at: 2026-01-01T00:00:00Z"
@@ -2757,6 +2822,47 @@ def append_comment(root: Path) -> None:
         handle.write("// pass\n")
 
 
+def _plant_stale_b_consumer(repo: Path) -> None:
+    """Bump a/go.mod to v0.2.0 and commit without tidying consumer b/go.mod."""
+    reset_fixture_repo(repo)
+    bumped = STALE_A_GO_MOD.replace("v0.1.0", "v0.2.0")
+    (repo / "a" / "go.mod").write_text(bumped, encoding="utf-8")
+    fixture_tidy(repo / "a")
+    run_git(["commit", "-am", "bump a require c v0.2.0"], repo)
+
+
+def _run_write_hint_case(repo: Path) -> tuple[list[str], int]:
+    """Verify post-check step failures include restore hint without auto-rollback."""
+    original_head = run_git(["rev-parse", "HEAD"], repo).strip()
+    fail_needs = NeedsHooks((sys.executable, "-B", "-c", "import sys; sys.exit(1)"))
+    try:
+        _plant_stale_b_consumer(repo)
+        try:
+            write_regenerated(repo, needs_hooks=fail_needs)
+        except CheckError as error:
+            message = str(error)
+            first_line = message.splitlines()[0] if message else ""
+            if "exited 1" not in first_line:
+                return [f"case write-hint: original error not first: {message!r}"], 0
+            if CLEAN_TREE_RESTORE_HINT not in message:
+                return [f"case write-hint: missing clean-tree hint: {message!r}"], 0
+            if not isinstance(error.__cause__, CheckError) or "exited 1" not in str(
+                error.__cause__
+            ):
+                return ["case write-hint: missing chained CheckError cause"], 0
+            if not git_status_bytes(repo):
+                msg = "case write-hint: partial tidy output rolled back automatically"
+                return [msg], 0
+            run_git(["restore", "."], repo)
+            if git_status_bytes(repo):
+                return ["case write-hint: git restore . left dirty tree"], 0
+            return [], 1
+        return ["case write-hint: expected CheckError"], 0
+    finally:
+        run_git(["reset", "--hard", original_head], repo)
+        reset_fixture_repo(repo)
+
+
 def run_write_refusals(repo: Path) -> tuple[list[str], int]:
     """Require the exact generator, convergence and dirty-tree refusals."""
     failures: list[str] = []
@@ -2775,13 +2881,18 @@ def run_write_refusals(repo: Path) -> tuple[list[str], int]:
         try:
             write_regenerated(repo, after_pass=hook, needs_hooks=_fixture_needs_hooks())
         except CheckError as error:
-            if reason in str(error):
-                refused += 1
-            else:
+            if reason not in str(error):
                 failures.append(f"write expected {reason!r}, got {error}")
+            elif hook is None and (
+                str(error) != reason or error.__cause__ is not None
+            ):
+                failures.append(f"dirty-tree message changed: {error!r}")
+            else:
+                refused += 1
         else:
             failures.append(f"write did not refuse: {reason}")
-    return failures, refused
+    hint_failures, hint_refused = _run_write_hint_case(repo)
+    return [*failures, *hint_failures], refused + hint_refused
 
 
 def run_declared_cases(repo: Path, generated: list[str]) -> tuple[list[str], int, int]:
@@ -3312,11 +3423,231 @@ def _run_needs_real_path_refusals(
     return failures, refused
 
 
+def _run_needs_after_tidy_case(
+    repo: Path, temp_dir: Path
+) -> tuple[list[str], int]:
+    """Verify the needs scan observes go.mod files after go mod tidy converges."""
+    reset_fixture_repo(repo)
+    original_head = run_git(["rev-parse", "HEAD"], repo).strip()
+    seen_gomod = temp_dir / "needs-seen-b-gomod.txt"
+    fresh = FIXTURE_NEEDS.replace(
+        FIXTURE_NEEDS_UPDATED_AT, "updated_at: 2026-09-01T08:00:00Z"
+    )
+    script = (
+        "from pathlib import Path; import sys; "
+        "Path(sys.argv[1]).write_bytes(Path('b/go.mod').read_bytes()); "
+        "Path(sys.argv[2]).write_text(sys.argv[3], encoding='utf-8')"
+    )
+    hooks = NeedsHooks(
+        (sys.executable, "-B", "-c", script, str(seen_gomod), NEEDS_FILE, fresh)
+    )
+    try:
+        _plant_stale_b_consumer(repo)
+        stale_bytes = (repo / "b/go.mod").read_bytes()
+        write_regenerated(repo, needs_hooks=hooks)
+        if not seen_gomod.is_file():
+            return ["case needs-after-tidy: scan did not record b/go.mod"], 0
+        observed = seen_gomod.read_bytes()
+        tidied = (repo / "b/go.mod").read_bytes()
+        if observed == stale_bytes or observed != tidied:
+            return ["case needs-after-tidy: scan ran before go mod tidy finished"], 0
+        return [], 1
+    finally:
+        run_git(["reset", "--hard", original_head], repo)
+        reset_fixture_repo(repo)
+
+
+def _needs_scratch(temp_dir: Path, name: str) -> Path:
+    """Return a new folder below temp_dir that holds only the needs settings file."""
+    scratch = temp_dir / name
+    config = scratch / NEEDS_CONFIG
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(FIXTURE_FILES[NEEDS_CONFIG], encoding="utf-8")
+    return scratch
+
+
+def _run_needs_write_cmd_case(temp_dir: Path) -> tuple[list[str], int]:
+    """Verify NEEDS_WRITE_CMD passes --write and settings path, keeping file mode."""
+    scratch = _needs_scratch(temp_dir, "needs-write-cmd")
+    needs_path = scratch / NEEDS_FILE
+    needs_path.write_text(
+        FIXTURE_NEEDS.replace("version: v0.0.0", "version: v0.0.9"), encoding="utf-8"
+    )
+    needs_path.chmod(0o644)
+    expected_mode = _read_needs_mode(needs_path)
+    fresh = FIXTURE_NEEDS.replace(
+        FIXTURE_NEEDS_UPDATED_AT, "updated_at: 2026-09-01T08:00:00Z"
+    )
+    fresh_path = temp_dir / "needs-write-cmd-fresh.yaml"
+    argv_path = temp_dir / "needs-write-cmd-argv.txt"
+    fresh_path.write_text(fresh, encoding="utf-8")
+    stub = (
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$@\" >'{argv_path.as_posix()}'\n"
+        "saw_write=0; saw_check=0; cfg=''\n"
+        "for arg in \"$@\"; do\n"
+        "  case \"$arg\" in\n"
+        "    --write) saw_write=1 ;;\n"
+        "    --check) saw_check=1 ;;\n"
+        "    --workstation-config=*) cfg=${arg#--workstation-config=} ;;\n"
+        "  esac\n"
+        "done\n"
+        "if [ \"$saw_write\" -eq 1 ] && [ \"$saw_check\" -eq 0 ] && "
+        "[ \"$cfg\" = '.config/needs/framework.yaml' ] && [ -f \"$cfg\" ]; then\n"
+        f"  cp '{fresh_path.as_posix()}' .needs.yaml\n"
+        "fi\n"
+    )
+    (scratch / NEEDS_ENGINE).parent.mkdir(parents=True, exist_ok=True)
+    (scratch / NEEDS_ENGINE).write_text(stub, encoding="utf-8")
+    regenerate_needs(scratch)
+    argv = argv_path.read_text(encoding="utf-8").splitlines()
+    expected_argv = [
+        "needs",
+        "scan",
+        "--path=.",
+        f"--workstation-config={NEEDS_CONFIG}",
+        "--write",
+    ]
+    if argv != expected_argv or "--check" in argv:
+        return [f"case needs-write-cmd: unexpected engine argv {argv!r}"], 0
+    if needs_path.read_text(encoding="utf-8") != FIXTURE_NEEDS:
+        return ["case needs-write-cmd: .needs.yaml not updated or updated_at lost"], 0
+    if _read_needs_mode(needs_path) != expected_mode or _scratch_extra_files(scratch):
+        return ["case needs-write-cmd: mode lost or temporary file left behind"], 0
+    return [], 1
+
+
+def _scratch_extra_files(scratch: Path) -> list[str]:
+    """Return any filenames in scratch besides .config and .needs.yaml."""
+    names = sorted(p.name for p in list(scratch.iterdir())[:MAX_FIXTURE_FILES])
+    return [
+        names[i]
+        for i in range(min(len(names), MAX_FIXTURE_FILES))
+        if names[i] not in (".config", NEEDS_FILE)
+    ]
+
+
+def _check_needs_single_replace_fail(
+    temp_dir: Path, hooks: NeedsHooks
+) -> tuple[list[str], int]:
+    """Verify failing final replace restores bytes, unlinks temp, raises CheckError."""
+    scratch = _needs_scratch(temp_dir, "needs-replace-fail")
+    needs_path = scratch / NEEDS_FILE
+    before_bytes = FIXTURE_NEEDS.encode("utf-8")
+    needs_path.write_bytes(before_bytes)
+    real_replace = os.replace
+    calls = 0
+
+    def fail_first_replace(
+        src: str | os.PathLike[str], dst: str | os.PathLike[str]
+    ) -> None:
+        """Raise OSError on the final replace and allow the rollback replace."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OSError("simulated replace failure")
+        real_replace(src, dst)
+
+    try:
+        with unittest.mock.patch.object(os, "replace", fail_first_replace):
+            regenerate_needs(scratch, hooks)
+    except CheckError as error:
+        text = str(error)
+        if NEEDS_FILE not in text or "simulated replace failure" not in text:
+            return [f"case needs-replace-fail: wrong CheckError: {error}"], 0
+        if calls != 2 or needs_path.read_bytes() != before_bytes:
+            msg = "case needs-replace-fail: prior bytes were not restored via replace"
+            return [msg], 0
+        if _scratch_extra_files(scratch):
+            return ["case needs-replace-fail: temporary file left behind"], 0
+        return [], 1
+    except OSError as error:
+        return [f"case needs-replace-fail: raw OSError escaped: {error}"], 0
+    return ["case needs-replace-fail: expected CheckError"], 0
+
+
+def _check_needs_restore_fail(
+    temp_dir: Path, hooks: NeedsHooks
+) -> tuple[list[str], int]:
+    """Verify failing rollback restore surfaces in CheckError with no temp leftovers."""
+    scratch = _needs_scratch(temp_dir, "needs-restore-fail")
+    (scratch / NEEDS_FILE).write_bytes(FIXTURE_NEEDS.encode("utf-8"))
+
+    def always_fail_replace(
+        src: str | os.PathLike[str], dst: str | os.PathLike[str]
+    ) -> None:
+        """Fail both final and restore os.replace calls."""
+        del src, dst
+        raise OSError("simulated restore failure")
+
+    try:
+        with unittest.mock.patch.object(os, "replace", always_fail_replace):
+            regenerate_needs(scratch, hooks)
+    except CheckError as error:
+        text = str(error)
+        expected = f"could not restore {NEEDS_FILE}"
+        if expected not in text or "simulated restore failure" not in text:
+            return [f"case needs-restore-fail: restore failure hidden: {error}"], 0
+        if _scratch_extra_files(scratch):
+            return ["case needs-restore-fail: temporary file left behind"], 0
+        return [], 1
+    except OSError as error:
+        return [f"case needs-restore-fail: raw OSError escaped: {error}"], 0
+    return ["case needs-restore-fail: expected CheckError"], 0
+
+
+def _run_needs_interrupt_case(temp_dir: Path) -> tuple[list[str], int]:
+    """Verify KeyboardInterrupt during engine run restores prior .needs.yaml bytes."""
+    scratch = _needs_scratch(temp_dir, "needs-interrupt")
+    needs_path = scratch / NEEDS_FILE
+    before_bytes = FIXTURE_NEEDS.encode("utf-8")
+    needs_path.write_bytes(before_bytes)
+    real_replace = os.replace
+    replace_calls = 0
+
+    def tracked_replace(
+        src: str | os.PathLike[str], dst: str | os.PathLike[str]
+    ) -> None:
+        """Count atomic replace calls while delegating to os.replace."""
+        nonlocal replace_calls
+        replace_calls += 1
+        real_replace(src, dst)
+
+    def interrupt_command(
+        cmd: list[str],
+        cwd: Path,
+        timeout: int,
+        env: dict[str, str] | None = None,
+    ) -> str:
+        """Overwrite .needs.yaml in place and raise KeyboardInterrupt."""
+        del cmd, timeout, env
+        (cwd / NEEDS_FILE).write_bytes(b"partial interrupted write\n")
+        raise KeyboardInterrupt
+
+    try:
+        with (
+            unittest.mock.patch.object(os, "replace", tracked_replace),
+            unittest.mock.patch.object(
+                sys.modules[__name__], "run_update_command", interrupt_command
+            ),
+        ):
+            regenerate_needs(scratch, _fixture_needs_hooks())
+    except KeyboardInterrupt:
+        if needs_path.read_bytes() != before_bytes or replace_calls != 1:
+            return ["case needs-interrupt: prior bytes were not restored"], 0
+        if _scratch_extra_files(scratch):
+            return ["case needs-interrupt: temporary file left behind"], 0
+        return [], 1
+    return ["case needs-interrupt: expected KeyboardInterrupt"], 0
+
+
 def run_needs_cases(
     repo: Path, temp_dir: Path
 ) -> tuple[list[str], int, int]:
     """Return failures, refusals, and acceptances for .needs.yaml regeneration."""
-    pos_failures, accepted = _run_needs_positive_case(repo, temp_dir)
+    pos_failures, pos_accepted = _run_needs_positive_case(repo, temp_dir)
+    order_failures, order_accepted = _run_needs_after_tidy_case(repo, temp_dir)
+    cmd_failures, cmd_accepted = _run_needs_write_cmd_case(temp_dir)
     specs = _needs_refusal_specs()
     ref_failures: list[str] = []
     refused = sum(
@@ -3324,10 +3655,29 @@ def run_needs_cases(
         for i in range(min(len(specs), MAX_NEEDS_CASES))
     )
     real_failures, real_refused = _run_needs_real_path_refusals(repo, temp_dir)
+    changed_hooks = _needs_writer_hooks(
+        FIXTURE_NEEDS.replace("version: v0.0.0", "version: v0.1.0").replace(
+            FIXTURE_NEEDS_UPDATED_AT, "updated_at: 2026-09-01T08:00:00Z"
+        )
+    )
+    rep_failures, rep_refused = _check_needs_single_replace_fail(
+        temp_dir, changed_hooks
+    )
+    rst_failures, rst_refused = _check_needs_restore_fail(temp_dir, changed_hooks)
+    int_failures, int_refused = _run_needs_interrupt_case(temp_dir)
     return (
-        [*pos_failures, *ref_failures, *real_failures],
-        refused + real_refused,
-        accepted,
+        [
+            *pos_failures,
+            *order_failures,
+            *cmd_failures,
+            *ref_failures,
+            *real_failures,
+            *rep_failures,
+            *rst_failures,
+            *int_failures,
+        ],
+        refused + real_refused + rep_refused + rst_refused + int_refused,
+        pos_accepted + order_accepted + cmd_accepted,
     )
 
 
