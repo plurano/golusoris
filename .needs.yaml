@@ -1880,6 +1880,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.js_yaml
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: jsonc-parser
       version: 3.3.1
@@ -1887,6 +1888,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.jsonc_parser
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: markdownlint
       version: 0.42.1
@@ -1894,6 +1896,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.markdownlint
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: micromark
       version: 4.0.3
@@ -1901,6 +1904,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.micromark
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: micromark-extension-mdxjs
       version: 3.0.0
@@ -1908,6 +1912,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.micromark_extension_mdxjs
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: parse5
       version: 8.1.1
@@ -1915,6 +1920,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.parse5
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: smol-toml
       version: 1.9.1
@@ -1922,6 +1928,7 @@ dependencies:
       ecosystem: npm
       capability: ui.external.smol_toml
       status: gap
+      target_builder_kit: golusoris/sveltesentio
       notes: External npm dependency requiring a target framework adapter or evaluation
     - package: github.com/ethereum/go-ethereum
       version: v1.17.12

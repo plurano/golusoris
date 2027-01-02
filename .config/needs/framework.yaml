@@ -7,5 +7,7 @@ framework:
   targets:
     go:
       module: github.com/golusoris/golusoris
-      builder_kits: [golusoris/golusoris, golusoris/goenvoy, golusoris/sveltesentio]
+      builder_kits: [golusoris/golusoris, golusoris/goenvoy]
       contract: ../../capabilities.yaml
+    typescript:
+      builder_kits: [golusoris/sveltesentio]
