@@ -21,7 +21,7 @@ jobs:
        contains(github.event.issue.body, '[x]'))
     runs-on: cauda-k8s-office-canary
     container:
-      image: docker.io/renovate/renovate:44@sha256:35777dd4aa87beee05ba64c7728a2c5e3c70687fdb654909710bac93c697efd1
+      image: docker.io/renovate/renovate:45@sha256:d8abe19e6f599bead69089e3fee29fb2510667a95992bd20094c18e07cbcd7cc
     timeout-minutes: 30
     steps:
       - name: Run Renovate scoped to this repository
