@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+import composite_expand
 import workflow_actor_policy
 
 MIRROR = "plurano/horistes/actions/docker-hub-mirror"
@@ -159,9 +160,10 @@ def job_findings(where: str, steps: list[Step], reusable_only: bool) -> list[Fin
 def parse_workflow(path: Path) -> dict:
     """Decode one workflow with the shared pinned parser; a parser failure is a ValueError."""
     try:
-        document = workflow_actor_policy._parse_document(
-            path.read_text(encoding="utf-8")
-        )
+        text = path.read_text(encoding="utf-8")
+        if "./.github/actions/publish-tiny-image" in text:
+            text = composite_expand.expand_workflow(path)
+        document = workflow_actor_policy._parse_document(text)
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
         raise ValueError(f"cannot parse: {exc}") from exc
     if document.get("error"):

@@ -76,9 +76,12 @@
     },
     {
       "customType": "regex",
-      "description": "Update the rebuild QEMU installer tag and immutable digest as one pair.",
+      "description": "Update the QEMU installer tag and immutable digest as one pair.",
       "managerFilePatterns": [
-        "/^\\.github/workflows/rebuild-on-base\\.yml$/"
+        "/^\\.github/workflows/rebuild-on-base\\.yml$/",
+        "/^\\.github/workflows/tiny-litert-sidecar-image\\.yml$/",
+        "/^\\.github/workflows/tiny-trainer-images\\.yml$/",
+        "/^\\.github/actions/publish-tiny-image/action\\.yml$/"
       ],
       "matchStrings": [
         "image: docker\\.io/tonistiigi/binfmt:(?<currentValue>qemu-v[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"

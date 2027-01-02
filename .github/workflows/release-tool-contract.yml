@@ -14,6 +14,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
+      - .github/actions/publish-tiny-image/action.yml
+      - .github/actions/setup-image-signing/action.yml
       - .github/workflows/release-build.yml
       - .github/workflows/release-go.yml
       - .github/workflows/release-tool-contract.yml
@@ -22,6 +24,7 @@ on:
       - .github/workflows/tiny-trainer-images.yml
       - .github/workflows/verify-provenance.yml
       - .node-version
+      - scripts/ci/composite_expand.py
       - scripts/ci/export-release-tool-pins.sh
       - tools/tool-versions.env
 
@@ -52,15 +55,7 @@ jobs:
         shell: bash
         run: bash scripts/ci/export-release-tool-pins.sh
 
-      - name: Install pinned cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: v${{ env.COSIGN_VERSION }}
-
-      - name: Install pinned Syft
-        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          syft-version: v${{ env.SYFT_VERSION }}
+      - uses: ./.github/actions/setup-image-signing
 
       - name: Install pinned GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -116,8 +111,6 @@ jobs:
           node --version
           docker info
           buildx_version="$(docker buildx version)"; grep -Eq "^github.com/docker/buildx v${BUILDX_VERSION//./\\.}([[:space:]]|$)" <<<"$buildx_version"
-          cosign_version="$(cosign version)"; grep -Eq "^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\+dirty)?[[:space:]]*$" <<<"$cosign_version"
-          syft_version="$(syft version)"; grep -Eq "Version:[[:space:]]+${SYFT_VERSION//./\\.}([[:space:]]|$)" <<<"$syft_version"
           goreleaser_version="$(goreleaser --version)"; grep -Eq "GitVersion:[[:space:]]+v?${GORELEASER_VERSION//./\\.}([[:space:]]|$)" <<<"$goreleaser_version"
           test "$(node --version)" = "v${NODE_VERSION}"
           test "$(gitleaks version)" = "$GITLEAKS_VERSION"

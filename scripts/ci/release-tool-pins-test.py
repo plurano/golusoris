@@ -16,8 +16,10 @@ import unittest
 from collections.abc import Iterator
 from pathlib import Path
 from typing import NamedTuple
+from unittest import mock
 
 import workflow_aliases
+from composite_expand import MAX_LINES, expand_workflow, read_bounded_lines
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -109,7 +111,6 @@ ENV_LINE_RE = re.compile(r"^([A-Z0-9_]+)=(.*)$")
 RUN_INLINE_RE = re.compile(r"^(?P<pre>\s*(?:-\s+)?)run:\s+(?P<cmd>[^|>\s].*)$")
 RUN_BLOCK_RE = re.compile(r"^(?P<pre>\s*(?:-\s+)?)run:\s*[|>][-+0-9]*\s*(?:#.*)?$")
 MAX_FILES = 16
-MAX_LINES = 4096
 LOOKAHEAD_LINES = 6
 
 
@@ -130,17 +131,6 @@ class Assertion(NamedTuple):
 def is_comment_line(line: str) -> bool:
     # Identifies comment lines starting with hash after leading whitespace.
     return line.lstrip().startswith("#")
-
-
-def read_bounded_lines(path: Path) -> list[str]:
-    # A file past the bound fails instead of being checked only in part.
-    lines: list[str] = []
-    with path.open("r", encoding="utf-8") as f:
-        for idx, line in enumerate(f):
-            if idx >= MAX_LINES:
-                raise ValueError(f"{path}: more than {MAX_LINES} lines")
-            lines.append(line)
-    return lines
 
 
 def compile_js_regex(pattern: str) -> re.Pattern[str]:
@@ -262,7 +252,7 @@ def parse_workflow_file(
     """Parses action pins and assertions in single workflow pass."""
     if not path.is_file():
         return [], [], [], [f"{rel_path}:1: tool: file does not exist"]
-    lines = workflow_aliases.expand([line.rstrip("\n") for line in read_bounded_lines(path)])
+    lines = workflow_aliases.expand(expand_workflow(path).splitlines())
     pins: list[Pin] = []
     assertions: list[Assertion] = []
     problems: list[str] = []
@@ -739,6 +729,220 @@ def apply_renovate_bump(root: Path, config: dict, target_dep: str, new_val: str)
                     return match.group(0)
                 content = rx.sub(replace_match, content)
             file_path.write_text(content, encoding="utf-8")
+
+
+class CompositeExpansionTest(unittest.TestCase):
+    """Apply one defect at a time to the same nested calls the release readers see."""
+
+    def setUp(self) -> None:
+        """Isolate both actions so each mutation reaches the actual expansion path."""
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.caller = self.root / ".github/workflows/tiny-trainer-images.yml"
+        self.publish = self.root / ".github/actions/publish-tiny-image/action.yml"
+        self.signing = self.root / ".github/actions/setup-image-signing/action.yml"
+        for path in (self.caller, self.publish, self.signing):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((REPO_ROOT / path.relative_to(self.root)).read_bytes())
+
+    def refuse(self, path: Path, old: str, new: str, error: str) -> None:
+        """Require the precise refusal so unrelated parsing errors cannot pass."""
+        original = path.read_text(encoding="utf-8")
+        self.assertIn(old, original)
+        path.write_text(original.replace(old, new, 1), encoding="utf-8")
+        try:
+            with self.assertRaises(ValueError) as caught:
+                expand_workflow(self.caller)
+            self.assertEqual(str(caught.exception), error)
+        finally:
+            path.write_text(original, encoding="utf-8")
+
+    def test_planted_composite_pin_drift(self) -> None:
+        """A literal inside the nested installer must fail the caller's pin check."""
+        rel = self.caller.relative_to(self.root).as_posix()
+        self.assertEqual(parse_workflow_file(self.caller, rel)[3], [])
+        source = self.signing.read_text(encoding="utf-8")
+        self.signing.write_text(source.replace("v${{ env.COSIGN_VERSION }}", "v0.0.0"), encoding="utf-8")
+        problems = parse_workflow_file(self.caller, rel)[3]
+        self.assertTrue(any("cosign: literal pin v0.0.0" in problem for problem in problems), problems)
+
+    def test_call_refusals(self) -> None:
+        """Refuse ambiguous, skipped and incomplete calls, including nested guards."""
+        for key in ("if", "continue-on-error"):
+            for path, target, spaces in (
+                (self.caller, "publish-tiny-image", 8),
+                (self.publish, "setup-image-signing", 6),
+            ):
+                marker = f"uses: ./.github/actions/{target}"
+                self.refuse(path, marker, marker + "\n" + " " * spaces + key + ": false",
+                            f"conditional composite call: {key}")
+        line = "          tag-prefix: tiny-trainers-\n"
+        self.refuse(self.caller, line, line * 2, "duplicate key: tag-prefix")
+        self.refuse(self.caller, line, line + "          extra: true\n", "unknown input: extra")
+        self.refuse(self.caller, line, "", "missing required input: tag-prefix")
+        self.refuse(self.caller, "          workflow-file: tiny-trainer-images.yml\n", "",
+                    "missing required input: workflow-file")
+        self.refuse(self.publish, "inputs.context", "inputs.unknown", "unknown input: unknown")
+        self.refuse(self.publish, "setup-image-signing", "other", "unknown local composite: ./.github/actions/other")
+        self.refuse(self.publish, "      id: candidate", "      id: x\n      id: candidate", "duplicate key: id")
+        for key in ("workflow-file", "tag-prefix"):
+            self.refuse(self.publish, f"  {key}:\n", f"  {key}:\n    default: ''\n",
+                        f"unsupported input declaration: {key}")
+
+    def test_unsupported_call_shapes(self) -> None:
+        """A missing id, folded path or extra mapping must never produce a partial expansion."""
+        self.refuse(self.caller, "        id: publish\n", "",
+                    "missing composite id: ./.github/actions/publish-tiny-image")
+        self.refuse(self.caller, "uses: ./.github/actions/publish-tiny-image",
+                    "uses: >-\n          ./.github/actions/publish-tiny-image",
+                    "unsupported local composite syntax")
+        self.refuse(self.caller, "tag-prefix: tiny-trainers-", "tag-prefix: |\n            tiny-trainers-",
+                    "unsupported input value: tag-prefix")
+        self.refuse(self.caller, "        id: publish", "        id: publish\n        env:\n          X: true",
+                    "unsupported composite call: ./.github/actions/publish-tiny-image")
+        self.refuse(self.publish, "value: ${{ steps.image.outputs.digest }}", "value: bad",
+                    "unsupported composite output: digest")
+        self.refuse(self.publish, "${{ inputs.context }}", "${{ inputs['context'] }}",
+                    "unsupported composite input expression")
+
+    def test_unexpanded_local_call_syntax(self) -> None:
+        """Refuse non-canonical YAML forms that could pass a local action unexpanded."""
+        call = "      - uses: ./.github/actions/publish-tiny-image\n        id: publish"
+        use_step = "      - uses: ./.github/actions/publish-tiny-image"
+        use_field = "uses: ./.github/actions/publish-tiny-image"
+        multiline_flow = "\n".join((
+            "      - {",
+            "          uses: ./.github/actions/publish-tiny-image,",
+            "          id: publish",
+            "        }",
+        ))
+        after_go = "\n".join((
+            "      - uses: ./.github/actions/setup-go",
+            "      -",
+            "        uses: ./.github/actions/publish-tiny-image",
+        ))
+        cases = (
+            ("flow-single-line", call, "      - {uses: ./.github/actions/publish-tiny-image, id: publish}"),
+            ("flow-multi-line", call, multiline_flow),
+            ("bare-dash", use_step, "      -\n        uses: ./.github/actions/publish-tiny-image"),
+            ("bare-dash-after-setup-go", use_step, after_go),
+            ("extra-spaces-after-dash", use_step, "      -  uses: ./.github/actions/publish-tiny-image"),
+            ("double-quoted-key", use_field, '"uses": ./.github/actions/publish-tiny-image'),
+            ("single-quoted-key", use_field, "'uses': ./.github/actions/publish-tiny-image"),
+            ("quoted-key-folded", use_field, '"uses": >-\n          ./.github/actions/publish-tiny-image'),
+            ("quoted-value", use_field, 'uses: "./.github/actions/publish-tiny-image"'),
+            ("escaped-slash", use_field, r'uses: ".\x2f.github/actions/publish-tiny-image"'),
+            ("escaped-dots", use_field, r'uses: "\x2e/\x2egithub/actions/publish-tiny-image"'),
+            ("escaped-key-and-value", use_field, r'"u\x73es": ".\x2f.github/actions/publish-tiny-image"'),
+            ("space-before-colon", use_field, "uses : ./.github/actions/publish-tiny-image"),
+            ("extra-space-after-colon", use_field, "uses:  ./.github/actions/publish-tiny-image"),
+            ("space-before-colon-next-line", use_field, "uses :\n          ./.github/actions/publish-tiny-image"),
+        )
+        for label, old, new in cases:
+            with self.subTest(label):
+                self.refuse(self.caller, old, new, "unsupported local composite syntax")
+
+    def test_expansion_bounds(self) -> None:
+        """Refuse oversized input, oversized output and cycles before returning any steps."""
+        self.refuse(self.signing, "runs:", "\n" * MAX_LINES + "runs:", f"{self.signing}: more than {MAX_LINES} lines")
+        self.refuse(self.signing, "    - name: Install pinned cosign",
+                    "    - name: Install pinned cosign" + "\n" * (MAX_LINES - 100),
+                    f"expanded workflow: more than {MAX_LINES} lines")
+        self.refuse(self.signing, "    - name: Install pinned cosign",
+                    "    - uses: ./.github/actions/setup-image-signing\n    - name: Install pinned cosign",
+                    "composite expansion exceeds 4 levels")
+
+    def test_oversized_input_through_symlinked_tmpdir(self) -> None:
+        """Resolve a symlinked TMPDIR in setUp so oversized-input paths match fixture paths."""
+        real = self.root / "real-tmp"
+        real.mkdir()
+        link = self.root / "linked-tmp"
+        try:
+            link.symlink_to(real, target_is_directory=True)
+        except OSError as error:
+            self.skipTest(f"symlinks unsupported: {error}")
+        case = CompositeExpansionTest("test_expansion_bounds")
+        with mock.patch.object(tempfile, "tempdir", str(link)):
+            case.setUp()
+            try:
+                case.refuse(
+                    case.signing,
+                    "runs:",
+                    "\n" * MAX_LINES + "runs:",
+                    f"{case.signing}: more than {MAX_LINES} lines",
+                )
+            finally:
+                case.doCleanups()
+
+    def test_composite_run_safety(self) -> None:
+        """Refuse expression interpolation, implicit shells and permissive scripts."""
+        for expression in ("inputs.version", "github.sha", "matrix.trainer"):
+            self.refuse(self.publish, "git rev-parse HEAD", "echo ${{ " + expression + " }}",
+                        "expression in composite run")
+        with self.subTest("comment-expression-literal"):
+            self.refuse(self.publish, "        checked_out_sha=$(git rev-parse HEAD)",
+                        "        # ${{ github.head_ref }}\n        checked_out_sha=$(git rev-parse HEAD)",
+                        "expression in composite run")
+        with self.subTest("comment-expression-folded"):
+            self.refuse(self.signing, "      run: |\n        set -euo pipefail",
+                        "      run: >-\n        # ${{ github.head_ref }}",
+                        "expression in composite run")
+        with self.subTest("comment-before-strict-mode"):
+            self.refuse(self.signing, "set -euo pipefail",
+                        "# note before strict mode\n        set -euo pipefail",
+                        "composite run requires set -euo pipefail")
+        self.refuse(self.publish, "shell: bash", "shell: sh", "composite run requires shell: bash")
+        self.refuse(self.signing, "set -euo pipefail", "set -eu", "composite run requires set -euo pipefail")
+        self.refuse(self.publish, "registry: ghcr.io", "registry: ${{ inputs.token }}",
+                    "unexpected publish token use")
+        self.refuse(self.publish, "password: ${{ inputs.token }}", "password: other",
+                    "unexpected publish token use")
+
+    def test_allowed_local_action_references_and_comments(self) -> None:
+        """Keep paths filters, comments, shell scripts and exempt local actions working."""
+        caller = self.caller.read_text(encoding="utf-8")
+        caller = caller.replace(
+            "on:\n  pull_request:\n",
+            "on:\n  pull_request:\n    paths:\n      - ./.github/actions/publish-tiny-image/action.yml\n",
+            1,
+        )
+        inserted = "\n".join((
+            "      # uses: ./.github/actions/publish-tiny-image",
+            "      - uses: ./.github/actions/setup-go",
+            "      - uses: ./.github/actions/install-cgo-libs",
+            "      - name: Inspect local action path",
+            "        shell: bash",
+            "        run: |",
+            "          test -f ./.github/actions/publish-tiny-image/action.yml",
+            "      - name: Inline inspect",
+            "        run: test -d ./.github/actions/publish-tiny-image",
+            "      - name: Configure Docker Hub mirror",
+        ))
+        caller = caller.replace("      - name: Configure Docker Hub mirror", inserted, 1)
+        self.caller.write_text(caller, encoding="utf-8")
+        with_comments = "\n".join((
+            "      shell: bash",
+            "      # YAML comment between keys",
+            "      run: |",
+            "        set -euo pipefail",
+            "        # ordinary shell comment",
+        ))
+        publish = self.publish.read_text(encoding="utf-8").replace(
+            "      shell: bash\n      run: |\n        set -euo pipefail",
+            with_comments,
+            1,
+        )
+        self.publish.write_text(publish, encoding="utf-8")
+        expanded = expand_workflow(self.caller)
+        self.assertIn("# ordinary shell comment", expanded)
+        self.assertIn("uses: ./.github/actions/setup-go", expanded)
+        self.assertIn("uses: ./.github/actions/install-cgo-libs", expanded)
+
+    def test_release_paths(self) -> None:
+        """Keep the live runner contract on changes to every source of publication policy."""
+        text = (REPO_ROOT / ".github/workflows/release-tool-contract.yml").read_text(encoding="utf-8")
+        paths = text.split("    paths:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        for path in (self.caller, self.publish, self.signing, self.root / "scripts/ci/composite_expand.py"):
+            self.assertIn("      - " + path.relative_to(self.root).as_posix(), paths)
 
 
 class ReleaseToolPinsTest(unittest.TestCase):

@@ -200,17 +200,74 @@ for workflow in "$repo_root"/.github/workflows/*.yml "$repo_root"/.gitea/workflo
 	fi
 done
 
+# Expand both .yml and .yaml workflows so recursive policy scans cover either extension.
+expand_workflows() {
+	local source="${1:?expected a source folder}" target="${2:?expected a target folder}" workflow
+	mkdir -p "$target" || return 1
+	for workflow in "$source"/*.yml "$source"/*.yaml; do
+		[[ -e "$workflow" || -L "$workflow" ]] || continue
+		python3 -B "$repo_root/scripts/ci/composite_expand.py" "$workflow" >"$target/${workflow##*/}" || return 1
+	done
+}
+
+# Prove expand_workflows handles both extensions, missing globs and expansion errors under if/||.
+check_expand_workflows() {
+	local root="$install_suite/expand-fixture" source target
+	local -a files=()
+	source="$root/.github/workflows"
+	target="$install_suite/expand-target"
+	mkdir -p "$source" "$root/.github/actions" || return 1
+	cp -R "$repo_root/.github/actions/setup-image-signing" "$root/.github/actions/" || return 1
+	printf 'name: a\non: push\njobs: {}\n' >"$source/a.yml" || return 1
+	printf 'name: b\non: push\njobs:\n  b:\n    runs-on: ubuntu-26.04\n    steps:\n      - uses: ./.github/actions/setup-image-signing\n' \
+		>"$source/b.yaml" || return 1
+	expand_workflows "$source" "$target/both" || return 1
+	if [[ ! -f "$target/both/a.yml" || ! -f "$target/both/b.yaml" ]] ||
+		! grep -Fq 'sigstore/cosign-installer' "$target/both/b.yaml"; then
+		printf 'expand_workflows missed .yml or .yaml output\n' >&2
+		return 1
+	fi
+	rm "$source/b.yaml" || return 1
+	expand_workflows "$source" "$target/yml-only" || return 1
+	files=("$target/yml-only"/*)
+	if [[ "${files[*]}" != "$target/yml-only/a.yml" || ! -f "$target/yml-only/a.yml" ]]; then
+		printf 'expand_workflows failed on a folder without .yaml files\n' >&2
+		return 1
+	fi
+	printf 'name: b\non: push\njobs: {}\n' >"$source/b.yaml" || return 1
+	rm "$source/a.yml" || return 1
+	expand_workflows "$source" "$target/yaml-only" || return 1
+	files=("$target/yaml-only"/*)
+	if [[ "${files[*]}" != "$target/yaml-only/b.yaml" || ! -f "$target/yaml-only/b.yaml" ]]; then
+		printf 'expand_workflows failed on a folder without .yml files\n' >&2
+		return 1
+	fi
+	printf 'name: bad\non: push\njobs:\n  bad:\n    steps:\n      - uses: ./.github/actions/unknown\n' \
+		>"$source/a.yml" || return 1
+	if expand_workflows "$source" "$target/bad" 2>/dev/null; then
+		printf 'expand_workflows ignored a failing expansion\n' >&2
+		return 1
+	fi
+	rm -rf "$root" "$target"
+}
+
+install_suite="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-tool-installs.XXXXXX")"
+trap 'rm -rf "$install_suite"' EXIT
+check_expand_workflows
+expanded_workflows="$install_suite/.github/workflows"
+expand_workflows "$repo_root/.github/workflows" "$expanded_workflows"
+
 cosign_version_pattern="^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\\+dirty)?[[:space:]]*\$"
 # shellcheck disable=SC2016 # Literal workflow guard text; the workflow shell expands it, not this test.
 cosign_version_guard='cosign_version="$(cosign version)"; grep -Eq "^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\+dirty)?[[:space:]]*$" <<<"$cosign_version"'
 cosign_version_workflows=(
-	"$repo_root/.github/workflows/rebuild-on-base.yml"
-	"$repo_root/.github/workflows/release-build.yml"
-	"$repo_root/.github/workflows/release-go.yml"
-	"$repo_root/.github/workflows/release-tool-contract.yml"
-	"$repo_root/.github/workflows/tiny-litert-sidecar-image.yml"
-	"$repo_root/.github/workflows/tiny-trainer-images.yml"
-	"$repo_root/.github/workflows/verify-provenance.yml"
+	"$expanded_workflows/rebuild-on-base.yml"
+	"$expanded_workflows/release-build.yml"
+	"$expanded_workflows/release-go.yml"
+	"$expanded_workflows/release-tool-contract.yml"
+	"$expanded_workflows/tiny-litert-sidecar-image.yml"
+	"$expanded_workflows/tiny-trainer-images.yml"
+	"$expanded_workflows/verify-provenance.yml"
 )
 for workflow in "${cosign_version_workflows[@]}"; do
 	if ! grep -Fq "$cosign_version_guard" "$workflow"; then
@@ -220,7 +277,7 @@ for workflow in "${cosign_version_workflows[@]}"; do
 	fi
 done
 if grep -rHnF 'cosign version' \
-	"$repo_root/.github/workflows" "$repo_root/scripts" | \
+	"$expanded_workflows" "$repo_root/scripts" | \
 	grep -Fv "$repo_root/scripts/ci/tool-versions_test.sh:" | \
 	grep -Fv '# renovate:' | \
 	grep -Fv "$cosign_version_guard"; then
@@ -401,10 +458,8 @@ check_ci_go_defaults() {
 	done
 }
 
-check_release_tool_installs "$repo_root/.github/workflows"
-check_ci_go_defaults "$repo_root/.github/workflows/ci-go.yml"
-install_suite="$(mktemp -d "${TMPDIR:-/tmp}/golusoris-tool-installs.XXXXXX")"
-trap 'rm -rf "$install_suite"' EXIT
+check_release_tool_installs "$expanded_workflows"
+check_ci_go_defaults "$expanded_workflows/ci-go.yml"
 for mutation in missing-digest short-digest long-digest invalid-version broken-pair double-tracking; do
 	fixture="$install_suite/llvm-mingw-$mutation.env"
 	expected_error='llvm-mingw requires one dated version and one SHA-256 archive digest'
@@ -436,9 +491,9 @@ done
 expect_install_rejection() {
 	local name="$1" file="$2" expression="$3"
 	rm -rf "${install_suite:?}/${name:?}"
-	cp -R "$repo_root/.github/workflows" "$install_suite/$name"
+	cp -R "$expanded_workflows" "$install_suite/$name"
 	sed -i "$expression" "$install_suite/$name/$file"
-	if cmp -s "$repo_root/.github/workflows/$file" "$install_suite/$name/$file"; then
+	if cmp -s "$expanded_workflows/$file" "$install_suite/$name/$file"; then
 		printf 'negative control %s did not mutate %s\n' "$name" "$file" >&2
 		exit 1
 	fi
@@ -472,9 +527,9 @@ expect_ci_go_default_rejection() {
 	local name="$1" expression="$2"
 	rm -rf "${install_suite:?}/${name:?}"
 	mkdir -p "$install_suite/$name"
-	cp "$repo_root/.github/workflows/ci-go.yml" "$install_suite/$name/ci-go.yml"
+	cp "$expanded_workflows/ci-go.yml" "$install_suite/$name/ci-go.yml"
 	sed -i "$expression" "$install_suite/$name/ci-go.yml"
-	if cmp -s "$repo_root/.github/workflows/ci-go.yml" "$install_suite/$name/ci-go.yml"; then
+	if cmp -s "$expanded_workflows/ci-go.yml" "$install_suite/$name/ci-go.yml"; then
 		printf 'negative control %s did not mutate ci-go.yml\n' "$name" >&2
 		exit 1
 	fi
@@ -495,16 +550,17 @@ goreleaser_version_guard='goreleaser_version="$(goreleaser --version)"; grep -Eq
 # shellcheck disable=SC2016 # Literal workflow guard text; the workflow shell expands it, not this test.
 syft_version_guard='syft_version="$(syft version)"; grep -Eq "Version:[[:space:]]+${SYFT_VERSION//./\\.}([[:space:]]|$)" <<<"$syft_version"'
 goreleaser_version_workflows=(
-	"$repo_root/.github/workflows/release-build.yml"
-	"$repo_root/.github/workflows/release-go.yml"
-	"$repo_root/.github/workflows/release-tool-contract.yml"
+	"$expanded_workflows/release-build.yml"
+	"$expanded_workflows/release-go.yml"
+	"$expanded_workflows/release-tool-contract.yml"
 )
 syft_version_workflows=(
-	"$repo_root/.github/workflows/rebuild-on-base.yml"
-	"$repo_root/.github/workflows/release-build.yml"
-	"$repo_root/.github/workflows/release-go.yml"
-	"$repo_root/.github/workflows/release-tool-contract.yml"
-	"$repo_root/.github/workflows/tiny-trainer-images.yml"
+	"$expanded_workflows/tiny-litert-sidecar-image.yml"
+	"$expanded_workflows/rebuild-on-base.yml"
+	"$expanded_workflows/release-build.yml"
+	"$expanded_workflows/release-go.yml"
+	"$expanded_workflows/release-tool-contract.yml"
+	"$expanded_workflows/tiny-trainer-images.yml"
 )
 for workflow in "${goreleaser_version_workflows[@]}"; do
 	if ! grep -Fq "$goreleaser_version_guard" "$workflow"; then
@@ -521,14 +577,14 @@ for workflow in "${syft_version_workflows[@]}"; do
 	fi
 done
 if grep -rHnF 'goreleaser --version' \
-	"$repo_root/.github/workflows" "$repo_root/scripts" | \
+	"$expanded_workflows" "$repo_root/scripts" | \
 	grep -Fv "$repo_root/scripts/ci/tool-versions_test.sh:" | \
 	grep -Fv "$goreleaser_version_guard"; then
 	printf 'GoReleaser version guard diverges from the locked runner contract\n' >&2
 	exit 1
 fi
 if grep -rHnF 'syft version' \
-	"$repo_root/.github/workflows" "$repo_root/scripts" | \
+	"$expanded_workflows" "$repo_root/scripts" | \
 	grep -Fv "$repo_root/scripts/ci/tool-versions_test.sh:" | \
 	grep -Fv '# renovate:' | \
 	grep -Fv "$syft_version_guard"; then
@@ -556,10 +612,10 @@ if grep -Eq "$syft_version_pattern" <<<"Version: ${SYFT_VERSION}0"; then
 fi
 
 sbom_attestation_workflows=(
-	"$repo_root/.github/workflows/rebuild-on-base.yml"
-	"$repo_root/.github/workflows/release-go.yml"
-	"$repo_root/.github/workflows/tiny-litert-sidecar-image.yml"
-	"$repo_root/.github/workflows/tiny-trainer-images.yml"
+	"$expanded_workflows/rebuild-on-base.yml"
+	"$expanded_workflows/release-go.yml"
+	"$expanded_workflows/tiny-litert-sidecar-image.yml"
+	"$expanded_workflows/tiny-trainer-images.yml"
 )
 for workflow in "${sbom_attestation_workflows[@]}"; do
 	if ! grep -Fq 'artifact-metadata: write' "$workflow" || \
@@ -588,7 +644,7 @@ for relative_workflow in "${attestation_workflow_paths[@]}"; do
 	fi
 done
 mapfile -t discovered_attestation_workflows < <(
-	cd "$repo_root"
+	cd "$install_suite"
 	grep -lE 'uses:[[:space:]]+actions/attest(-build-provenance)?@' .github/workflows/*.yml | sort
 )
 if [[ "${discovered_attestation_workflows[*]}" != "${attestation_workflow_paths[*]}" ]]; then
@@ -597,7 +653,7 @@ if [[ "${discovered_attestation_workflows[*]}" != "${attestation_workflow_paths[
 	exit 1
 fi
 if git -C "$repo_root" grep -nF 'cosign attach sbom' -- \
-	'.github/workflows/*.yml' '.gitea/workflows/*.yml' 'scripts/**/*.sh' \
+	'.github/actions/*/action.yml' '.github/workflows/*.yml' '.gitea/workflows/*.yml' 'scripts/**/*.sh' \
 	':(exclude)scripts/ci/tool-versions_test.sh' \
 	':(exclude)scripts/ci/lib/publish-policy.sh' \
 	':(exclude)scripts/ci/tiny-trainer-publish-policy_test.sh' \

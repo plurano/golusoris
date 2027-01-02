@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 lusoris <lusoris@pm.me>
+# SPDX-License-Identifier: EUPL-1.2
+
+name: Set up image signing
+description: Install and verify the pinned Cosign and Syft tools
+
+runs:
+  using: composite
+  steps:
+    - name: Install pinned cosign
+      uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      with:
+        cosign-release: v${{ env.COSIGN_VERSION }}
+
+    - name: Install pinned Syft
+      uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      with:
+        syft-version: v${{ env.SYFT_VERSION }}
+
+    - name: Verify supply-chain tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        command -v cosign
+        command -v gh
+        command -v syft
+        cosign_version="$(cosign version)"; grep -Eq "^GitVersion:[[:space:]]+v?${COSIGN_VERSION//./\\.}(\+dirty)?[[:space:]]*$" <<<"$cosign_version"
+        syft_version="$(syft version)"; grep -Eq "Version:[[:space:]]+${SYFT_VERSION//./\\.}([[:space:]]|$)" <<<"$syft_version"

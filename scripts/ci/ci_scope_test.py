@@ -227,6 +227,27 @@ class CiScopeTest(unittest.TestCase):
         self.assertIn("global trigger: .github/actions/setup-go/action.yml", proc.stderr)
         self.assertIn("k8s/nri", proc.stdout.splitlines())
 
+    def test_publish_sources_force_full_mode(self) -> None:
+        """Each shared source must trigger the same gates as either caller alone."""
+        for path in (
+            ".github/actions/publish-tiny-image/action.yml",
+            ".github/actions/setup-image-signing/action.yml",
+            "scripts/ci/composite_expand.py",
+            ".github/workflows/tiny-litert-sidecar-image.yml",
+            ".github/workflows/tiny-trainer-images.yml",
+        ):
+            with self.subTest(path=path):
+                base = self._git("rev-parse", "HEAD").strip()
+                source = self.repo / path
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_text("changed\n", encoding="utf-8")
+                self._git("add", path)
+                self._git("commit", "-m", "change publish source")
+                proc = self._run_scope("modules", base=base)
+                self.assertEqual(proc.returncode, 0)
+                self.assertIn(f"global trigger: {path}", proc.stderr)
+                self.assertIn("k8s/nri", proc.stdout.splitlines())
+
     def test_negative_ruff_config_change_lints_every_python_file(self) -> None:
         """A ruff.toml-only change selects every Python file, not none."""
         (self.repo / "tool.py").write_text("value = 1\n", encoding="utf-8")

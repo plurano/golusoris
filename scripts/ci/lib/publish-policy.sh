@@ -34,6 +34,8 @@ expected_pins() {
 publish_literals() {
 	cat <<-'LINES'
 	ref: ${{ github.sha }}
+	version=${REF_NAME#"$TAG_PREFIX"}
+	expected_tag="$TAG_PREFIX$version"
 	if [[ "$REF_TYPE" != tag || "$REF_NAME" != "$expected_tag" || \
 	"$FULL_REF" != "refs/tags/$expected_tag" ]]; then
 	checked_out_sha=$(git rev-parse HEAD)
@@ -48,9 +50,7 @@ publish_literals() {
 	LINES
 	printf '%s\n' \
 		"PUBLISH_ENABLED: \${{ vars.$enable_variable }}" \
-		"- '${tag_prefix}v*.*.*'" \
-		"version=\${REF_NAME#$tag_prefix}" \
-		"expected_tag=\"$tag_prefix\$version\""
+		"- '${tag_prefix}v*.*.*'"
 }
 
 # A build-only step must not supply a missing publication command.
@@ -110,11 +110,11 @@ expected_publish_outline() {
 	cat <<-'EOF'
 	      IMAGE_REGISTRY: ghcr.io
 	    steps:
-	      - name: Compute image repository
-	        shell: bash
 	      - uses: actions/checkout
 	EOF
 	expected_image_setup || return 1
+	printf '%s\n' '      - name: Compute image repository' '        shell: bash'
+	expected_pins || return 1
 	expected_release_steps
 }
 
@@ -210,6 +210,8 @@ check_identity_run() {
 	expected="$(printf '%s\n' \
 		'        shell: bash' \
 		'        env:' \
+		"          WORKFLOW_FILE: $workflow_file" \
+		"          TAG_PREFIX: $tag_prefix" \
 		"          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}" \
 		"          IMAGE: \${{ env.IMAGE_REPO }}@\${{ steps.image.outputs.digest }}" \
 		"          SOURCE_REF: \${{ github.ref }}" \
@@ -219,7 +221,7 @@ check_identity_run() {
 		'          set -euo pipefail' \
 		"          $verifier_command \\" \
 		"            \"\$IMAGE\" \"\$SOURCE_REPOSITORY\" \"\$SOURCE_SHA\" \"\$SOURCE_REF\" \\" \
-		"            $workflow_file $tag_prefix")" || return 1
+		"            \"\$WORKFLOW_FILE\" \"\$TAG_PREFIX\"")" || return 1
 	if [[ "$actual" != "$expected" ]]; then
 		printf '%s must run %s exactly with %s %s\n' "$path" "$identity_step" "$workflow_file" "$tag_prefix" >&2
 		return 1
@@ -525,7 +527,7 @@ check_publish_mutations() {
 # Check the verifier binding even when its command still occurs exactly once.
 check_identity_prefix() {
 	local copy="$suite_root/bad-verifier-prefix.yml"
-	sed 's/^\( *tiny-[a-z-]*\.yml \)tiny-[a-z-]*-$/\1bad-prefix-/' "$1" >"$copy" || return 1
+	sed "/Verify published supply-chain identity/,\$s/TAG_PREFIX: .*/TAG_PREFIX: bad-prefix-/" "$1" >"$copy" || return 1
 	expect_failure_msg --exact "$copy must run $identity_step exactly with $workflow_file $tag_prefix" check_workflow "$copy"
 }
 
@@ -552,6 +554,346 @@ check_identity_lines() {
 	done
 }
 
+# Bind each guard and file to its step so a similar command in a sibling step cannot mask a gap.
+publish_step_controls() {
+	local context script errors sbom trainer common digest_file artifact
+	if [[ "$workflow_file" == tiny-trainer-images.yml ]]; then
+		trainer="\${{ matrix.trainer }}"
+		context="ai/tiny/trainers/$trainer"
+		common='common=ai/tiny/trainers/common'
+		script=scripts/ci/tiny-trainer-smoke.sh
+		errors="$trainer"
+		sbom="$trainer.spdx.json"
+		digest_file="\"\$TRAINER.digest.txt\""
+		artifact="tiny-$trainer"
+	else
+		trainer="''"
+		context=ai/tiny/serve/tflite/sidecar
+		common="''"
+		script=scripts/ci/tiny-litert-sidecar-smoke.sh
+		errors=sidecar
+		sbom=tiny-litert-sidecar.spdx.json
+		digest_file=tiny-litert-sidecar.digest.txt
+		artifact=tiny-litert-sidecar
+	fi
+	publish_validation_controls || return 1
+	publish_candidate_controls || return 1
+	publish_digest_controls
+}
+
+publish_validation_controls() {
+	cat <<-EOF
+	@Resolve and validate immutable version
+	TAG_PREFIX: $tag_prefix
+	DISPATCH_VERSION: \${{ inputs.version }}
+	SOURCE_SHA: \${{ github.sha }}
+	EOF
+	cat <<-'EOF'
+	version=${REF_NAME#"$TAG_PREFIX"}
+	if [[ ! "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	exit 1
+	expected_tag="$TAG_PREFIX$version"
+	if [[ "$REF_TYPE" != tag || "$REF_NAME" != "$expected_tag" || \
+	"$FULL_REF" != "refs/tags/$expected_tag" ]]; then
+	exit 1
+	checked_out_sha=$(git rev-parse HEAD)
+	if [[ "$checked_out_sha" != "$SOURCE_SHA" ]]; then
+	exit 1
+	@Log in to GHCR
+	password: ${{ secrets.GITHUB_TOKEN }}
+	@Resolve trusted resumable immutable tag
+	EOF
+	printf '%s\n' "ERROR_PREFIX: $errors"
+	cat <<-'EOF'
+	error_file="$RUNNER_TEMP/$ERROR_PREFIX-inspect-error"
+	if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+	exit 1
+	python3 -B scripts/ci/tiny-trainer-manifest-identity.py "$digest" --index
+	echo 'exists=true' >> "$GITHUB_OUTPUT"
+	echo "digest=$digest" >> "$GITHUB_OUTPUT"
+	elif grep -Eqi '404 Not Found|manifest unknown|not found' "$error_file"; then
+	echo 'exists=false' >> "$GITHUB_OUTPUT"
+	exit 1
+	@Audit hash-locked dependencies before publishing
+	EOF
+	printf '%s\n' "AUDIT_FOLDER: $context"
+	cat <<-'EOF'
+	case "$AUDIT_FOLDER" in
+	ai/tiny/serve/tflite/sidecar|ai/tiny/trainers/gemma|ai/tiny/trainers/litert) ;;
+	*) printf 'unsupported audit folder: %q\n' "$AUDIT_FOLDER" >&2; exit 1 ;;
+	esac
+	bash scripts/ci/tiny-trainer-locks.sh --audit "$AUDIT_FOLDER"
+	EOF
+}
+
+publish_candidate_controls() {
+	printf '%s\n' "@$push_step" "context: $context" "file: $context/Dockerfile" "build-contexts: $common"
+	cat <<-'EOF'
+	platforms: linux/amd64,linux/arm64
+	outputs: type=image,name=${{ env.IMAGE_REPO }},push-by-digest=true,name-canonical=true,push=true
+	@Select candidate digest
+	EXISTING_DIGEST: ${{ steps.existing.outputs.digest }}
+	PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+	candidate=${EXISTING_DIGEST:-$PUSHED_DIGEST}
+	if [[ ! "$candidate" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+	exit 1
+	python3 -B scripts/ci/tiny-trainer-manifest-identity.py "$candidate" --index
+	echo "digest=$candidate" >> "$GITHUB_OUTPUT"
+	@Smoke exact publish candidate
+	DIGEST: ${{ steps.candidate.outputs.digest }}
+	EOF
+	printf '%s\n' "TRAINER: $trainer" "SMOKE_SCRIPT: $script"
+	cat <<-'EOF'
+	docker pull --platform linux/amd64 "$IMAGE@$digest"
+	case "$SMOKE_SCRIPT" in
+	scripts/ci/tiny-litert-sidecar-smoke.sh|scripts/ci/tiny-trainer-smoke.sh) ;;
+	*) printf 'unsupported smoke script: %q\n' "$SMOKE_SCRIPT" >&2; exit 1 ;;
+	esac
+	TMPDIR="$RUNNER_TEMP" bash "$SMOKE_SCRIPT" ${TRAINER:+"$TRAINER"} "$IMAGE@$digest"
+	@Verify release identity of every platform
+	DIGEST: ${{ steps.candidate.outputs.digest }}
+	for platform in linux/amd64 linux/arm64; do
+	docker buildx imagetools inspect "$IMAGE@$digest" \
+	--format "{{json (index .Image \"$platform\")}}" | \
+	python3 -B scripts/ci/tiny-trainer-manifest-identity.py \
+	--config "$platform" "$SOURCE_URL" "$SOURCE_SHA" "$VERSION"
+	done
+	@Tag verified candidate
+	EOF
+	printf '%s\n' "ERROR_PREFIX: $errors"
+	cat <<-'EOF'
+	DIGEST: ${{ steps.candidate.outputs.digest }}
+	error_file="$RUNNER_TEMP/$ERROR_PREFIX-tag-check-error"
+	if docker buildx imagetools inspect "$IMAGE:$VERSION" \
+	printf 'tag appeared concurrently: %s:%s\n' "$IMAGE" "$VERSION" >&2
+	exit 1
+	elif ! grep -Eqi '404 Not Found|manifest unknown|not found' "$error_file"; then
+	exit 1
+	docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$digest"
+	EOF
+}
+
+publish_digest_controls() {
+	cat <<-'EOF'
+	@Verify immutable published image
+	CANDIDATE_DIGEST: ${{ steps.candidate.outputs.digest }}
+	expected_digest="$CANDIDATE_DIGEST"
+	if [[ ! "$expected_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+	exit 1
+	digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')
+	if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+	exit 1
+	if [[ "$digest" != "$expected_digest" ]]; then
+	exit 1
+	python3 -B scripts/ci/tiny-trainer-manifest-identity.py "$digest" --index
+	echo "digest=$digest" >> "$GITHUB_OUTPUT"
+	@Sign image digest
+	IMAGE: ${{ env.IMAGE_REPO }}@${{ steps.image.outputs.digest }}
+	run: cosign sign --yes "$IMAGE"
+	@Attest build provenance
+	subject-name: ${{ env.IMAGE_REPO }}
+	subject-digest: ${{ steps.image.outputs.digest }}
+	push-to-registry: true
+	@Generate SPDX SBOM
+	EOF
+	printf '%s\n' "SBOM_PATH: $sbom"
+	cat <<-'EOF'
+	syft packages "$IMAGE" -o spdx-json > "$SBOM_PATH"
+	@Attest SBOM
+	subject-name: ${{ env.IMAGE_REPO }}
+	subject-digest: ${{ steps.image.outputs.digest }}
+	EOF
+	printf '%s\n' "sbom-path: $sbom" 'push-to-registry: true' '@Record immutable digest'
+	printf '%s\n' "DIGEST: \${{ steps.image.outputs.digest }}" "VERSION: \${{ steps.version.outputs.value }}" \
+		"printf '%s@%s\\n' \"\$IMAGE\" \"\$DIGEST\" > $digest_file" '@Upload digest and SBOM' \
+		"name: $artifact-\${{ steps.version.outputs.value }}" 'path: |' "${sbom%.spdx.json}.digest.txt" "$sbom" \
+		'if-no-files-found: error' 'retention-days: 90'
+}
+
+# Require the controls in execution order, including each failure exit.
+check_step_controls() {
+	local path="$1" rows
+	rows="$(publish_step_controls)" || return 1
+	awk -v plants="${2:-}" '
+		NR == FNR {
+			if (/^@/) { step = substr($0, 2); next }
+			owner[++total] = step; want[total] = $0; next
+		}
+		/^  [^ #]/ { active = ($0 == "  publish:") }
+		!active { next }
+		/^      - / { step = substr($0, 15); start = FNR; next }
+		{ sub(/^[[:space:]]+/, "") }
+		step == owner[n+1] && $0 == want[n+1] {
+			n++
+			if (plants && $0 != "exit 1" && !/^password:/) print step "\t" (FNR-start) "\t" $0 > plants
+		}
+		END {
+			if (n != total || !total) {
+				print FILENAME " missing or moved control in " owner[n+1] ": " want[n+1]
+				exit 1
+			}
+		}
+	' - "$path" <<<"$rows" >&2
+}
+
+# Isolate one 8-column mapping so sibling blocks and comments cannot satisfy field checks.
+step_block_lines() {
+	awk -v header="        ${1:?expected a block name}:" '
+		/^[[:space:]]*(#|$)/ { next }
+		match($0, /[^ ]/) && RSTART - 1 <= 8 {
+			active = ($0 == header || $0 ~ "^" header "[[:space:]]+#")
+			if (active && ++seen > 1) exit 1
+			next
+		}
+		active && RSTART - 1 == 10 { print }
+	'
+}
+
+# Only the caller can see the published outputs under the composite id.
+check_caller_outputs() {
+	local job record upload line digests=0 versions=0 names=0 ok=true
+	local digest_key='^          [[:space:]]*["'\'']?DIGEST["'\'']?[[:space:]]*:'
+	local version_key='^          [[:space:]]*["'\'']?VERSION["'\'']?[[:space:]]*:'
+	local name_key='^          [[:space:]]*["'\'']?name["'\'']?[[:space:]]*:'
+	job="$(publish_job_block "$1")" || return 1
+	record="$(policy_step_block - 'Record immutable digest' <<<"$job" | step_block_lines env)" || ok=false
+	upload="$(policy_step_block - 'Upload digest and SBOM' <<<"$job" | step_block_lines with)" || ok=false
+	while IFS= read -r line; do
+		if [[ "$line" =~ $digest_key ]]; then
+			digests=$((digests + 1))
+			[[ "$line" == "          DIGEST: \${{ steps.publish.outputs.digest }}" ]] || ok=false
+		elif [[ "$line" =~ $version_key ]]; then
+			versions=$((versions + 1))
+			[[ "$line" == "          VERSION: \${{ steps.publish.outputs.version }}" ]] || ok=false
+		fi
+	done <<<"$record"
+	while IFS= read -r line; do
+		if [[ "$line" =~ $name_key ]]; then
+			names=$((names + 1))
+			[[ "$line" == '          name: '?*"-\${{ steps.publish.outputs.version }}" && "$line" != *'#'* ]] || ok=false
+		fi
+	done <<<"$upload"
+	if [[ "$ok" != true ]] || ((digests != 1 || versions != 1 || names != 1)); then
+		printf 'publish summary and artifact must use composite outputs\n' >&2
+		return 1
+	fi
+}
+
+# Re-expand each planted source so input substitution and nested steps are under test too.
+check_publish_source() {
+	local caller="$1" expanded="$2"
+	python3 -B "${repo_root:?}/scripts/ci/composite_expand.py" "$caller" >"$expanded" || return 1
+	check_caller_outputs "$caller" || return 1
+	check_workflow "$expanded" || return 1
+	check_step_controls "$expanded"
+}
+
+# Missing or moved controls must fail for their own reason, never an unrelated parse error.
+plant_publish_change() {
+	local source="$1" edit="$2" message="$3"
+	sed "$edit" "$repo_root/.github/$source" >"$fixture/$source" || return 1
+	expect_failure_msg --exact "$message" check_publish_source "$fixture/workflows/$workflow_file" "$copy" || return 1
+	cp "$repo_root/.github/$source" "$fixture/$source"
+}
+
+# Dropping one release step, or one line of the audit step, must change the job outline.
+check_publication_order() {
+	local marker
+	for marker in 'Audit hash-locked dependencies before publishing' "$smoke_step" 'Tag verified candidate' \
+		'Sign image digest' 'Attest build provenance' 'Attest SBOM'; do
+		plant_publish_change "$action" "/^    - name: $marker\$/,/^    - /{ /^    - name: $marker\$/d; /^    - /!d; }" "$copy publish job outline differs" || return 1
+	done
+	plant_publish_change "$action" '/Audit hash-locked dependencies before publishing/{n;d;}' \
+		"$copy publish job outline differs"
+}
+
+# A caller must call the action unconditionally, use its outputs and pass its own file name and tag prefix.
+check_caller_bindings() {
+	local key sibling="${foreign_ref##*/}" caller="workflows/$workflow_file"
+	local output_msg='publish summary and artifact must use composite outputs'
+	local message="$copy must run $identity_step exactly with $workflow_file $tag_prefix"
+	for key in if continue-on-error; do
+		plant_publish_change "$caller" "/^        id: publish\$/a\\
+        $key: true" \
+			"composite expansion failed: conditional composite call: $key" || return 1
+	done
+	plant_publish_change "$caller" 's/steps\.publish\.outputs\.digest/steps.image.outputs.digest/' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" '/^          VERSION:/s/steps\.publish\.outputs\.version/steps.version.outputs.value/' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" '/^          name: tiny-/s/steps\.publish\.outputs\.version/steps.version.outputs.value/' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" \
+		'/^          DIGEST: /{h;s/^          /          # /;p;g;s/steps\.publish\.outputs\.digest/steps.image.outputs.digest/;}' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" \
+		'/^          VERSION: /{h;s/^          /          # /;p;g;s/steps\.publish\.outputs\.version/steps.version.outputs.value/;}' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" \
+		'/^          name: tiny-/{h;s/^          /          # /;p;g;s/steps\.publish\.outputs\.version/steps.version.outputs.value/;}' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" \
+		'/^          DIGEST: /{h;s/steps\.publish\.outputs\.digest/steps.image.outputs.digest/;G;s/\n          / # /;}' \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" \
+		"/^          name: tiny-/{s/steps\\.publish\\.outputs\\.version/steps.version.outputs.value/;s/\$/ # -\${{ steps.publish.outputs.version }}/;}" \
+		"$output_msg" || return 1
+	plant_publish_change "$caller" "/^      - name: Record immutable digest\$/,/^      - /{
+		s/steps\\.publish\\.outputs\\.digest/steps.image.outputs.digest/
+		/^          set -euo pipefail\$/a\\
+          DIGEST: \${{ steps.publish.outputs.digest }}
+	}" "$output_msg" || return 1
+	plant_publish_change "$caller" "/^      - name: Record immutable digest\$/,/^      - /{
+		s/^          DIGEST:/          WRONG_DIGEST:/
+		/^          set -euo pipefail\$/a\\
+          DIGEST: \${{ steps.publish.outputs.digest }}
+	}" "$output_msg" || return 1
+	plant_publish_change "$caller" 's/workflow-file: .*/workflow-file: other.yml/' "$message" || return 1
+	plant_publish_change "$caller" "s/tag-prefix: .*/tag-prefix: ${sibling%v1.2.3}/" "$message" || return 1
+	plant_publish_change "$action" '/WORKFLOW_FILE:/d' "$message" || return 1
+	plant_publish_change "$action" "/Verify published supply-chain identity/,\$s/^        TAG_PREFIX: .*/        TAG_PREFIX: other-/" "$message"
+}
+
+# The shipped caller and action pass first, then each planted change must be refused.
+check_composite_mutations() {
+	local fixture="$suite_root/fixture/.github" copy="$suite_root/expanded.yml" action=actions/publish-tiny-image/action.yml
+	local caller="workflows/$workflow_file" plan="$suite_root/plan"
+	mkdir -p "$fixture/workflows" "$fixture/actions" || return 1
+	cp -R "$repo_root/.github/actions/"{publish-tiny-image,setup-image-signing} "$fixture/actions/" || return 1
+	cp "$repo_root/.github/$caller" "$fixture/$caller" || return 1
+	check_publish_source "$fixture/$caller" "$copy" || return 1
+	check_caller_bindings || return 1
+	check_publication_order || return 1
+	check_step_controls "$workflow" "$plan" || return 1
+	check_control_gaps || return 1
+	if [[ "$workflow_file" == tiny-trainer-images.yml ]]; then
+		plant_publish_change "$caller" '/^          - trainer: litert/d' "$copy publish job outline differs"
+	else
+		plant_publish_change "$action" '/SIDECAR_SKIP_BUILD:/d' \
+			"$copy must set SIDECAR_SKIP_BUILD=1 when smoking publish candidate"
+	fi
+}
+
+# Step-relative offsets survive both input substitution and expansion of the nested installer.
+check_control_gaps() {
+	local step offset line source
+	while IFS=$'\t' read -r step offset line; do
+		source="$action"
+		if [[ "$step" == 'Record immutable digest' || "$step" == 'Upload digest and SBOM' ]]; then
+			source="$caller"
+		fi
+		awk -v step="$step" -v offset="$offset" '
+			/^ +- name: / { title = $0; sub(/^ +- name: /, "", title); start = NR }
+			title == step && NR == start + offset { removed++; next }
+			{ print }
+			END { if (removed != 1) exit 1 }
+		' "$repo_root/.github/$source" >"$fixture/$source" || return 1
+		python3 -B "$repo_root/scripts/ci/composite_expand.py" "$fixture/$caller" >"$copy" || return 1
+		expect_failure_msg --exact "$copy missing or moved control in $step: $line" check_step_controls "$copy" || return 1
+		cp "$repo_root/.github/$source" "$fixture/$source" || return 1
+	done <"$plan"
+}
+
 # Bind workflow expectations once for all checks and faults in an image suite.
 publish_fixture() {
 	workflow_file="${1:?expected a workflow file}"
@@ -559,7 +901,8 @@ publish_fixture() {
 	publish_environment="${3:?expected an environment}"
 	enable_variable="${4:?expected an enable variable}"
 	image="ghcr.io/plurano/${5:?expected an image}@sha256:$(printf 'a%.0s' {1..64})"
-	workflow="${repo_root:?}/.github/workflows/$workflow_file"
+	workflow="$suite_root/$workflow_file"
+	python3 -B "${repo_root:?}/scripts/ci/composite_expand.py" "$repo_root/.github/workflows/$workflow_file" >"$workflow"
 	source_sha="$(printf 'b%.0s' {1..40})"
 	source_ref="refs/tags/${tag_prefix}v1.2.3"
 	foreign_ref="${6:?expected a foreign tag}"
@@ -580,6 +923,7 @@ run_publish_suite() {
 	expect_failure_msg --exact 'missing verifier transcript for the unmodified publish policy' \
 		check_publish_mutations "$workflow" "$verifier" || return 1
 	check_publish_policy "$workflow" "$verifier" || return 1
+	check_composite_mutations || return 1
 	check_publish_mutations "$workflow" "$verifier"
 }
 
