@@ -15,6 +15,46 @@ Release Please generates this file from Conventional Commits. User-visible
 changes and migration notes therefore belong in release-visible commit
 messages; the release pull request remains the single changelog authority.
 
+## [0.24.0](https://github.com/plurano/golusoris/compare/v0.23.2...v0.24.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **goenvoy:** goenvoy.Registry returns the client types of github.com/plurano/goenvoy. Code that names these types has to import them from the new path.
+
+### Features
+
+* **db/migrate:** add an opt-in atomic step for PostgreSQL ([#1620](https://github.com/plurano/golusoris/issues/1620)) ([f33add3](https://github.com/plurano/golusoris/commit/f33add38e657913b5c0a2907f8560817788ec8d8))
+* **scaffold:** pin Copier with a full hash lock ([#1791](https://github.com/plurano/golusoris/issues/1791)) ([652b386](https://github.com/plurano/golusoris/commit/652b386a6cfd930558b4fa196816bbeacadbca0d))
+
+
+### Bug Fixes
+
+* **cache/twotier:** fill L1 before the flight releases its waiters ([#1804](https://github.com/plurano/golusoris/issues/1804)) ([8d5ea1d](https://github.com/plurano/golusoris/commit/8d5ea1dd0109408b4f70f9a67dde2a3a874f7e3b))
+* **ci:** install trainer image packages with uv ([#1816](https://github.com/plurano/golusoris/issues/1816)) ([55fec96](https://github.com/plurano/golusoris/commit/55fec96055ac617d2f954dc4a6f0ad9394ccc676))
+* **ci:** report setup errors of the licence check ([#1838](https://github.com/plurano/golusoris/issues/1838)) ([98db3c8](https://github.com/plurano/golusoris/commit/98db3c8380b20cf1b51f9d57a536478b90ae2420))
+* **ci:** skip git-ignored files in the licence check of a worktree ([#1817](https://github.com/plurano/golusoris/issues/1817)) ([e1b8159](https://github.com/plurano/golusoris/commit/e1b8159a6887f7825a59726ebd032a6b2a63d49f))
+* **ci:** stop on any failing line of the tool pin file ([#1833](https://github.com/plurano/golusoris/issues/1833)) ([b38e089](https://github.com/plurano/golusoris/commit/b38e089a877d70aec268c400be0586fb9fef8e94))
+* **ci:** wait longer between module download attempts ([#1848](https://github.com/plurano/golusoris/issues/1848)) ([9cd1c78](https://github.com/plurano/golusoris/commit/9cd1c788e903a9f7af69e1a0f45c2845aa053863))
+* **deps:** update go modules (non-major) ([#1798](https://github.com/plurano/golusoris/issues/1798)) ([0ca3fcf](https://github.com/plurano/golusoris/commit/0ca3fcfceed379b80581d18cce30794306763111))
+* **deps:** update go modules (non-major) ([#1845](https://github.com/plurano/golusoris/issues/1845)) ([acf4dff](https://github.com/plurano/golusoris/commit/acf4dffb685c3994d84ec5f3b36a07ed24ef4d09))
+* **goenvoy:** record the goenvoy versions that go.mod uses ([#1847](https://github.com/plurano/golusoris/issues/1847)) ([abcb6dd](https://github.com/plurano/golusoris/commit/abcb6ddc74a8e0a4db53ded286a7658eda0a8055))
+* **grpc:** log the address the server is bound to ([#1837](https://github.com/plurano/golusoris/issues/1837)) ([5c03209](https://github.com/plurano/golusoris/commit/5c03209e493ff591593d5a3c4c48e34b6bc82cfb))
+
+
+### Performance
+
+* **cache/twotier:** read L1 again when a late flight starts ([#1823](https://github.com/plurano/golusoris/issues/1823)) ([e7ebcc8](https://github.com/plurano/golusoris/commit/e7ebcc8e789e81ba2ff0fd17d5d6a2aa0feabec3))
+
+
+### Code Refactoring
+
+* **ci:** share the repeated steps of the reusable Go workflow ([#1821](https://github.com/plurano/golusoris/issues/1821)) ([40b9064](https://github.com/plurano/golusoris/commit/40b906402d47ac979e3d7e2f5a9c679bafb21ef9))
+* **ci:** share the setup code of the lint gates ([#1824](https://github.com/plurano/golusoris/issues/1824)) ([4c4b938](https://github.com/plurano/golusoris/commit/4c4b93868811c8062a27eb1c7a1264ed22aec570))
+* **cli:** share the bounded command runner of bump ([#1790](https://github.com/plurano/golusoris/issues/1790)) ([b522ef7](https://github.com/plurano/golusoris/commit/b522ef7be5026bcd7aab2df5c3b6a8bd0b2b99c8))
+* **goenvoy:** use the goenvoy modules under plurano ([#1841](https://github.com/plurano/golusoris/issues/1841)) ([245dd48](https://github.com/plurano/golusoris/commit/245dd48da3828b09f142d337c79b3d83c7c44f2d))
+* **webhooks:** run webhook and pgx retries on core/retry ([#1786](https://github.com/plurano/golusoris/issues/1786)) ([4ba88ee](https://github.com/plurano/golusoris/commit/4ba88ee7fa8e34074137f5ada4692efdef3e6a7b))
+
 ## [0.23.2](https://github.com/plurano/golusoris/compare/v0.23.1...v0.23.2) (2026-12-29)
 
 
