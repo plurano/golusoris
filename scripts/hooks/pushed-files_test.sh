@@ -260,6 +260,12 @@ check_jobs_run() {
 	ran="$(jobs_that_ran "$unguarded")"
 	[[ -z "$ran" ]] || die "the unguarded jobs ran on a rename-only push: $ran"
 
+	# A local branch named origin/main must not stand in for the remote branch.
+	git_work branch origin/main HEAD
+	ran="$(jobs_that_ran "$repo_root/lefthook.yml")"
+	git_work branch -D origin/main >/dev/null
+	[[ "$ran" == "$jobs" ]] || die "push with a local branch origin/main ran: $ran; want: $jobs"
+
 	# A push that changes nothing against main, such as a tag, leaves out the two slow jobs.
 	start_topic
 	ran="$(jobs_that_ran "$repo_root/lefthook.yml")"

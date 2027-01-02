@@ -64,6 +64,21 @@ check_missing_content() {
 	done
 }
 
+# keep_head_paths drops the paths that HEAD does not contain: an untracked file can stand where the push deletes one.
+keep_head_paths() {
+	local path complete=''
+	local -a kept=()
+	((${#paths[@]} > 0)) || return 0
+	# No path is empty, so an empty entry marks the end of a complete list.
+	while IFS= read -r -d '' path; do
+		[[ -n "$path" ]] || { complete=1 && break; }
+		((${#kept[@]} < max_paths)) || fail "more than $max_paths pushed paths in HEAD"
+		kept+=("$path")
+	done < <(git -C "$root" --literal-pathspecs ls-tree -r -z --name-only HEAD -- ${paths[@]+"${paths[@]}"} && printf '\0')
+	[[ -n "$complete" ]] || fail "git ls-tree failed for the pushed paths"
+	paths=(${kept[@]+"${kept[@]}"})
+}
+
 # check_divergence verifies that worktree scripts match index (staged) or HEAD (pushed).
 check_divergence() {
 	local mode="$1"
@@ -146,6 +161,8 @@ main() {
 	normalize_paths "$@"
 
 	check_missing_content "$mode" ${paths[@]+"${paths[@]}"}
+	[[ "$mode" != --pushed ]] || keep_head_paths
+	((${#paths[@]} > 0)) || skip "no changed shell scripts or workflows"
 
 	local list_output
 	list_output="$(bash "$root/scripts/ci/shellcheck.sh" --root "$root" --list -- ${paths[@]+"${paths[@]}"})"
@@ -160,8 +177,6 @@ main() {
 				break
 			fi
 			[[ -n "$item" ]] || continue
-			# An untracked file can stand where the push deletes one.
-			[[ "$mode" != --pushed ]] || git -C "$root" cat-file -e "HEAD:$item" 2>/dev/null || continue
 			selected+=("$item")
 		done <<<"$list_output"
 	fi

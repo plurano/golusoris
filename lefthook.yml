@@ -67,12 +67,12 @@ pre-push:
   commands:
     build-test:
       skip:
-        - run: git diff --quiet origin/main...HEAD
+        - run: git diff --quiet refs/remotes/origin/main...HEAD
       files: echo lefthook.yml
       run: ': {files}; bash scripts/hooks/pre-push.sh'
     security:
       skip:
-        - run: git diff --quiet origin/main...HEAD
+        - run: git diff --quiet refs/remotes/origin/main...HEAD
       files: echo lefthook.yml
       run: ': {files}; if command -v govulncheck >/dev/null 2>&1; then GO_MODULE_GROUP=primary scripts/ci/go-modules.sh vuln; else echo govulncheck is not installed, skipping >&2; fi'
     audit:

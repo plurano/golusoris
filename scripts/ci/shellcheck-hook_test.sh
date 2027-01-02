@@ -298,9 +298,29 @@ expect_failure_matching 'ShellCheck path contains newline' run_hook "$newline_ro
 # Recreated: an untracked script at a path the push deletes is not read.
 recreated_root="$(new_repo recreated)"
 write_clean_script "$recreated_root/gone.sh"
+# Without a commit git cannot list HEAD, and the push stops.
+expect_failure_matching 'git ls-tree failed' run_hook "$recreated_root" --pushed gone.sh
+git -C "$recreated_root" -c user.name=test -c user.email=test@example.com commit --allow-empty -m base -q
 out="$(run_hook "$recreated_root" --pushed gone.sh 2>&1)"
 if [[ "$out" != *'skip: no changed shell scripts or workflows'* ]]; then
 	printf 'expected skip for an untracked script at a deleted path, got: %s\n' "$out" >&2
+	exit 1
+fi
+ln -s absent "$recreated_root/link.sh"
+write_clean_script "$recreated_root/li"$'\n''ne.sh'
+run_hook "$recreated_root" --pushed link.sh "li"$'\n''ne.sh'
+git -C "$recreated_root" add link.sh
+git -C "$recreated_root" -c user.name=test -c user.email=test@example.com commit -m 'commit link' -q
+expect_failure_matching 'refuses symlink input' run_hook "$recreated_root" --pushed link.sh
+
+# A leading colon is part of the name, not git path syntax.
+colon_root="$(new_repo colon-name)"
+write_clean_script "$colon_root/:top.sh"
+git -C "$colon_root" add .
+git -C "$colon_root" -c user.name=test -c user.email=test@example.com commit -m 'commit colon name' -q
+out="$(run_hook "$colon_root" --pushed ':top.sh' 2>&1)"
+if [[ "$out" == *'skip: no changed shell scripts or workflows'* ]]; then
+	printf 'expected a check of the script with a leading colon, got: %s\n' "$out" >&2
 	exit 1
 fi
 
