@@ -4,8 +4,8 @@ module github.com/golusoris/golusoris/pdf
 go 1.27.5
 
 require (
-	github.com/chromedp/cdproto v0.162.6
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.8
+	github.com/chromedp/chromedp v0.25.0
 	github.com/pdfcpu/pdfcpu v0.16.4
 )
 
