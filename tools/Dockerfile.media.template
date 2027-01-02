@@ -3,12 +3,12 @@
 # Uses Chainguard wolfi-base which lets us apk add system packages.
 
 # ---- Build stage ----
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22 AS builder
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1 AS builder
 
 RUN apk add --no-cache \
     go-1.27=1.27.5-r0 \
     build-base=1-r11 \
-    pkgconf=3.0.11-r1 \
+    pkgconf=3.0.12-r0 \
     ffmpeg-9.1-dev=9.1-r1 \
     libvips-dev=8.19.0-r1 \
     glycin-2=2.2.6-r5 \
@@ -34,7 +34,7 @@ RUN CGO_ENABLED=1 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
     -o /out/app ./cmd/app
 
 # ---- Runtime stage ----
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:046a67617955321254c25dcffa15f1e0d237249e244286edebf0e3a4ea526a22
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:b21adfae7b9dbb0d111b082ad484b38ec007d86b3bdc5b67b2bdeafbeebb82d1
 
 RUN apk add --no-cache \
     ffmpeg-9.1=9.1-r1 \
